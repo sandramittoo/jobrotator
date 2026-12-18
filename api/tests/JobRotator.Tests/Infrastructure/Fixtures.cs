@@ -80,4 +80,17 @@ public static class Fixtures
             Proof: null);
         return with?.Invoke(credential) ?? credential;
     }
+
+    public static QueueEntry QueueEntry(Guid memberId, Func<QueueEntry, QueueEntry>? with = null)
+    {
+        var entry = new QueueEntry(
+            MemberId: memberId,
+            Tier: 0,
+            SameCity: true,
+            State: QueueState.Waiting,
+            OfferedAt: null,
+            RespondBy: null,
+            RespondedAt: null);
+        return with?.Invoke(entry) ?? entry;
+    }
 }
