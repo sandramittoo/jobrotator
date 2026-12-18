@@ -41,7 +41,7 @@ export default function EntrepreneursPage() {
         <div className="grid gap-10 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)] lg:gap-14">
           <div>
             <Eyebrow>Entrepreneurs</Eyebrow>
-            <h1 className="mt-5 font-display text-[clamp(2.4rem,5.5vw,4rem)] leading-[0.98] font-medium tracking-[-0.035em] text-balance">
+            <h1 className="mt-5 font-display text-[clamp(2.4rem,5.5vw,4rem)] leading-[0.98] font-bold tracking-[-0.035em] text-balance">
               Starting a business? It is your turn.
             </h1>
             <p className="mt-5 max-w-xl text-lg leading-relaxed text-ink-soft">
@@ -57,7 +57,7 @@ export default function EntrepreneursPage() {
                       <h.icon aria-hidden className="size-5" />
                     </span>
                     <div className="min-w-0">
-                      <h2 className="font-display text-xl font-medium tracking-[-0.03em]">{h.title}</h2>
+                      <h2 className="font-display text-xl font-bold tracking-[-0.03em]">{h.title}</h2>
                       <p className="mt-1.5 leading-relaxed text-ink-soft">{h.body}</p>
                       <ul className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5 text-sm text-fg">
                         {h.points.map((p) => (
@@ -79,7 +79,7 @@ export default function EntrepreneursPage() {
               <div className="relative aspect-[16/7]">
                 <Image src={planning} alt="" placeholder="blur" sizes="(min-width: 1024px) 560px, 100vw" className="absolute inset-0 size-full object-cover" />
                 <div aria-hidden className="absolute inset-0 bg-gradient-to-t from-ink/80 via-ink/20 to-transparent" />
-                <p className="absolute bottom-4 left-6 flex items-center gap-2 font-display text-xl font-medium tracking-[-0.03em] text-paper">
+                <p className="absolute bottom-4 left-6 flex items-center gap-2 font-display text-xl font-bold tracking-[-0.03em] text-paper">
                   <Rocket aria-hidden className="size-5" />
                   Let us get you started
                 </p>

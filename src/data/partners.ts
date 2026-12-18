@@ -2,7 +2,8 @@
  * Sample partners, invented to show how sponsors and advertisers appear on
  * the site. They are not real companies and every placement says so.
  */
-export type PartnerMark = "wheat" | "coffee" | "hammer" | "package" | "landmark" | "orbit";
+export type PartnerMark =
+  "wheat" | "coffee" | "hammer" | "package" | "landmark" | "orbit";
 
 export type Partner = {
   id: string;
@@ -13,8 +14,11 @@ export type Partner = {
   /** Wordmark style, so each logo looks like its own brand. */
   style: "display" | "serif" | "caps" | "lower";
   tagline: string;
+  /** The perk in a few words, the headline of a sponsored card. */
+  offer: string;
   /** Programme this partner sponsors, if any. */
-  programme?: "Students and new graduates" | "Seniors and retirees" | "Volunteers";
+  programme?:
+    "Students and new graduates" | "Seniors and retirees" | "Volunteers";
 };
 
 export const PARTNERS: Partner[] = [
@@ -24,7 +28,9 @@ export const PARTNERS: Partner[] = [
     mark: "wheat",
     color: "#2f7d4f",
     style: "display",
-    tagline: "Fresh groceries for the first week of your new job. Show your Job Rotator profile for 10% off.",
+    tagline:
+      "Fresh groceries for the first week of your new job. Show your Job Rotator profile at checkout.",
+    offer: "10% off your first week of groceries",
     programme: "Volunteers",
   },
   {
@@ -34,6 +40,7 @@ export const PARTNERS: Partner[] = [
     color: "#7a4a2a",
     style: "serif",
     tagline: "First shift coffee on us for every new placement.",
+    offer: "Your first-shift coffee is on us",
     programme: "Seniors and retirees",
   },
   {
@@ -43,6 +50,7 @@ export const PARTNERS: Partner[] = [
     color: "#c2410c",
     style: "caps",
     tagline: "Safety boots and gear at member prices for site crews.",
+    offer: "Member prices on boots and gear",
   },
   {
     id: "northfold",
@@ -50,7 +58,9 @@ export const PARTNERS: Partner[] = [
     mark: "package",
     color: "#0f766e",
     style: "display",
-    tagline: "Office and warehouse supplies, delivered next day across Ontario.",
+    tagline:
+      "Office and warehouse supplies, delivered next day across Ontario.",
+    offer: "Next-day supplies across Ontario",
   },
   {
     id: "quillan",
@@ -58,7 +68,9 @@ export const PARTNERS: Partner[] = [
     mark: "landmark",
     color: "#6d28d9",
     style: "display",
-    tagline: "A free first bank account for students starting their first placement.",
+    tagline:
+      "A free first bank account for students starting their first placement.",
+    offer: "A free first bank account",
     programme: "Students and new graduates",
   },
   {
@@ -68,6 +80,7 @@ export const PARTNERS: Partner[] = [
     color: "#db2777",
     style: "lower",
     tagline: "Stay reachable for every offer with a member phone plan.",
+    offer: "A phone plan for members",
   },
 ];
 

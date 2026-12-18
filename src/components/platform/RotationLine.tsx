@@ -62,7 +62,7 @@ export function RotationLine({
             >
               <span
                 className={cn(
-                  "grid size-9 shrink-0 place-items-center rounded-full font-display text-sm font-medium tabular-nums",
+                  "grid size-9 shrink-0 place-items-center rounded-full font-display text-sm font-bold tabular-nums",
                   done ? "bg-line text-mute" : "bg-ink text-paper",
                 )}
               >

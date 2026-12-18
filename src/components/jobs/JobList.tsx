@@ -58,7 +58,7 @@ export function JobList({
                   <CategoryIcon category={job.category} className="size-5" />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block font-display text-lg leading-snug font-medium tracking-[-0.03em]">
+                  <span className="block font-display text-lg leading-snug font-bold tracking-[-0.03em]">
                     {job.title}
                   </span>
                   <span className="mt-0.5 block text-sm text-ink-soft">

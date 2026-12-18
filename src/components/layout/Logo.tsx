@@ -5,7 +5,13 @@ import { cn } from "@/lib/format";
  * The rotation mark: a briefcase inside two arrows chasing each other round,
  * "jobs on rotation". Simple enough to read small and to embroider.
  */
-export function LogoMark({ className, spin = false }: { className?: string; spin?: boolean }) {
+export function LogoMark({
+  className,
+  spin = false,
+}: {
+  className?: string;
+  spin?: boolean;
+}) {
   return (
     <svg
       viewBox="0 0 32 32"
@@ -39,26 +45,37 @@ export function Logo({
   tone = "ink",
   className,
   intro = false,
+  collapsed = false,
 }: {
   tone?: "ink" | "paper";
   className?: string;
   /** Turn the mark once when the page loads. */
   intro?: boolean;
+  /** Fold the wordmark away and show only the mark, as the header does once the page scrolls. */
+  collapsed?: boolean;
 }) {
   return (
     <Link
       href="/"
       aria-label="Job Rotator home"
       className={cn(
-        "group inline-flex items-center gap-3 rounded-lg",
+        "group inline-flex items-center rounded-lg transition-colors duration-300",
         tone === "ink" ? "text-ink" : "text-paper",
         className,
       )}
     >
       <span className={cn("inline-flex", intro && "animate-spin-once")}>
-        <LogoMark className="size-10 sm:size-12" />
+        <LogoMark className="size-9 sm:size-10" />
       </span>
-      <span className="font-display text-[1.55rem] leading-none font-medium tracking-[-0.03em] whitespace-nowrap sm:text-[1.8rem] lg:text-[1.55rem] xl:text-[1.8rem]">
+      <span
+        aria-hidden={collapsed}
+        className={cn(
+          "overflow-hidden font-display text-[1.3rem] leading-none font-semibold tracking-[-0.025em] whitespace-nowrap transition-[max-width,opacity,margin] duration-300 ease-out sm:text-[1.45rem]",
+          collapsed
+            ? "ml-0 max-w-0 opacity-0"
+            : "ml-2.5 max-w-[14rem] opacity-100",
+        )}
+      >
         Job Rotator
       </span>
     </Link>

@@ -1,4 +1,12 @@
-import { Coffee, Hammer, Landmark, Orbit, Package, Wheat, type LucideIcon } from "lucide-react";
+import {
+  Coffee,
+  Hammer,
+  Landmark,
+  Orbit,
+  Package,
+  Wheat,
+  type LucideIcon,
+} from "lucide-react";
 import type { Partner, PartnerMark } from "@/data/partners";
 import { cn } from "@/lib/format";
 
@@ -39,7 +47,8 @@ export function PartnerLogo({
         size === "sm" && "text-sm",
         size === "md" && "text-[18px]",
         size === "lg" && "text-[22px]",
-        mono && "opacity-60 grayscale transition-[filter,opacity] duration-300 hover:opacity-100 hover:grayscale-0",
+        mono &&
+          "opacity-60 grayscale transition-[filter,opacity] duration-300 hover:opacity-100 hover:grayscale-0",
         className,
       )}
       style={{ color: partner.color }}
@@ -51,9 +60,36 @@ export function PartnerLogo({
         )}
         style={{ background: partner.color }}
       >
-        <Mark aria-hidden className={size === "lg" ? "size-5" : "size-4"} strokeWidth={2.25} />
+        <Mark
+          aria-hidden
+          className={size === "lg" ? "size-5" : "size-4"}
+          strokeWidth={2.25}
+        />
       </span>
       <span className={STYLES[partner.style]}>{partner.name}</span>
+    </span>
+  );
+}
+
+/** A partner's mark on its brand colour, for cards that show the mark alone. */
+export function PartnerMarkTile({
+  partner,
+  className,
+}: {
+  partner: Partner;
+  className?: string;
+}) {
+  const Mark = MARKS[partner.mark];
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        "grid shrink-0 place-items-center rounded-xl text-white",
+        className,
+      )}
+      style={{ background: partner.color }}
+    >
+      <Mark className="size-6" strokeWidth={2.25} />
     </span>
   );
 }

@@ -94,7 +94,7 @@ export function Modal({ open, onClose, title, description, children, className }
         <div className="flex max-h-[inherit] flex-col">
           <header className="flex items-start justify-between gap-4 border-b border-line px-6 pt-6 pb-5 sm:px-8">
             <div className="min-w-0">
-              <h2 id={titleId} className="font-display text-2xl font-medium tracking-[-0.03em]">
+              <h2 id={titleId} className="font-display text-2xl font-bold tracking-[-0.03em]">
                 {title}
               </h2>
               {description && <p className="mt-1 text-sm text-ink-soft">{description}</p>}
@@ -145,7 +145,7 @@ export function Sheet({
           <header className="flex items-center justify-between gap-4 border-b border-line bg-paper/95 px-5 py-4">
             <h2
               id={titleId}
-              className={cn("font-display text-lg font-medium tracking-[-0.03em]", hideTitle && "sr-only")}
+              className={cn("font-display text-lg font-bold tracking-[-0.03em]", hideTitle && "sr-only")}
             >
               {title}
             </h2>

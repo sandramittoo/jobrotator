@@ -183,10 +183,10 @@ export function WorkStyleQuiz() {
 
       <fieldset key={q.id} className="mt-10 grid flex-1 content-start gap-8 sm:mt-14 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] lg:gap-14">
         <div className="animate-rise">
-          <p className="font-display text-sm font-medium text-ink tabular-nums">
+          <p className="font-display text-sm font-bold text-ink tabular-nums">
             Question {String(step + 1).padStart(2, "0")}
           </p>
-          <legend className="mt-3 font-display text-[clamp(1.9rem,4vw,3rem)] leading-[1.04] font-medium tracking-[-0.035em] text-balance">
+          <legend className="mt-3 font-display text-[clamp(1.9rem,4vw,3rem)] leading-[1.04] font-bold tracking-[-0.035em] text-balance">
             {q.question}
           </legend>
           <p className="mt-4 text-ink-soft">Pick the one that sounds most like you. There are no wrong answers.</p>
@@ -257,7 +257,7 @@ function QuizIntro({ onStart }: { onStart: () => void }) {
           <Sparkles aria-hidden className="size-4" />
           Work style quiz
         </p>
-        <h3 className="mt-5 font-display text-[clamp(2.2rem,5vw,3.6rem)] leading-[1] font-medium tracking-[-0.035em] text-balance">
+        <h3 className="mt-5 font-display text-[clamp(2.2rem,5vw,3.6rem)] leading-[1] font-bold tracking-[-0.035em] text-balance">
           Find the kind of work that fits you.
         </h3>
         <p className="mt-5 max-w-md text-lg leading-relaxed text-ink-soft">
@@ -311,7 +311,7 @@ function QuizResult({ result, onRetake }: { result: Result; onRetake: () => void
             <CategoryIcon category={result.category} className="size-6" />
           </span>
           <p className="relative mt-6 text-white/75">Your work style</p>
-          <h3 className="relative mt-1 font-display text-[clamp(1.9rem,4.2vw,2.9rem)] leading-[1.04] font-medium tracking-[-0.04em] text-balance">
+          <h3 className="relative mt-1 font-display text-[clamp(1.9rem,4.2vw,2.9rem)] leading-[1.04] font-bold tracking-[-0.04em] text-balance">
             You would thrive in <span className="text-accent">{result.category}</span>, with {TYPE_BLURBS[result.type]}.
           </h3>
           <p className="relative mt-4 max-w-lg leading-relaxed text-white/80">{CATEGORY_BLURBS[result.category]}</p>
@@ -327,7 +327,7 @@ function QuizResult({ result, onRetake }: { result: Result; onRetake: () => void
         </div>
 
         <div className="animate-rise rounded-[1.125rem] border border-line bg-paper p-6 [animation-delay:90ms] sm:p-7">
-          <h4 className="font-display text-lg font-medium tracking-[-0.02em]">Your best fits</h4>
+          <h4 className="font-display text-lg font-bold tracking-[-0.02em]">Your best fits</h4>
           <p className="text-sm text-mute">Use these as your primary, second and third skill.</p>
           <ol className="mt-5 flex flex-col gap-4">
             {result.ranking.map((r, i) => (
@@ -361,7 +361,7 @@ function QuizResult({ result, onRetake }: { result: Result; onRetake: () => void
         </div>
       </div>
 
-      <h4 className="mt-10 font-display text-xl font-medium tracking-[-0.03em]">Roles that match you</h4>
+      <h4 className="mt-10 font-display text-xl font-bold tracking-[-0.03em]">Roles that match you</h4>
       <ul className="mt-4 grid gap-3 sm:grid-cols-3">
         {result.matches.map((job, i) => (
           <li key={job.id} className="animate-rise" style={{ animationDelay: `${200 + i * 90}ms` }}>

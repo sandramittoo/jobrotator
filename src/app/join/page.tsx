@@ -82,7 +82,7 @@ export default function JoinPage() {
         <div className="grid gap-10 lg:grid-cols-[0.8fr_1.2fr] lg:gap-14">
           <div className="lg:sticky lg:top-28 lg:self-start">
             <Eyebrow>Create your profile</Eyebrow>
-            <h1 className="mt-5 font-display text-[clamp(2.4rem,5.5vw,4rem)] leading-[0.98] font-medium tracking-[-0.035em]">
+            <h1 className="mt-5 font-display text-[clamp(2.4rem,5.5vw,4rem)] leading-[0.98] font-bold tracking-[-0.035em]">
               Multiple talents. Multiple opportunities.
             </h1>
             <p className="mt-5 max-w-md text-lg leading-relaxed text-ink-soft">

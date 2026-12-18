@@ -15,7 +15,7 @@ export default function NotFound() {
         <p className="mt-8 rounded-full border border-line-strong px-3 py-1 text-xs font-medium">
           404
         </p>
-        <h1 className="mt-5 font-display text-[clamp(2.4rem,6vw,4rem)] leading-none font-medium tracking-[-0.035em]">
+        <h1 className="mt-5 font-display text-[clamp(2.4rem,6vw,4rem)] leading-none font-bold tracking-[-0.035em]">
           This page rotated out.
         </h1>
         <p className="mt-5 max-w-md text-ink-soft">

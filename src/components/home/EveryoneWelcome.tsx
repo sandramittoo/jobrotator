@@ -56,7 +56,7 @@ const GROUPS: { icon: LucideIcon; title: string; body: string; photo: StaticImag
 /** Who Job Rotator is for: everyone at every stage, not only the obvious candidate. */
 export function EveryoneWelcome() {
   return (
-    <section aria-labelledby="welcome-title" className="py-24 sm:py-32">
+    <section aria-labelledby="welcome-title" className="pb-24 sm:pb-32">
       <Container>
         <div className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
           <SectionHeading
@@ -94,7 +94,7 @@ export function EveryoneWelcome() {
                 <span className="-mt-6 grid size-12 place-items-center rounded-full border-4 border-paper bg-ink text-paper">
                   <g.icon aria-hidden className="size-5" />
                 </span>
-                <h3 className="mt-3 font-display text-xl font-medium tracking-[-0.03em]">{g.title}</h3>
+                <h3 className="mt-3 font-display text-xl font-bold tracking-[-0.03em]">{g.title}</h3>
                 <p className="mt-2 leading-relaxed text-ink-soft">{g.body}</p>
                 <ProgrammeCredit title={g.title} />
               </div>

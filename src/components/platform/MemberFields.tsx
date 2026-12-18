@@ -145,7 +145,7 @@ export function SkillsSection({ value, onChange, errors }: SectionProps) {
               <span
                 aria-hidden
                 className={cn(
-                  "grid size-8 shrink-0 place-items-center rounded-full font-display text-sm font-medium",
+                  "grid size-8 shrink-0 place-items-center rounded-full font-display text-sm font-bold",
                   i === 0 ? "bg-ink text-paper" : "bg-surface text-fg",
                 )}
               >
@@ -295,8 +295,8 @@ export function PlanSection({ value, onChange, errors }: SectionProps) {
                   className="sr-only"
                 />
                 <span className="flex items-baseline justify-between gap-3">
-                  <span className="font-display text-xl font-medium tracking-[-0.03em]">{m.name}</span>
-                  <span className="font-display text-xl font-medium tabular-nums">
+                  <span className="font-display text-xl font-bold tracking-[-0.03em]">{m.name}</span>
+                  <span className="font-display text-xl font-bold tabular-nums">
                     {m.price === 0 ? "Free" : `$${m.price}`}
                     {m.price > 0 && <span className={cn("text-sm font-normal", on ? "text-white/75" : "text-mute")}> /month</span>}
                   </span>

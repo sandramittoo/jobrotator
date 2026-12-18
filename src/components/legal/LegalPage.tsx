@@ -23,7 +23,7 @@ export function LegalPage({
     <PageTransition>
       <Container className="pt-10 pb-16 sm:pt-16">
         <Eyebrow>{eyebrow}</Eyebrow>
-        <h1 className="mt-5 max-w-3xl font-display text-[clamp(2.4rem,5.5vw,4rem)] leading-[0.98] font-medium tracking-[-0.035em]">
+        <h1 className="mt-5 max-w-3xl font-display text-[clamp(2.4rem,5.5vw,4rem)] leading-[0.98] font-bold tracking-[-0.035em]">
           {title}
         </h1>
         <p className="mt-4 text-sm text-mute">Last updated {updated}</p>
@@ -49,7 +49,7 @@ export function LegalPage({
             <div className="text-lg leading-relaxed text-ink-soft">{intro}</div>
             {sections.map((s, i) => (
               <section key={s.id} id={s.id} aria-labelledby={`${s.id}-title`} className="scroll-mt-28 border-t border-line pt-8 mt-8 first-of-type:mt-10">
-                <h2 id={`${s.id}-title`} className="font-display text-2xl font-medium tracking-[-0.03em]">
+                <h2 id={`${s.id}-title`} className="font-display text-2xl font-bold tracking-[-0.03em]">
                   {i + 1}. {s.title}
                 </h2>
                 <div className="legal-body mt-4 flex flex-col gap-3 leading-relaxed text-ink-soft">{s.body}</div>

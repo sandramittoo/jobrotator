@@ -88,11 +88,11 @@ export function AuthLayout({
         </div>
 
         <div className="on-ink absolute inset-x-0 bottom-0 p-10 text-paper">
-          <span className="inline-flex items-center gap-2 font-display text-sm font-medium tracking-[-0.02em]">
+          <span className="inline-flex items-center gap-2 font-display text-sm font-bold tracking-[-0.02em]">
             <LogoMark spin className="size-5 text-paper" />
             Job Rotator
           </span>
-          <p className="mt-4 max-w-md font-display text-[clamp(2rem,3vw,2.75rem)] leading-[1.02] font-medium tracking-[-0.035em]">
+          <p className="mt-4 max-w-md font-display text-[clamp(2rem,3vw,2.75rem)] leading-[1.02] font-bold tracking-[-0.035em]">
             {panelTitle}
           </p>
           <p className="mt-3 max-w-sm text-white/80">{panelBody}</p>
@@ -110,7 +110,7 @@ export function AuthHeading({ eyebrow, title, children }: { eyebrow?: string; ti
   return (
     <div>
       {eyebrow && <p className="text-sm font-medium text-ink">{eyebrow}</p>}
-      <h1 className="mt-1 font-display text-[clamp(2.2rem,5vw,3rem)] leading-[1] font-medium tracking-[-0.035em]">{title}</h1>
+      <h1 className="mt-1 font-display text-[clamp(2.2rem,5vw,3rem)] leading-[1] font-bold tracking-[-0.035em]">{title}</h1>
       {children && <p className="mt-3 text-ink-soft">{children}</p>}
     </div>
   );

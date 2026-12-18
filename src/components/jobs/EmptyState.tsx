@@ -12,7 +12,7 @@ export function EmptyState({ savedView, onClear }: { savedView: boolean; onClear
           <Icon aria-hidden className="size-5" />
         </span>
       </div>
-      <h2 className="mt-6 font-display text-2xl font-medium tracking-[-0.03em]">
+      <h2 className="mt-6 font-display text-2xl font-bold tracking-[-0.03em]">
         {savedView ? "Nothing saved yet" : "No roles match those filters"}
       </h2>
       <p className="mt-2 max-w-sm leading-relaxed text-ink-soft">

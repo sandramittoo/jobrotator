@@ -194,7 +194,7 @@ function Dashboard({ state }: { state: PlatformState }) {
             ))}
             {offers.length > 0 && (
               <section aria-labelledby="offers-title">
-                <h2 id="offers-title" className="mb-3 scroll-mt-24 font-display text-2xl font-medium tracking-[-0.03em]">
+                <h2 id="offers-title" className="mb-3 scroll-mt-24 font-display text-2xl font-bold tracking-[-0.03em]">
                   {offers.length === 1 ? "This one is yours to accept" : "These are yours to accept"}
                 </h2>
                 <div className="flex flex-col gap-3">
@@ -284,11 +284,11 @@ function ProfileCard({ member, onEdit }: { member: Member; onEdit: () => void })
     <div className="overflow-hidden rounded-[1rem] border border-line bg-paper">
       <div className="on-ink relative bg-ink px-6 pt-6 pb-14 text-paper">
         <p className="text-sm text-white/75">{plan.name} member</p>
-        <p className="mt-0.5 font-display text-xl font-medium tracking-[-0.03em]">{member.name}</p>
+        <p className="mt-0.5 font-display text-xl font-bold tracking-[-0.03em]">{member.name}</p>
         {member.headline && <p className="mt-1 text-sm text-white/80">{member.headline}</p>}
       </div>
       <div className="relative px-6 pb-6">
-        <span className="absolute -top-9 right-6 grid size-[4.5rem] place-items-center rounded-full border-4 border-paper bg-accent font-display text-2xl font-medium text-fg">
+        <span className="absolute -top-9 right-6 grid size-[4.5rem] place-items-center rounded-full border-4 border-paper bg-accent font-display text-2xl font-bold text-fg">
           {initials(member.name)}
         </span>
         <p className="flex items-center gap-1.5 pt-4 text-sm text-ink-soft">
@@ -377,11 +377,11 @@ function HowTheLineWorks() {
   ];
   return (
     <div className="card p-6">
-      <h3 className="font-display text-lg font-medium tracking-[-0.02em]">How your line works</h3>
+      <h3 className="font-display text-lg font-bold tracking-[-0.02em]">How your line works</h3>
       <ol className="mt-4 flex flex-col gap-4">
         {steps.map(([t, b], i) => (
           <li key={t} className="flex gap-3">
-            <span className="grid size-7 shrink-0 place-items-center rounded-full bg-paper font-display text-sm font-medium text-ink">
+            <span className="grid size-7 shrink-0 place-items-center rounded-full bg-paper font-display text-sm font-bold text-ink">
               {i + 1}
             </span>
             <span>
@@ -464,7 +464,7 @@ function OfferCard({ opening, member, state }: { opening: Opening; member: Membe
             <CategoryIcon category={opening.field} className="size-5" />
           </span>
           <div className="min-w-0">
-            <h3 className="font-display text-2xl leading-tight font-medium tracking-[-0.03em]">{opening.title}</h3>
+            <h3 className="font-display text-2xl leading-tight font-bold tracking-[-0.03em]">{opening.title}</h3>
             <p className="mt-1 text-ink-soft">{employerName(state, opening.employerId)}</p>
           </div>
         </div>
@@ -550,7 +550,7 @@ function LineRow({ opening, place, member, state }: { opening: Opening; place: n
   return (
     <li className="flex flex-wrap items-center gap-4 py-4 first:pt-0 last:pb-0">
       <div className="flex w-16 shrink-0 flex-col items-center rounded-xl bg-surface py-2">
-        <span className="font-display text-2xl leading-none font-medium tabular-nums">{ordinal(place)}</span>
+        <span className="font-display text-2xl leading-none font-bold tabular-nums">{ordinal(place)}</span>
         <span className="mt-1 text-xs text-mute">in line</span>
       </div>
       <div className="min-w-0 flex-1">
@@ -680,7 +680,7 @@ function Membership({ member }: { member: Member }) {
     <div className="flex flex-col gap-4">
       <div className="on-ink flex flex-col gap-1 rounded-[1rem] bg-ink p-6 text-paper sm:p-7">
         <p className="text-white/75">Current plan</p>
-        <p className="font-display text-3xl font-medium tracking-[-0.04em]">
+        <p className="font-display text-3xl font-bold tracking-[-0.04em]">
           {plan.name} · {plan.price === 0 ? "Free" : `$${plan.price}/month`}
         </p>
         <p className="text-white/80">Member since {shortDate(member.joined, true)}</p>
@@ -732,7 +732,7 @@ function BuyoutCard({ buyout, state }: { buyout: Buyout; state: PlatformState })
           <PartyPopper aria-hidden className="size-5" />
         </span>
         <div>
-          <p className="font-display text-xl font-medium tracking-[-0.03em]">
+          <p className="font-display text-xl font-bold tracking-[-0.03em]">
             You were hired permanently by {employer}.
           </p>
           <p className="mt-1 text-white/80">
@@ -754,13 +754,13 @@ function BuyoutCard({ buyout, state }: { buyout: Buyout; state: PlatformState })
         <span className="text-sm text-white/75">Contract buyout</span>
       </div>
       <div className="p-5 sm:p-6">
-        <h3 className="font-display text-2xl leading-tight font-medium tracking-[-0.03em]">
+        <h3 className="font-display text-2xl leading-tight font-bold tracking-[-0.03em]">
           {employer} wants to hire you permanently
         </h3>
         <p className="mt-1 text-ink-soft">As {buyout.role}</p>
         {buyout.message && <p className="mt-4 rounded-xl bg-surface px-4 py-3 text-fg">&ldquo;{buyout.message}&rdquo;</p>}
         <div className="mt-5 flex flex-wrap items-center gap-4 rounded-xl border border-line p-4">
-          <span className="font-display text-3xl font-medium tracking-[-0.04em] text-ink tabular-nums">{amount}</span>
+          <span className="font-display text-3xl font-bold tracking-[-0.04em] text-ink tabular-nums">{amount}</span>
           <span className="max-w-sm text-sm text-ink-soft">
             They buy out your contract with Job Rotator, and every dollar is paid to you as startup money for your
             new job.

@@ -21,9 +21,9 @@ export function Hero() {
         </p>
         <h1
           id="hero-title"
-          className="max-w-4xl animate-rise font-display text-[clamp(2.6rem,6.6vw,5rem)] leading-[1.02] font-medium tracking-[-0.035em] text-balance"
+          className="max-w-4xl animate-rise font-display text-[clamp(2.6rem,6.6vw,5rem)] leading-[1.02] font-bold tracking-[-0.035em] text-balance"
         >
-          Connecting Talent with <span className="whitespace-nowrap text-ink">Opportunity.</span>
+          Connecting Talent with <span className="font-serif font-normal tracking-[-0.02em] whitespace-nowrap text-ink">Opportunity.</span>
         </h1>
         <p className="mt-6 max-w-md animate-rise text-base leading-relaxed text-pretty text-ink-soft [animation-delay:80ms] sm:text-lg">
           Find work that fits your life, or find the people who will move your business forward.

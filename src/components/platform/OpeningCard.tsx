@@ -44,7 +44,7 @@ export function OpeningCard({
         </span>
         <span className="min-w-0 flex-1">
           <span className="flex flex-wrap items-center gap-2">
-            <span className="font-display text-xl font-medium tracking-[-0.03em]">{opening.title}</span>
+            <span className="font-display text-xl font-bold tracking-[-0.03em]">{opening.title}</span>
             <OpeningStatusChip status={opening.status} />
           </span>
           <span className="mt-1 block text-sm text-ink-soft">

@@ -79,7 +79,7 @@ export function JobDetail({ job, saved, onToggleSave, onApply, hrefFor }: Props)
       <ViewTransition name={`job-title-${job.id}`} share="morph" default="none">
         <h2
           id={`job-title-${job.id}`}
-          className="mt-5 font-display text-[clamp(1.75rem,3vw,2.35rem)] leading-[1.08] font-medium tracking-[-0.03em] text-balance"
+          className="mt-5 font-display text-[clamp(1.75rem,3vw,2.35rem)] leading-[1.08] font-bold tracking-[-0.03em] text-balance"
         >
           {job.title}
         </h2>
@@ -113,7 +113,7 @@ export function JobDetail({ job, saved, onToggleSave, onApply, hrefFor }: Props)
 
       <div className="mt-10 space-y-8 border-t border-line pt-8">
         <section>
-          <h3 className="font-display text-lg font-medium tracking-[-0.03em]">About the role</h3>
+          <h3 className="font-display text-lg font-bold tracking-[-0.03em]">About the role</h3>
           <p className="mt-2 leading-relaxed text-ink-soft">{job.summary}</p>
         </section>
         <DetailList title="What you will do" items={job.responsibilities} />
@@ -122,7 +122,7 @@ export function JobDetail({ job, saved, onToggleSave, onApply, hrefFor }: Props)
 
       {similar.length > 0 && (
         <section className="mt-10 border-t border-line pt-8" aria-labelledby={`similar-${job.id}`}>
-          <h3 id={`similar-${job.id}`} className="font-display text-lg font-medium tracking-[-0.03em]">
+          <h3 id={`similar-${job.id}`} className="font-display text-lg font-bold tracking-[-0.03em]">
             Similar roles
           </h3>
           <ul className="mt-3 flex flex-col gap-2">
@@ -158,7 +158,7 @@ function DetailList({ title, items }: { title: string; items: string[] }) {
   if (items.length === 0) return null;
   return (
     <section>
-      <h3 className="font-display text-lg font-medium tracking-[-0.03em]">{title}</h3>
+      <h3 className="font-display text-lg font-bold tracking-[-0.03em]">{title}</h3>
       <ul className="mt-3 space-y-2.5">
         {items.map((item) => (
           <li key={item} className="flex gap-3 leading-relaxed text-ink-soft">

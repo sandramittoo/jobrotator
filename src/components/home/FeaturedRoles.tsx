@@ -62,7 +62,7 @@ export function FeaturedRoles() {
                 </div>
                 <div className="flex flex-1 flex-col px-3 pt-4 pb-3">
                 <ViewTransition name={`job-title-${job.id}`} share="morph" default="none">
-                  <h3 className="font-display text-[1.45rem] leading-[1.1] font-medium tracking-[-0.035em] text-balance">
+                  <h3 className="font-display text-[1.45rem] leading-[1.1] font-bold tracking-[-0.035em] text-balance">
                     {job.title}
                   </h3>
                 </ViewTransition>

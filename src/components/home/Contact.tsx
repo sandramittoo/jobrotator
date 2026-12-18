@@ -27,7 +27,7 @@ export function Contact() {
           <div className="on-ink relative flex flex-col justify-between gap-10 overflow-hidden rounded-[1.125rem] bg-ink p-6 text-paper sm:p-10">
             <div className="relative">
               <Eyebrow tone="dark">Job alerts</Eyebrow>
-              <h3 className="mt-5 font-display text-[clamp(1.75rem,3vw,2.4rem)] leading-[1.05] font-medium tracking-[-0.03em] text-balance">
+              <h3 className="mt-5 font-display text-[clamp(1.75rem,3vw,2.4rem)] leading-[1.05] font-bold tracking-[-0.03em] text-balance">
                 Get new roles in your inbox.
               </h3>
               <p className="mt-4 max-w-sm leading-relaxed text-white/72">
@@ -44,7 +44,7 @@ export function Contact() {
               <Megaphone aria-hidden className="size-5" />
             </span>
             <div>
-              <h3 className="font-display text-xl font-medium tracking-[-0.03em]">Want to sponsor or advertise?</h3>
+              <h3 className="font-display text-xl font-bold tracking-[-0.03em]">Want to sponsor or advertise?</h3>
               <p className="mt-1 max-w-xl text-ink-soft">
                 Put your brand in front of people looking for work and the teams hiring them, and bring your
                 own staff into the rotation.

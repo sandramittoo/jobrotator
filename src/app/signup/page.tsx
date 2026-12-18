@@ -46,7 +46,7 @@ export default function SignUpPage() {
                   <c.icon aria-hidden className="size-5" />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block font-display text-xl font-medium tracking-[-0.03em] text-fg">
+                  <span className="block font-display text-xl font-bold tracking-[-0.03em] text-fg">
                     {c.title}
                   </span>
                   <span className="mt-1 block text-sm leading-relaxed text-ink-soft">

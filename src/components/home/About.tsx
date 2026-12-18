@@ -71,7 +71,7 @@ export function About() {
               }
             >
               <v.icon aria-hidden className={i === 0 ? "size-6 text-paper" : "size-6 text-fg"} />
-              <h3 className="mt-5 font-display text-xl font-medium tracking-[-0.03em] lg:mt-10">{v.title}</h3>
+              <h3 className="mt-5 font-display text-xl font-bold tracking-[-0.03em] lg:mt-10">{v.title}</h3>
               <p className={i === 0 ? "mt-2 leading-relaxed text-white/75" : "mt-2 leading-relaxed text-ink-soft"}>
                 {v.body}
               </p>
@@ -84,7 +84,7 @@ export function About() {
             {/* A monogram stands in for a portrait. */}
             <span
               aria-hidden
-              className="grid size-20 shrink-0 place-items-center rounded-full bg-accent font-display text-2xl font-medium tracking-[-0.04em] text-fg sm:size-24 sm:text-3xl"
+              className="grid size-20 shrink-0 place-items-center rounded-full bg-accent font-display text-2xl font-bold tracking-[-0.04em] text-fg sm:size-24 sm:text-3xl"
             >
               SM
             </span>

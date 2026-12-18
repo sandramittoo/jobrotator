@@ -2,11 +2,13 @@
 
 import {
   ArrowUpRight,
+  Building2,
   CalendarCheck,
   ClipboardList,
   FileSearch,
   Handshake,
   RefreshCw,
+  UserRound,
   UserRoundSearch,
   type LucideIcon,
 } from "lucide-react";
@@ -29,6 +31,11 @@ type Tab = {
   position: string;
   steps: Step[];
   cta: { href: string; label: string };
+};
+
+const TAB_ICONS: Record<string, LucideIcon> = {
+  candidates: UserRound,
+  employers: Building2,
 };
 
 const TABS: Tab[] = [
@@ -91,7 +98,9 @@ export function HowItWorks() {
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
   // The highlight takes the active tab's real position and width, measured
   // after fonts load and again whenever the tabs resize.
-  const [pill, setPill] = useState<{ left: number; width: number } | null>(null);
+  const [pill, setPill] = useState<{ left: number; width: number } | null>(
+    null,
+  );
 
   useEffect(() => {
     const measure = () => {
@@ -112,11 +121,19 @@ export function HowItWorks() {
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
     const last = TABS.length - 1;
     const next =
-      e.key === "ArrowRight" ? (active === last ? 0 : active + 1)
-      : e.key === "ArrowLeft" ? (active === 0 ? last : active - 1)
-      : e.key === "Home" ? 0
-      : e.key === "End" ? last
-      : null;
+      e.key === "ArrowRight"
+        ? active === last
+          ? 0
+          : active + 1
+        : e.key === "ArrowLeft"
+          ? active === 0
+            ? last
+            : active - 1
+          : e.key === "Home"
+            ? 0
+            : e.key === "End"
+              ? last
+              : null;
     if (next === null) return;
     e.preventDefault();
     setActive(next);
@@ -139,17 +156,22 @@ export function HowItWorks() {
             role="tablist"
             aria-label="Choose a path"
             onKeyDown={onKeyDown}
-            className="relative inline-flex self-start rounded-xl bg-surface p-1 lg:self-auto"
+            className="relative inline-flex self-start rounded-full border border-line bg-surface p-1.5 lg:self-auto"
           >
             {/* The highlight slides to the active tab's measured position and width. */}
             <span
               aria-hidden
               className={cn(
-                "absolute inset-y-1 left-0 rounded-lg bg-ink",
+                "absolute inset-y-1.5 left-0 rounded-full bg-paper shadow-lift ring-1 ring-line",
                 // No slide on the first measurement, only between tabs.
-                pill && "transition-[translate,width] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]",
+                pill &&
+                  "transition-[translate,width] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]",
               )}
-              style={pill ? { translate: `${pill.left}px 0`, width: pill.width } : { display: "none" }}
+              style={
+                pill
+                  ? { translate: `${pill.left}px 0`, width: pill.width }
+                  : { display: "none" }
+              }
             />
             {TABS.map((t, i) => (
               <button
@@ -165,12 +187,16 @@ export function HowItWorks() {
                 tabIndex={i === active ? 0 : -1}
                 onClick={() => setActive(i)}
                 className={cn(
-                  "relative rounded-lg px-6 py-2.5 text-sm font-medium whitespace-nowrap transition-colors duration-300 sm:px-8",
-                  i === active ? "text-paper" : "text-ink-soft hover:text-fg",
+                  "relative inline-flex h-11 items-center gap-2 rounded-full px-5 text-sm font-semibold whitespace-nowrap transition-colors duration-300 sm:px-7",
+                  i === active ? "text-ink" : "text-ink-soft hover:text-fg",
                   // Until the highlight is measured, the active tab carries its own background.
-                  i === active && !pill && "bg-ink",
+                  i === active && !pill && "bg-paper shadow-lift",
                 )}
               >
+                {(() => {
+                  const Icon = TAB_ICONS[t.id];
+                  return Icon ? <Icon aria-hidden className="size-4" /> : null;
+                })()}
                 {t.label}
               </button>
             ))}
@@ -192,13 +218,21 @@ export function HowItWorks() {
                 className={cn(
                   "-z-10 object-cover transition-[opacity,scale] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)]",
                   t.position,
-                  i === active ? "scale-100 opacity-100" : "scale-[1.04] opacity-0",
+                  i === active
+                    ? "scale-100 opacity-100"
+                    : "scale-[1.04] opacity-0",
                 )}
               />
             ))}
-            <div aria-hidden className="absolute inset-0 -z-10 bg-[linear-gradient(0deg,rgb(20_18_16/0.6)_0%,transparent_45%)]" />
+            <div
+              aria-hidden
+              className="absolute inset-0 -z-10 bg-[linear-gradient(0deg,rgb(20_18_16/0.6)_0%,transparent_45%)]"
+            />
             <div className="absolute inset-x-0 bottom-0 flex items-end justify-between gap-4 p-5 text-white sm:p-6">
-              <p key={tab.id} className="max-w-xs animate-rise font-display text-xl leading-tight font-medium tracking-[-0.03em] text-balance sm:text-2xl">
+              <p
+                key={tab.id}
+                className="max-w-xs animate-rise font-display text-xl leading-tight font-bold tracking-[-0.03em] text-balance sm:text-2xl"
+              >
                 {tab.caption}
               </p>
               <span className="rounded-full border border-white/50 px-3 py-1 text-xs font-medium whitespace-nowrap">
@@ -227,16 +261,24 @@ export function HowItWorks() {
                     <step.icon aria-hidden className="size-5" />
                   </span>
                   <div className="min-w-0">
-                    <span className="font-display text-sm font-medium text-accent-deep">
+                    <span className="font-display text-sm font-bold text-accent-deep">
                       Step {String(i + 1).padStart(2, "0")}
                     </span>
-                    <h3 className="mt-1 font-display text-xl font-medium tracking-[-0.03em] sm:text-2xl">{step.title}</h3>
-                    <p className="mt-2 leading-relaxed text-ink-soft">{step.body}</p>
+                    <h3 className="mt-1 font-display text-xl font-bold tracking-[-0.03em] sm:text-2xl">
+                      {step.title}
+                    </h3>
+                    <p className="mt-2 leading-relaxed text-ink-soft">
+                      {step.body}
+                    </p>
                   </div>
                 </li>
               ))}
             </ol>
-            <Button href={tab.cta.href} size="lg" className="mt-4 w-full sm:w-auto">
+            <Button
+              href={tab.cta.href}
+              size="lg"
+              className="mt-4 w-full sm:w-auto"
+            >
               {tab.cta.label}
               <ArrowUpRight aria-hidden className="size-4" />
             </Button>

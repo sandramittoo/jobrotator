@@ -112,7 +112,7 @@ export function JoinWizard() {
         <p className="text-sm font-medium text-mute">
           Step {step + 1} of {STEPS.length}
         </p>
-        <h2 ref={headingRef} tabIndex={-1} className="mt-1 font-display text-3xl font-medium tracking-[-0.04em] outline-none">
+        <h2 ref={headingRef} tabIndex={-1} className="mt-1 font-display text-3xl font-bold tracking-[-0.04em] outline-none">
           {current.title}
         </h2>
         <p className="mt-2 mb-7 text-ink-soft">{current.intro}</p>

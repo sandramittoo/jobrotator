@@ -50,7 +50,7 @@ export default function JobsPage() {
         <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_24rem] lg:items-end lg:gap-12">
           <div>
             <Eyebrow>Job board</Eyebrow>
-            <h1 className="mt-5 font-display text-[clamp(2.4rem,5.5vw,4rem)] leading-[0.98] font-medium tracking-[-0.035em]">
+            <h1 className="mt-5 font-display text-[clamp(2.4rem,5.5vw,4rem)] leading-[0.98] font-bold tracking-[-0.035em]">
               Everybody gets a turn.
             </h1>
             <p className="mt-4 max-w-xl text-lg leading-relaxed text-ink-soft">

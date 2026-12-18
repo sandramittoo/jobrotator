@@ -79,7 +79,7 @@ export function ForEmployers() {
           <div id="employers-form" className="flex scroll-mt-24 flex-col rounded-[1.125rem] bg-taupe p-3 sm:rounded-[0.875rem]">
             <div className="flex flex-wrap items-start justify-between gap-4 p-4 sm:p-6">
               <div>
-                <h3 className="font-display text-[clamp(1.6rem,2.6vw,2.1rem)] leading-tight font-medium tracking-[-0.035em]">
+                <h3 className="font-display text-[clamp(1.6rem,2.6vw,2.1rem)] leading-tight font-bold tracking-[-0.035em]">
                   Request talent
                 </h3>
                 <p className="mt-1 text-sm text-ink-soft">Tell us who you need. We will take it from there.</p>
@@ -115,7 +115,7 @@ function ServiceCard({ service }: { service: Service }) {
             <service.icon aria-hidden className="size-4" />
           </span>
         </div>
-        <h3 className="mt-auto pt-8 font-display text-xl leading-tight font-medium tracking-[-0.03em]">{service.title}</h3>
+        <h3 className="mt-auto pt-8 font-display text-xl leading-tight font-bold tracking-[-0.03em]">{service.title}</h3>
         <p className="mt-2 text-sm leading-relaxed text-ink-soft">{service.body}</p>
       </article>
     );
@@ -141,7 +141,7 @@ function ServiceCard({ service }: { service: Service }) {
       </div>
       <div className="mt-auto flex items-end justify-between gap-3 pt-8">
         <div className="min-w-0">
-          <h3 className="font-display text-xl leading-tight font-medium tracking-[-0.03em] text-balance">{service.title}</h3>
+          <h3 className="font-display text-xl leading-tight font-bold tracking-[-0.03em] text-balance">{service.title}</h3>
           <p className="mt-1.5 text-sm leading-relaxed text-white/80">{service.body}</p>
         </div>
         <span className="grid size-9 shrink-0 place-items-center rounded-full border border-white/60 transition-transform duration-300 group-hover:rotate-45">

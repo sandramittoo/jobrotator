@@ -52,7 +52,7 @@ function ApplyForm({ job, onDone }: { job: Job; onDone: () => void }) {
         <span className="grid size-16 animate-rise place-items-center rounded-full bg-surface text-fg">
           <CircleCheck aria-hidden className="size-8" />
         </span>
-        <h3 className="mt-6 font-display text-2xl font-medium tracking-[-0.03em]">Application sent</h3>
+        <h3 className="mt-6 font-display text-2xl font-bold tracking-[-0.03em]">Application sent</h3>
         <p className="mt-2 max-w-sm leading-relaxed text-ink-soft">{message}</p>
         <Button onClick={onDone} className="mt-8" autoFocus>
           Back to jobs

@@ -44,7 +44,7 @@ export default function SponsorsPage() {
         <div className="grid gap-10 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)] lg:gap-14">
           <div>
             <Eyebrow>Sponsors and advertisers</Eyebrow>
-            <h1 className="mt-5 font-display text-[clamp(2.4rem,5.5vw,4rem)] leading-[0.98] font-medium tracking-[-0.035em] text-balance">
+            <h1 className="mt-5 font-display text-[clamp(2.4rem,5.5vw,4rem)] leading-[0.98] font-bold tracking-[-0.035em] text-balance">
               Grow your brand while you help people work.
             </h1>
             <p className="mt-5 max-w-xl text-lg leading-relaxed text-ink-soft">
@@ -60,7 +60,7 @@ export default function SponsorsPage() {
                       <o.icon aria-hidden className="size-5" />
                     </span>
                     <div className="min-w-0">
-                      <h2 className="font-display text-xl font-medium tracking-[-0.03em]">{o.title}</h2>
+                      <h2 className="font-display text-xl font-bold tracking-[-0.03em]">{o.title}</h2>
                       <p className="mt-1.5 leading-relaxed text-ink-soft">{o.body}</p>
                       <ul className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5 text-sm text-fg">
                         {o.points.map((p) => (
@@ -77,7 +77,7 @@ export default function SponsorsPage() {
             </ul>
 
             <section aria-labelledby="looks-title" className="mt-12">
-              <h2 id="looks-title" className="font-display text-2xl font-medium tracking-[-0.03em]">
+              <h2 id="looks-title" className="font-display text-2xl font-bold tracking-[-0.03em]">
                 How partners appear
               </h2>
               <p className="mt-1.5 text-sm text-mute">Shown with sample partners. Every placement is clearly labelled.</p>
@@ -97,7 +97,7 @@ export default function SponsorsPage() {
                 <div>
                   <p className="mb-2 text-xs font-semibold tracking-[0.06em] text-mute uppercase">On a programme</p>
                   <div className="rounded-[1rem] border border-line bg-surface p-5">
-                    <p className="font-display text-lg font-medium tracking-[-0.02em]">Students and new graduates</p>
+                    <p className="font-display text-lg font-bold tracking-[-0.02em]">Students and new graduates</p>
                     <p className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-3 text-xs text-mute">
                       Programme supported by
                       <PartnerLogo partner={PARTNERS[4]} size="sm" />
@@ -113,7 +113,7 @@ export default function SponsorsPage() {
               <div className="relative aspect-[16/7]">
                 <Image src={handshake} alt="" placeholder="blur" sizes="(min-width: 1024px) 560px, 100vw" className="absolute inset-0 size-full object-cover object-[60%_50%]" />
                 <div aria-hidden className="absolute inset-0 bg-gradient-to-t from-ink/80 via-ink/20 to-transparent" />
-                <p className="absolute bottom-4 left-6 flex items-center gap-2 font-display text-xl font-medium tracking-[-0.03em] text-paper">
+                <p className="absolute bottom-4 left-6 flex items-center gap-2 font-display text-xl font-bold tracking-[-0.03em] text-paper">
                   <Handshake aria-hidden className="size-5" />
                   Let us build it together
                 </p>

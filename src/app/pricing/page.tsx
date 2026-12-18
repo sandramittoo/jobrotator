@@ -21,7 +21,7 @@ export default function PricingPage() {
       <Container className="pt-10 pb-16 sm:pt-16">
         <div className="max-w-3xl">
           <Eyebrow>Pricing</Eyebrow>
-          <h1 className="mt-5 font-display text-[clamp(2.4rem,5.5vw,4rem)] leading-[0.98] font-medium tracking-[-0.035em]">
+          <h1 className="mt-5 font-display text-[clamp(2.4rem,5.5vw,4rem)] leading-[0.98] font-bold tracking-[-0.035em]">
             Simple prices. A fair line for everyone.
           </h1>
           <p className="mt-5 text-lg leading-relaxed text-ink-soft">
@@ -35,7 +35,7 @@ export default function PricingPage() {
         </div>
 
         <section aria-labelledby="members-title" className="mt-14">
-          <h2 id="members-title" className="font-display text-2xl font-medium tracking-[-0.03em] sm:text-3xl">
+          <h2 id="members-title" className="font-display text-2xl font-bold tracking-[-0.03em] sm:text-3xl">
             For people looking for work
           </h2>
           <ul className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -50,11 +50,11 @@ export default function PricingPage() {
                   )}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <h3 className="font-display text-xl font-medium tracking-[-0.03em]">{m.name}</h3>
+                    <h3 className="font-display text-xl font-bold tracking-[-0.03em]">{m.name}</h3>
                     {featured && <span className="rounded-md bg-white/15 px-2 py-0.5 text-xs font-medium">Most members</span>}
                   </div>
                   <p className="mt-4 flex items-baseline gap-1">
-                    <span className="font-display text-4xl font-medium tracking-[-0.04em] tabular-nums">
+                    <span className="font-display text-4xl font-bold tracking-[-0.04em] tabular-nums">
                       {m.price === 0 ? "Free" : `$${m.price}`}
                     </span>
                     {m.price > 0 && <span className={featured ? "text-white/75" : "text-mute"}>/ month</span>}
@@ -81,13 +81,13 @@ export default function PricingPage() {
         </section>
 
         <section aria-labelledby="employers-title" className="mt-16">
-          <h2 id="employers-title" className="font-display text-2xl font-medium tracking-[-0.03em] sm:text-3xl">
+          <h2 id="employers-title" className="font-display text-2xl font-bold tracking-[-0.03em] sm:text-3xl">
             For employers
           </h2>
           <div className="mt-6 grid gap-3 lg:grid-cols-3">
             <div className="card flex flex-col p-6">
-              <h3 className="font-display text-xl font-medium tracking-[-0.03em]">Hire through the rotation</h3>
-              <p className="mt-4 font-display text-4xl font-medium tracking-[-0.04em]">Free</p>
+              <h3 className="font-display text-xl font-bold tracking-[-0.03em]">Hire through the rotation</h3>
+              <p className="mt-4 font-display text-4xl font-bold tracking-[-0.04em]">Free</p>
               <p className="mt-1 text-sm text-mute">to register and post openings</p>
               <ul className="mt-4 flex flex-1 flex-col gap-2 text-sm text-ink-soft">
                 {["Post openings and same-day cover", "Offered to the best match, then the next", "Names shared when someone says yes"].map((f) => (
@@ -103,11 +103,11 @@ export default function PricingPage() {
             </div>
             {PLANS.map((p) => (
               <div key={p.id} className="card flex flex-col p-6">
-                <h3 className="flex items-center gap-2 font-display text-xl font-medium tracking-[-0.03em]">
+                <h3 className="flex items-center gap-2 font-display text-xl font-bold tracking-[-0.03em]">
                   <Megaphone aria-hidden className="size-5 text-ink" />
                   {p.name}
                 </h3>
-                <p className="mt-4 font-display text-4xl font-medium tracking-[-0.04em] tabular-nums">${p.price}</p>
+                <p className="mt-4 font-display text-4xl font-bold tracking-[-0.04em] tabular-nums">${p.price}</p>
                 <p className="mt-1 text-sm text-mute">one time, per role</p>
                 <ul className="mt-4 flex flex-1 flex-col gap-2 text-sm text-ink-soft">
                   {p.features.map((f) => (
@@ -130,7 +130,7 @@ export default function PricingPage() {
                 <Handshake aria-hidden className="size-5" />
               </span>
               <div>
-                <h3 className="font-display text-lg font-medium tracking-[-0.02em]">Hiring someone permanently</h3>
+                <h3 className="font-display text-lg font-bold tracking-[-0.02em]">Hiring someone permanently</h3>
                 <p className="mt-1 text-sm text-ink-soft">
                   Buy out a member&apos;s contract with Job Rotator. You set the amount, and every dollar is paid to them
                   as startup money for the new job.
@@ -142,7 +142,7 @@ export default function PricingPage() {
                 <Megaphone aria-hidden className="size-5" />
               </span>
               <div>
-                <h3 className="font-display text-lg font-medium tracking-[-0.02em]">Sponsors and advertisers</h3>
+                <h3 className="font-display text-lg font-bold tracking-[-0.02em]">Sponsors and advertisers</h3>
                 <p className="mt-1 text-sm text-ink-soft">Every partnership is shaped around your goals.</p>
                 <Link href="/sponsors" className="mt-2 inline-flex items-center gap-1 text-sm font-medium text-ink underline-offset-4 hover:underline">
                   See sponsorship options

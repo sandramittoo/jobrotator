@@ -316,7 +316,7 @@ function RoleText({ job, className }: { job: Job; className?: string }) {
   return (
     <div className={`w-[190px] ${className ?? ""}`}>
       <p className="text-xs font-medium tracking-[0.08em] text-accent uppercase">{job.category}</p>
-      <p className="mt-2 line-clamp-2 font-display text-[1.3rem] leading-[1.1] font-medium tracking-[-0.03em] text-balance">
+      <p className="mt-2 line-clamp-2 font-display text-[1.3rem] leading-[1.1] font-bold tracking-[-0.03em] text-balance">
         {shortTitle(job.title)}
       </p>
       <p className="mt-2 truncate text-xs text-white/65">{job.company}</p>

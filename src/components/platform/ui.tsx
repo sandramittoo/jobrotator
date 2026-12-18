@@ -10,7 +10,7 @@ export function Panel({ className, children }: { className?: string; children: R
 export function PanelTitle({ children, action, id }: { children: ReactNode; action?: ReactNode; id?: string }) {
   return (
     <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-      <h2 id={id} className="font-display text-xl font-medium tracking-[-0.03em] sm:text-2xl">
+      <h2 id={id} className="font-display text-xl font-bold tracking-[-0.03em] sm:text-2xl">
         {children}
       </h2>
       {action}
@@ -42,7 +42,7 @@ export function StatTile({
         <p className={cn("text-sm font-medium", tone === "ink" ? "text-white/80" : "text-ink-soft")}>{label}</p>
         {Icon && <Icon aria-hidden className={cn("size-4", tone === "ink" ? "text-white/80" : "text-ink-soft")} />}
       </div>
-      <p className="font-display text-3xl font-medium tracking-[-0.04em] tabular-nums">{value}</p>
+      <p className="font-display text-3xl font-bold tracking-[-0.04em] tabular-nums">{value}</p>
       {hint && <p className={cn("text-sm", tone === "ink" ? "text-white/75" : "text-mute")}>{hint}</p>}
     </div>
   );
@@ -114,7 +114,7 @@ export function EmptyPanel({ icon: Icon, title, children }: { icon: LucideIcon; 
       <span className="grid size-12 place-items-center rounded-full bg-surface text-fg">
         <Icon aria-hidden className="size-5" />
       </span>
-      <p className="font-display text-lg font-medium tracking-[-0.02em]">{title}</p>
+      <p className="font-display text-lg font-bold tracking-[-0.02em]">{title}</p>
       {children && <div className="max-w-sm text-ink-soft">{children}</div>}
     </div>
   );
@@ -229,7 +229,7 @@ export function DashboardHero({
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0">
                 <p className="text-sm text-white/70">{eyebrow}</p>
-                <h1 className="mt-0.5 font-display text-[clamp(1.9rem,3.6vw,2.6rem)] leading-[1.04] font-medium tracking-[-0.035em]">
+                <h1 className="mt-0.5 font-display text-[clamp(1.9rem,3.6vw,2.6rem)] leading-[1.04] font-bold tracking-[-0.035em]">
                   {title}
                 </h1>
               </div>
@@ -248,7 +248,7 @@ export function DashboardHero({
                 <focus.icon aria-hidden className="size-3.5" />
                 {focus.label}
               </p>
-              <p className="mt-1.5 font-display text-lg leading-snug font-medium tracking-[-0.02em]">{focus.title}</p>
+              <p className="mt-1.5 font-display text-lg leading-snug font-bold tracking-[-0.02em]">{focus.title}</p>
               {focus.meta && <p className="mt-0.5 text-sm text-ink-soft">{focus.meta}</p>}
               {focus.action && (
                 <button
@@ -289,7 +289,7 @@ export function DashboardHero({
               <span className="leading-tight sm:truncate">{st.label}</span>
             </dt>
             <dd className="mt-1 flex items-baseline gap-2">
-              <span className="font-display text-2xl font-medium tracking-[-0.04em] tabular-nums sm:text-[2rem]">{st.value}</span>
+              <span className="font-display text-2xl font-bold tracking-[-0.04em] tabular-nums sm:text-[2rem]">{st.value}</span>
               {st.hint && <span className="hidden truncate text-xs text-white/60 sm:inline">{st.hint}</span>}
             </dd>
           </div>

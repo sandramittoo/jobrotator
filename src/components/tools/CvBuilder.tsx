@@ -216,7 +216,7 @@ function CvPage({ cv, ref }: { cv: CvData; ref: React.Ref<HTMLDivElement> }) {
   return (
     <div ref={ref} className="aspect-[210/297] w-full bg-white p-[7%] font-sans text-[#111] [font-size:2.1cqw] print:aspect-auto print:min-h-[297mm] print:w-[210mm] print:[font-size:10pt]">
       <header className="border-b border-[#e6e3df] pb-[1.4em]">
-        <h1 className="font-display text-[2.6em] leading-[1.05] font-medium tracking-[-0.04em]">
+        <h1 className="font-display text-[2.6em] leading-[1.05] font-bold tracking-[-0.04em]">
           {cv.name || <span className="text-[#bbb]">Your name</span>}
         </h1>
         {cv.headline && <p className="mt-[0.3em] text-[1.15em] text-[#545454]">{cv.headline}</p>}
@@ -298,7 +298,7 @@ function Group({ title, action, children }: { title: string; action?: ReactNode;
   return (
     <section className="flex flex-col gap-4">
       <div className="flex items-center justify-between">
-        <h3 className="font-display text-xl font-medium tracking-[-0.03em]">{title}</h3>
+        <h3 className="font-display text-xl font-bold tracking-[-0.03em]">{title}</h3>
         {action}
       </div>
       {children}

@@ -103,7 +103,7 @@ export default function FaqPage() {
         <div className="grid gap-10 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] lg:gap-16">
           <div className="lg:sticky lg:top-28 lg:self-start">
             <Eyebrow>FAQ</Eyebrow>
-            <h1 className="mt-5 font-display text-[clamp(2.4rem,5.5vw,4rem)] leading-[0.98] font-medium tracking-[-0.035em]">
+            <h1 className="mt-5 font-display text-[clamp(2.4rem,5.5vw,4rem)] leading-[0.98] font-bold tracking-[-0.035em]">
               Questions and answers.
             </h1>
             <p className="mt-5 max-w-md text-lg leading-relaxed text-ink-soft">
@@ -120,7 +120,7 @@ export default function FaqPage() {
           <div className="flex flex-col gap-10">
             {GROUPS.map((g) => (
               <section key={g.title} aria-label={g.title}>
-                <h2 className="font-display text-2xl font-medium tracking-[-0.03em]">{g.title}</h2>
+                <h2 className="font-display text-2xl font-bold tracking-[-0.03em]">{g.title}</h2>
                 <div className="card mt-4 divide-y divide-line overflow-hidden">
                   {g.items.map((i) => (
                     <details key={i.q} className="group">

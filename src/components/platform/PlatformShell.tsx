@@ -75,7 +75,7 @@ export function SignInCard({ role }: { role: Role }) {
       <span className="mx-auto grid size-14 place-items-center rounded-full bg-ink text-paper">
         <LogIn aria-hidden className="size-6" />
       </span>
-      <h1 className="mt-6 font-display text-3xl font-medium tracking-[-0.04em]">{copy.title}</h1>
+      <h1 className="mt-6 font-display text-3xl font-bold tracking-[-0.04em]">{copy.title}</h1>
       <p className="mt-3 text-ink-soft">{copy.body}</p>
       <div className="mt-7 flex flex-col gap-2">
         <Button size="lg" href={`/signin?next=${ROLE_PATH[role]}`} className="w-full">

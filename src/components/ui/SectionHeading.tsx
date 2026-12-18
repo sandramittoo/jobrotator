@@ -62,7 +62,7 @@ export function SectionHeading({
       )}
       <h2
         id={id}
-        className="font-display text-[clamp(2.1rem,4.4vw,3.5rem)] leading-[1.02] font-medium tracking-[-0.04em] text-balance"
+        className="font-display text-[clamp(2.1rem,4.4vw,3.5rem)] leading-[1.02] font-bold tracking-[-0.04em] text-balance"
       >
         {title}
       </h2>

@@ -154,7 +154,7 @@ function Dashboard({ state }: { state: PlatformState }) {
                 ))}
                 {past.length > 0 && (
                   <>
-                    <h2 className="mt-6 mb-1 font-display text-xl font-medium tracking-[-0.03em]">Filled and closed</h2>
+                    <h2 className="mt-6 mb-1 font-display text-xl font-bold tracking-[-0.03em]">Filled and closed</h2>
                     {past.map((o) => (
                       <OpeningCard key={o.id} opening={o} members={members} view="employer" />
                     ))}
@@ -182,7 +182,7 @@ function Dashboard({ state }: { state: PlatformState }) {
             <span className="grid size-11 place-items-center rounded-full bg-white/15 text-paper">
               <Siren aria-hidden className="size-5" />
             </span>
-            <p className="mt-4 font-display text-xl font-medium tracking-[-0.03em]">Someone called in sick?</p>
+            <p className="mt-4 font-display text-xl font-bold tracking-[-0.03em]">Someone called in sick?</p>
             <p className="mt-1.5 text-sm text-white/80">
               Post same-day cover and the first person in line gets it within minutes. Their job stays theirs.
             </p>
@@ -198,7 +198,7 @@ function Dashboard({ state }: { state: PlatformState }) {
             </Button>
           </div>
           <Panel className="p-5 sm:p-6">
-            <h2 className="font-display text-lg font-medium tracking-[-0.02em]">Hiring permanently</h2>
+            <h2 className="font-display text-lg font-bold tracking-[-0.02em]">Hiring permanently</h2>
             <p className="mt-1 text-sm text-ink-soft">
               Want to keep someone who worked for you? Buy out their contract with Job Rotator. The buyout is paid
               to them as startup money for the new job.
@@ -226,7 +226,7 @@ function Dashboard({ state }: { state: PlatformState }) {
             )}
           </Panel>
           <Panel className="p-5 sm:p-6">
-            <h2 className="mb-5 font-display text-lg font-medium tracking-[-0.02em]">Recent activity</h2>
+            <h2 className="mb-5 font-display text-lg font-bold tracking-[-0.02em]">Recent activity</h2>
             <ActivityFeed state={state} openings={mine} view="employer" limit={7} />
           </Panel>
         </aside>
@@ -289,7 +289,7 @@ function PeopleList({
           <li key={member.id} className="rounded-[1rem] border border-line bg-paper p-5 shadow-soft">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div className="flex min-w-0 items-start gap-3.5">
-                <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-surface font-display text-sm font-medium text-ink">
+                <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-surface font-display text-sm font-bold text-ink">
                   {member.name.split(" ").map((p) => p[0]).slice(0, 2).join("")}
                 </span>
                 <div className="min-w-0">

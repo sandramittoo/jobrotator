@@ -85,7 +85,7 @@ function Checkout() {
                     {picked && <Check className="size-3" />}
                   </span>
                 </span>
-                <span className="mt-2 font-display text-3xl font-medium tracking-[-0.04em]">
+                <span className="mt-2 font-display text-3xl font-bold tracking-[-0.04em]">
                   ${p.price}
                   <span className="ml-1 text-sm font-normal tracking-normal text-ink-soft">{CURRENCY}</span>
                 </span>

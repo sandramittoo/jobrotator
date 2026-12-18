@@ -170,7 +170,7 @@ function Dashboard({ state }: { state: PlatformState }) {
                 </Panel>
               </div>
               <Panel className="p-5 sm:p-6 lg:sticky lg:top-24">
-                <h2 className="mb-5 font-display text-lg font-medium tracking-[-0.02em]">Recent activity</h2>
+                <h2 className="mb-5 font-display text-lg font-bold tracking-[-0.02em]">Recent activity</h2>
                 <ActivityFeed state={state} openings={state.openings} view="admin" limit={11} />
               </Panel>
             </div>
