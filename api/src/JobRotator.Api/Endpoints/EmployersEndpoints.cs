@@ -173,7 +173,7 @@ public static class EmployersEndpoints
     }
 
     /// <summary>Everything before the first space; employers never see a surname.</summary>
-    private static string FirstName(string name)
+    internal static string FirstName(string name)
     {
         var trimmed = name.Trim();
         var space = trimmed.IndexOf(' ');

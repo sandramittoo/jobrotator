@@ -397,6 +397,126 @@ public sealed class EngineTests(PostgresFixture postgres) : IAsyncLifetime
         Assert.Equal(EngineError.AlreadyAnswered, again.Error);
     }
 
+    private static readonly Guid OtherEmployerId = Fixtures.Id(201);
+
+    /// <summary>A second employer with the same name as the first, and a filled opening for each, placing member 1 at both.</summary>
+    private async Task<(Guid MineOpening, Guid TheirOpening, Guid Mine, Guid Theirs)> SeedTwinEmployersAsync(bool placeAtMine = true)
+    {
+        await SeedMembers(1);
+        await using var db = NewDb();
+        db.Employers.Add(new EmployerEntity
+        {
+            Id = OtherEmployerId,
+            Name = "Northpoint Kitchen",
+            Contact = "Other Boss",
+            Email = "other@example.test",
+            Location = Location.Toronto,
+            Joined = Fixtures.Now.AddDays(-60),
+        });
+        OpeningEntity Filled(Guid id, Guid employer) => new()
+        {
+            Id = id,
+            EmployerId = employer,
+            Title = "Line cook cover",
+            Field = Category.Culinary,
+            Kind = WorkKind.Cover,
+            Location = Location.Toronto,
+            Workplace = Workplace.OnSite,
+            Hours = OpeningHours.Full,
+            Start = Fixtures.Today.AddDays(-30),
+            Spots = 1,
+            Status = OpeningStatus.Filled,
+            Posted = Fixtures.Now.AddDays(-40),
+            Origin = Origin.Posted,
+        };
+        var (mineOpening, theirOpening) = (Fixtures.Id(110), Fixtures.Id(111));
+        db.Openings.AddRange(Filled(mineOpening, EmployerId), Filled(theirOpening, OtherEmployerId));
+        await db.SaveChangesAsync(Ct);
+
+        var (mine, theirs) = (Fixtures.Id(910), Fixtures.Id(911));
+        PlacementEntity Placement(Guid id, Guid opening, int daysAgo) => new()
+        {
+            Id = id,
+            MemberId = Fixtures.Id(1),
+            OpeningId = opening,
+            Title = "Line cook cover",
+            EmployerName = "Northpoint Kitchen",
+            Start = Fixtures.Today.AddDays(-daysAgo),
+            End = Fixtures.Today.AddDays(-daysAgo + 3),
+        };
+        if (placeAtMine) db.Placements.Add(Placement(mine, mineOpening, 30));
+        db.Placements.Add(Placement(theirs, theirOpening, 10));
+        await db.SaveChangesAsync(Ct);
+        return (mineOpening, theirOpening, mine, theirs);
+    }
+
+    private async Task<Guid> SeedBuyoutAsync(Guid? openingId, Guid? employerId = null)
+    {
+        var id = Guid.NewGuid();
+        await using var db = NewDb();
+        db.Buyouts.Add(new BuyoutEntity
+        {
+            Id = id,
+            MemberId = Fixtures.Id(1),
+            EmployerId = employerId ?? EmployerId,
+            OpeningId = openingId,
+            Role = "Sous chef",
+            AmountCents = 150000,
+            Status = BuyoutStatus.Offered,
+            CreatedAt = Fixtures.Now,
+        });
+        await db.SaveChangesAsync(Ct);
+        return id;
+    }
+
+    private async Task<Dictionary<Guid, bool>> HiredFlagsAsync()
+    {
+        await using var db = NewDb();
+        return await db.Placements.AsNoTracking().Where(p => p.MemberId == Fixtures.Id(1)).ToDictionaryAsync(p => p.Id, p => p.Hired, Ct);
+    }
+
+    [Fact]
+    public async Task Buyout_hires_the_placement_at_its_own_opening_not_a_same_named_employers()
+    {
+        var (mineOpening, _, mine, theirs) = await SeedTwinEmployersAsync();
+        var buyout = await SeedBuyoutAsync(mineOpening);
+
+        await NewEngine().RespondToBuyoutAsync(buyout, Fixtures.Id(1), accept: true, Ct);
+
+        // Their placement is the later one, so the old last-placement-by-name rule would have hired it instead.
+        var flags = await HiredFlagsAsync();
+        Assert.Equal(2, flags.Count);
+        Assert.True(flags[mine]);
+        Assert.False(flags[theirs]);
+    }
+
+    [Fact]
+    public async Task Buyout_without_an_opening_matches_placements_by_employer_not_name()
+    {
+        var (_, _, mine, theirs) = await SeedTwinEmployersAsync();
+        var buyout = await SeedBuyoutAsync(openingId: null);
+
+        await NewEngine().RespondToBuyoutAsync(buyout, Fixtures.Id(1), accept: true, Ct);
+
+        var flags = await HiredFlagsAsync();
+        Assert.True(flags[mine]);
+        Assert.False(flags[theirs]);
+    }
+
+    [Fact]
+    public async Task Buyout_from_an_employer_with_no_placement_adds_one_and_leaves_a_same_named_employers_alone()
+    {
+        var (_, _, _, theirs) = await SeedTwinEmployersAsync(placeAtMine: false);
+        var buyout = await SeedBuyoutAsync(openingId: null);
+
+        await NewEngine().RespondToBuyoutAsync(buyout, Fixtures.Id(1), accept: true, Ct);
+
+        var flags = await HiredFlagsAsync();
+        Assert.Equal(2, flags.Count);
+        Assert.False(flags[theirs]);
+        Assert.Single(flags, f => f.Value);
+    }
+
     [Fact]
     public async Task Engine_matches_full_rerun()
     {

@@ -14,7 +14,8 @@ namespace JobRotator.Api.Engine;
 /// Each public method is one READ COMMITTED transaction:
 ///   0. Take the engine's transaction-scoped advisory lock (<c>pg_advisory_xact_lock(4243)</c>), so engine
 ///      actions run strictly one at a time across every API instance and the worker.
-///   1. Lock the member rows the action changes (<c>SELECT ... FOR NO KEY UPDATE</c>, ordered by id).
+///   1. Lock the member rows the action changes (<c>SELECT ... FOR NO KEY UPDATE</c>, ordered by id),
+///      and the buyout row being answered (<c>FOR UPDATE</c>).
 ///   2. Lock every open opening plus the action's target openings (<c>FOR UPDATE</c>, ordered by id).
 ///   3. Re-read everything after the locks, so the action sees what the previous holder committed.
 ///   4. Apply the action with the pure <see cref="Queue"/> functions, then re-run every open opening's line
@@ -140,7 +141,7 @@ public class RotationEngine(AppDbContext db, TimeProvider clock)
     {
         var result = await RunAsync(Lock([memberId]), [], u =>
         {
-            // Read under the member lock: every answer to this member's buyouts holds it.
+            // Read FOR UPDATE inside the engine transaction (see RunAsync), so two answers cannot both see it as offered.
             var row = u.Buyout;
             if (row is null || row.MemberId != memberId || !u.Members.TryGetValue(memberId, out var member))
                 throw new EngineException(EngineError.NotFound);
@@ -156,8 +157,9 @@ public class RotationEngine(AppDbContext db, TimeProvider clock)
 
             var employer = u.EmployerNames[buyout.EmployerId];
             var placements = member.Placements.ToList();
-            if (placements.Count > 0 && placements[^1].Employer == employer)
-                placements[^1] = placements[^1] with { Hired = true };
+            var at = HiredPlacement(placements, buyout, employer, u.BuyoutEmployerOpenings);
+            if (at >= 0)
+                placements[at] = placements[at] with { Hired = true };
             else
                 placements.Add(new Placement(
                     Guid.NewGuid(), buyout.OpeningId ?? Guid.Empty, buyout.Role, employer, BusinessClock.Today(u.Now), null,
@@ -166,6 +168,22 @@ public class RotationEngine(AppDbContext db, TimeProvider clock)
             u.Members[memberId] = member with { Status = MemberStatus.Hired, Placements = placements };
         }, ct, buyoutId);
         return result.Offers;
+    }
+
+    /// <summary>
+    /// Which placement a buyout hires, latest first: the one at the buyout's own opening; else one at any opening of the
+    /// buying employer; else, for placements with no opening, one whose employer name matches (the last resort, as names
+    /// are not unique). -1 means none, and the caller adds a new open-ended placement.
+    /// </summary>
+    private static int HiredPlacement(List<Placement> placements, Buyout buyout, string employerName, HashSet<Guid> employerOpenings)
+    {
+        if (buyout.OpeningId is { } opening)
+        {
+            var own = placements.FindLastIndex(p => p.OpeningId == opening);
+            if (own >= 0) return own;
+        }
+        var byEmployer = placements.FindLastIndex(p => p.OpeningId != Guid.Empty && employerOpenings.Contains(p.OpeningId));
+        return byEmployer >= 0 ? byEmployer : placements.FindLastIndex(p => p.OpeningId == Guid.Empty && p.Employer == employerName);
     }
 
     /// <summary>
@@ -216,6 +234,8 @@ public class RotationEngine(AppDbContext db, TimeProvider clock)
         public Dictionary<Guid, OpeningEntity> OpeningRows { get; } = [];
         public Dictionary<Guid, string> EmployerNames { get; } = [];
         public BuyoutEntity? Buyout { get; set; }
+        /// <summary>Every opening the buyout's employer has posted, to match a member's placements to that employer.</summary>
+        public HashSet<Guid> BuyoutEmployerOpenings { get; } = [];
         public EngineError? ErrorAfterCommit { get; set; }
     }
 
@@ -241,7 +261,11 @@ public class RotationEngine(AppDbContext db, TimeProvider clock)
         }
         if (buyoutId is { } bid)
         {
-            u.Buyout = await db.Buyouts.SingleOrDefaultAsync(b => b.Id == bid, ct);
+            // Locked, so an answer and anything else writing this buyout (such as marking it paid) never interleave.
+            u.Buyout = await db.Buyouts.FromSql($"SELECT * FROM buyouts WHERE id = {bid} FOR UPDATE").SingleOrDefaultAsync(ct);
+            if (u.Buyout is { } locked)
+                u.BuyoutEmployerOpenings.UnionWith(await db.Openings.AsNoTracking()
+                    .Where(o => o.EmployerId == locked.EmployerId).Select(o => o.Id).ToListAsync(ct));
             // Accepting may write a placement pointing at the buyout's opening; lock it with the others.
             if (u.Buyout?.OpeningId is { } buyoutOpening) targetOpenings = [.. targetOpenings, buyoutOpening];
         }
