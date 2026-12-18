@@ -1,4 +1,5 @@
 using JobRotator.Api.Config;
+using JobRotator.Api.Domain;
 using JobRotator.Api.Endpoints;
 using JobRotator.Api.Http;
 using JobRotator.Api.Services;
@@ -16,9 +17,13 @@ if (args.Length > 0 && args[0] is "worker" or "grant-admin" or "seed")
 var builder = WebApplication.CreateBuilder(args);
 
 var optionsBuilder = builder.Services.AddOptions<AppOptions>().BindConfiguration("");
-builder.Services.AddSingleton<IValidateOptions<AppOptions>, AppOptionsValidator>();
-// The OpenAPI document generator starts the app with no settings; skip validation there.
-if (!BuildContext.IsOpenApiGeneration) optionsBuilder.ValidateOnStart();
+// The OpenAPI document generator starts the app with no settings, and the CORS setup reads them
+// lazily, so there the validator is not registered at all.
+if (!BuildContext.IsOpenApiGeneration)
+{
+    builder.Services.AddSingleton<IValidateOptions<AppOptions>, AppOptionsValidator>();
+    optionsBuilder.ValidateOnStart();
+}
 
 if (builder.Environment.IsDevelopment() || builder.Environment.IsEnvironment("Testing"))
 {
@@ -29,6 +34,10 @@ if (builder.Environment.IsDevelopment() || builder.Environment.IsEnvironment("Te
 }
 
 builder.Services.AddSingleton(sp => NpgsqlDataSource.Create(sp.GetRequiredService<IOptions<AppOptions>>().Value.ConnectionString));
+
+// Envelope.Ok and the OpenAPI generator read these, so the host speaks the same JSON as Json.Options.
+builder.Services.ConfigureHttpJsonOptions(o => Json.Configure(o.SerializerOptions));
+builder.Services.AddApiDocument();
 
 builder.Services.AddCors();
 builder.Services.AddOptions<CorsOptions>().Configure<IOptions<AppOptions>>((cors, app) =>
@@ -46,6 +55,7 @@ app.UseEnvelopeErrors();
 
 var v1 = app.MapGroup("/v1");
 v1.MapHealth();
+app.MapDomainCatalogForDocument();
 
 app.Run();
 

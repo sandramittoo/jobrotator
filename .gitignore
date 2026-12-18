@@ -45,3 +45,5 @@ next-env.d.ts
 api/**/bin
 api/**/obj
 api/target
+
+api/openapi/
