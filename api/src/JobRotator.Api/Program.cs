@@ -1,3 +1,4 @@
+using JobRotator.Api.Auth;
 using JobRotator.Api.Config;
 using JobRotator.Api.Data;
 using JobRotator.Api.Domain;
@@ -45,6 +46,10 @@ builder.Services.AddScoped<RotationEngine>();
 builder.Services.ConfigureHttpJsonOptions(o => Json.Configure(o.SerializerOptions));
 builder.Services.AddApiDocument();
 
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddClerkAuth();
+builder.Services.AddRolePolicies();
+
 builder.Services.AddCors();
 builder.Services.AddOptions<CorsOptions>().Configure<IOptions<AppOptions>>((cors, app) =>
     cors.AddDefaultPolicy(p => p.WithOrigins([.. app.Value.Origins]).AllowAnyHeader().AllowAnyMethod()));
@@ -58,9 +63,12 @@ var app = builder.Build();
 // CORS first so every response, including error envelopes, is stamped before anything can replace it.
 app.UseCors();
 app.UseEnvelopeErrors();
+app.UseAuthentication();
+app.UseAuthorization();
 
 var v1 = app.MapGroup("/v1");
 v1.MapHealth();
+v1.MapRoleStubs();
 app.MapDomainCatalogForDocument();
 
 // The test fixture migrates its own database, and the OpenAPI generator has no database at all.

@@ -10,6 +10,7 @@ public sealed class ApiException(int status, string message, IDictionary<string,
     public static ApiException Validation(IDictionary<string, string> errors, string message = "Please check the highlighted fields.") =>
         new(422, message, errors);
 
+    public static ApiException Unauthorized() => new(401, "Please sign in to continue.");
     public static ApiException NotFound() => new(404, "We could not find that.");
     public static ApiException Conflict(string message) => new(409, message);
     public static ApiException Forbidden() => new(403, "You do not have access to that.");

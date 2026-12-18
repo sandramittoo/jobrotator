@@ -5,7 +5,10 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using JobRotator.Api.Http;
 using JobRotator.Api.Services;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.IdentityModel.Protocols;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 
 namespace JobRotator.Tests.Infrastructure;
 
@@ -21,7 +24,18 @@ public class ApiFactory(PostgresFixture postgres) : WebApplicationFactory<Progra
         builder.UseEnvironment("Testing");
         builder.ConfigureLogging(l => l.ClearProviders());
         builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(Settings(postgres.DatabaseUrl)));
-        builder.ConfigureServices(services => services.AddSingleton<IStartupFilter, ThrowingRoutes>());
+        builder.ConfigureServices(services =>
+        {
+            services.AddSingleton<IStartupFilter, ThrowingRoutes>();
+            // Only where the signing keys come from changes: tokens are checked against the test key
+            // instead of Clerk's JWKS. Issuer, algorithm, lifetime and azp rules are the production ones.
+            services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, o =>
+            {
+                var configuration = new OpenIdConnectConfiguration { Issuer = TestTokens.Issuer };
+                configuration.SigningKeys.Add(TestTokens.VerificationKey);
+                o.ConfigurationManager = new StaticConfigurationManager<OpenIdConnectConfiguration>(configuration);
+            });
+        });
     }
 
     public static Dictionary<string, string?> Settings(string databaseUrl) => new()
@@ -29,7 +43,7 @@ public class ApiFactory(PostgresFixture postgres) : WebApplicationFactory<Progra
         ["DATABASE_URL"] = databaseUrl,
         ["ALLOWED_ORIGINS"] = $"{AllowedOrigin},https://other.jobrotator.test",
         ["SITE_URL"] = AllowedOrigin,
-        ["CLERK_ISSUER"] = "https://clerk.jobrotator.test",
+        ["CLERK_ISSUER"] = "https://clerk.test",
         ["CLERK_AUTHORIZED_PARTIES"] = AllowedOrigin,
     };
 }
