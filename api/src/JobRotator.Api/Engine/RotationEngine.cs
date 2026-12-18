@@ -12,6 +12,8 @@ namespace JobRotator.Api.Engine;
 /// respondToBuyout, tick and rerun (src/lib/platform/store.ts), made safe for many people at once.
 ///
 /// Each public method is one READ COMMITTED transaction:
+///   0. Take the engine's transaction-scoped advisory lock (<c>pg_advisory_xact_lock(4243)</c>), so engine
+///      actions run strictly one at a time across every API instance and the worker.
 ///   1. Lock the member rows the action changes (<c>SELECT ... FOR NO KEY UPDATE</c>, ordered by id).
 ///   2. Lock every open opening plus the action's target openings (<c>FOR UPDATE</c>, ordered by id).
 ///   3. Re-read everything after the locks, so the action sees what the previous holder committed.
@@ -19,13 +21,17 @@ namespace JobRotator.Api.Engine;
 ///      against all members, exactly as the demo's <c>rerun</c> does after each change.
 ///   5. Save and commit, and return the offers that are new.
 ///
-/// Lock order is always members first, then openings, each by ascending id. Foreign keys add hidden locks:
-/// inserting a queue entry or placement takes <c>FOR KEY SHARE</c> on the member and opening rows it points at,
-/// often for members this transaction never locked, after it holds the opening locks. Member rows are therefore
-/// locked <c>FOR NO KEY UPDATE</c>, which still makes two actions on the same member wait for each other but does
-/// not block those key-share checks (the engine never changes a member's id). Every opening a new row points at
-/// is in the locked set: an accepted offer's opening is the target, and a buyout's opening is added to it. Every action takes the opening
-/// locks, so line changes run one at a time: two people can never both take the last spot.
+/// The advisory lock comes first and is the real serialisation point: every action re-runs every open opening,
+/// so actions could never run side by side anyway, and taking it first rules out deadlocks between engine
+/// actions whatever rows they touch. Every statement after it sees all that earlier holders committed, including
+/// openings they posted or re-opened. (4242 is the worker's own "one worker at a time" lock; this is a different key.)
+///
+/// The row locks stay, ordered members first then openings, each by ascending id, to guard against writes from
+/// outside the engine (profile edits, admin tools). Foreign keys add hidden locks: inserting a queue entry or
+/// placement takes <c>FOR KEY SHARE</c> on the member and opening rows it points at. Member rows are therefore
+/// locked <c>FOR NO KEY UPDATE</c>, which still conflicts with other updates of the member but not with those
+/// key-share checks (the engine never changes a member's id), and every opening a new row points at is in the
+/// locked set: an accepted offer's opening is the target, and a buyout's opening is added to it.
 /// </summary>
 public class RotationEngine(AppDbContext db, TimeProvider clock)
 {
@@ -185,6 +191,9 @@ public class RotationEngine(AppDbContext db, TimeProvider clock)
 
     // ---------- the transaction ----------
 
+    /// <summary>Advisory lock key for engine actions. Distinct from the worker's single-instance lock, 4242.</summary>
+    private const long EngineLockKey = 4243;
+
     /// <summary>Which member rows an action locks, as a <c>FOR NO KEY UPDATE</c> query ordered by id.</summary>
     private sealed record MemberLock(Func<DbSet<MemberEntity>, IQueryable<MemberEntity>>? Query);
 
@@ -215,6 +224,8 @@ public class RotationEngine(AppDbContext db, TimeProvider clock)
         // Rows tracked by an earlier call would shadow what the locks let us re-read.
         db.ChangeTracker.Clear();
         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
+        // 0. One engine action at a time, before any row lock.
+        await db.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock({EngineLockKey})", ct);
         var u = new Unit(clock.GetUtcNow());
 
         // 1. Members first, by id.
@@ -233,19 +244,10 @@ public class RotationEngine(AppDbContext db, TimeProvider clock)
             if (u.Buyout?.OpeningId is { } buyoutOpening) targetOpenings = [.. targetOpenings, buyoutOpening];
         }
 
-        // 2. Then openings, by id: every open one, plus the targets whatever their status. Each statement sees
-        // only what was committed when it started, so an opening posted or re-opened by a transaction we just
-        // waited for is missed; ask again until the set stops growing.
-        List<OpeningEntity> openingRows;
-        var locked = 0;
-        while (true)
-        {
-            openingRows = await db.Openings
-                .FromSql($"SELECT * FROM openings WHERE status = 'open' OR id = ANY({targetOpenings}) ORDER BY id FOR UPDATE")
-                .ToListAsync(ct);
-            if (openingRows.Count == locked) break;
-            locked = openingRows.Count;
-        }
+        // 2. Then openings, by id: every open one, plus the targets whatever their status.
+        var openingRows = await db.Openings
+            .FromSql($"SELECT * FROM openings WHERE status = 'open' OR id = ANY({targetOpenings}) ORDER BY id FOR UPDATE")
+            .ToListAsync(ct);
         var openingIds = openingRows.Select(o => o.Id).ToArray();
         await db.QueueEntries.Where(q => openingIds.Contains(q.OpeningId)).LoadAsync(ct);
 
@@ -268,7 +270,7 @@ public class RotationEngine(AppDbContext db, TimeProvider clock)
             .ToDictionary(x => (x.Id, x.MemberId), x => x.State);
 
         // 4. The action, then the demo's rerun over every open opening. Offers held by anyone no longer
-        // available (a pause or placement that raced a post or re-open) are passed on first.
+        // available (for example a status written outside the engine) are passed on first.
         action(u);
         foreach (var (id, opening) in u.Openings.Where(x => x.Value.Status == OpeningStatus.Open).ToList())
         {
