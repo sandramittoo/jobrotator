@@ -16,7 +16,18 @@ public class OfferNotifier(AppDbContext db, IMailer mailer, IOptions<AppOptions>
     public async Task SendAsync(IReadOnlyList<OfferEvent> offers, CancellationToken ct)
     {
         if (offers.Count == 0) return;
+        try
+        {
+            await SendAllAsync(offers, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            log.LogError(ex, "Could not look up the details to email {Count} offers", offers.Count);
+        }
+    }
 
+    private async Task SendAllAsync(IReadOnlyList<OfferEvent> offers, CancellationToken ct)
+    {
         var memberIds = offers.Select(o => o.MemberId).Distinct().ToArray();
         var openingIds = offers.Select(o => o.OpeningId).Distinct().ToArray();
         var members = await db.Members.AsNoTracking().Where(m => memberIds.Contains(m.Id))

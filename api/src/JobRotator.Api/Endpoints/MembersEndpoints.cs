@@ -129,8 +129,11 @@ public static class MembersEndpoints
         var id = await user.MemberIdAsync();
         var current = await db.Members.AsNoTracking().Where(m => m.Id == id).Select(m => (MemberStatus?)m.Status).FirstOrDefaultAsync(ct)
             ?? throw ApiException.NotFound();
+        // Members switch only between available and paused. Placed ends by itself; coming back from hired is an admin action.
         if (current == MemberStatus.Placed)
             throw ApiException.Conflict("You are on a placement, so your status changes when it ends.");
+        if (current == MemberStatus.Hired)
+            throw ApiException.Conflict("You were hired permanently, so your status is locked. Contact us if you want to come back to the lines.");
 
         IReadOnlyList<OfferEvent> offers;
         try

@@ -339,6 +339,24 @@ public class MembersTests(ApiFactory factory, PostgresFixture postgres) : IClass
     }
 
     [Fact]
+    public async Task A_hired_member_cannot_switch_status()
+    {
+        await OpenOpeningAsync();
+        await JoinAs("user_ada", "ada@example.test");
+        await using (var scope = factory.Services.CreateAsyncScope())
+            await scope.ServiceProvider.GetRequiredService<AppDbContext>().Members.ExecuteUpdateAsync(s => s.SetProperty(m => m.Status, MemberStatus.Hired), Ct);
+        factory.Mailer.Clear();
+
+        var res = await As("user_ada").PostAsJsonAsync("/v1/me/member/status", new { status = "available" }, Ct);
+
+        Assert.Equal(HttpStatusCode.Conflict, res.StatusCode);
+        Assert.DoesNotContain("\u2014", (await Body(res)).GetProperty("message").GetString());
+        await using var check = factory.Services.CreateAsyncScope();
+        Assert.Equal(MemberStatus.Hired, await check.ServiceProvider.GetRequiredService<AppDbContext>().Members.Select(m => m.Status).SingleAsync(Ct));
+        Assert.Empty(factory.Mailer.Sent);
+    }
+
+    [Fact]
     public async Task A_placement_with_no_opening_has_a_null_opening_id()
     {
         var joined = await JoinAs("user_ada", "ada@example.test");
