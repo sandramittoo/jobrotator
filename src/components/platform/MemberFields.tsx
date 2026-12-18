@@ -70,16 +70,46 @@ export function draftToInput(d: MemberDraft) {
   };
 }
 
-export function BasicsSection({ value, onChange, errors }: SectionProps) {
+export function BasicsSection({
+  value,
+  onChange,
+  errors,
+  lockEmail = false,
+  phoneRequired = false,
+}: SectionProps & {
+  /** The email came from the sign in (Clerk) and cannot be changed here. */
+  lockEmail?: boolean;
+  /** The API needs a phone number, so with Clerk it is not optional. */
+  phoneRequired?: boolean;
+}) {
   return (
     <div className="grid gap-4 sm:grid-cols-2">
       <div data-field="name">
         <Input label="Full name" autoComplete="name" value={value.name} onChange={(e) => onChange({ name: e.target.value })} error={errors.name} />
       </div>
       <div data-field="email">
-        <Input label="Email" type="email" autoComplete="email" value={value.email} onChange={(e) => onChange({ email: e.target.value })} error={errors.email} />
+        <Input
+          label="Email"
+          type="email"
+          autoComplete="email"
+          value={value.email}
+          readOnly={lockEmail}
+          onChange={(e) => onChange({ email: e.target.value })}
+          error={errors.email}
+        />
       </div>
-      <Input label="Phone" optional type="tel" autoComplete="tel" value={value.phone} onChange={(e) => onChange({ phone: e.target.value })} hint="So employers can reach you after you say yes." />
+      <div data-field="phone">
+        <Input
+          label="Phone"
+          optional={!phoneRequired}
+          type="tel"
+          autoComplete="tel"
+          value={value.phone}
+          onChange={(e) => onChange({ phone: e.target.value })}
+          hint="So employers can reach you after you say yes."
+          error={errors.phone}
+        />
+      </div>
       <div data-field="location">
         <Select
           label="Where do you live?"

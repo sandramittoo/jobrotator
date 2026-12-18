@@ -1,9 +1,12 @@
+import { ClerkProvider } from "@clerk/nextjs";
 import type { Metadata, Viewport } from "next";
 import { Figtree, Newsreader } from "next/font/google";
 import { AnnouncementBar } from "@/components/layout/AnnouncementBar";
 import { Footer } from "@/components/layout/Footer";
 import { Header } from "@/components/layout/Header";
 import { StructuredData } from "@/components/layout/StructuredData";
+import { clerkTheme } from "@/components/auth/ClerkTheme";
+import { clerkEnabled, clerkPublishableKey } from "@/lib/authMode";
 import { SITE_URL } from "@/lib/site";
 import "./globals.css";
 
@@ -51,19 +54,38 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
       className={`${figtree.variable} ${newsreader.variable}`}
     >
       <body className="flex min-h-dvh flex-col">
-        <StructuredData />
-        
-        <AnnouncementBar />
-        <Header />
-        <main
-          id="main"
-          tabIndex={-1}
-          className="flex-1 pb-16 outline-none sm:pb-24"
-        >
-          {children}
-        </main>
-        <Footer />
+        {/* Clerk only when it is switched on; demo mode renders the page as before. */}
+        {clerkEnabled ? (
+          <ClerkProvider
+            publishableKey={clerkPublishableKey}
+            signInUrl="/signin"
+            signUpUrl="/signup"
+            appearance={clerkTheme}
+          >
+            <Page>{children}</Page>
+          </ClerkProvider>
+        ) : (
+          <Page>{children}</Page>
+        )}
       </body>
     </html>
+  );
+}
+
+function Page({ children }: { children: React.ReactNode }) {
+  return (
+    <>
+      <StructuredData />
+      <AnnouncementBar />
+      <Header />
+      <main
+        id="main"
+        tabIndex={-1}
+        className="flex-1 pb-16 outline-none sm:pb-24"
+      >
+        {children}
+      </main>
+      <Footer />
+    </>
   );
 }

@@ -1,19 +1,22 @@
 "use client";
 
 import { ArrowRight, Briefcase, CircleAlert, LoaderCircle, ShieldCheck, UserRound } from "lucide-react";
+import { SignIn } from "@clerk/nextjs";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/fields";
 import { issues, signInSchema } from "@/lib/platform/schemas";
 import { ADMIN_EMAIL, DEMO_PASSWORD } from "@/lib/platform/seed";
 import { platform } from "@/lib/platform/store";
-import type { Role } from "@/lib/platform/types";
+import { clerkEnabled } from "@/lib/authMode";
 import { AuthHeading } from "./AuthLayout";
+import { clerkFormTheme } from "./ClerkTheme";
 import { PasswordInput } from "./PasswordInput";
+import { ROLE_HOME, useAccount } from "./useAccount";
 
-export const ROLE_HOME: Record<Role, string> = { member: "/account", employer: "/hire", admin: "/admin" };
+export { ROLE_HOME };
 
 const SAMPLES = [
   { icon: UserRound, label: "Member", who: "Alex Morgan", email: "alex@example.com" },
@@ -26,7 +29,7 @@ function safeNext(next: string | null) {
   return next && next.startsWith("/") && !next.startsWith("//") ? next : null;
 }
 
-export function SignInForm() {
+function DemoSignInForm() {
   const router = useRouter();
   const params = useSearchParams();
   const [email, setEmail] = useState("");
@@ -126,3 +129,47 @@ export function SignInForm() {
     </div>
   );
 }
+
+/**
+ * Clerk's sign in under the same heading. Clerk brings the person back to
+ * this page once they are in; it then sends them to their dashboard, or to
+ * /signup if they have not made a member or employer profile yet.
+ */
+function ClerkSignInForm() {
+  const router = useRouter();
+  const params = useSearchParams();
+  const me = useAccount();
+  const next = safeNext(params.get("next"));
+  const back = next ? `/signin?next=${encodeURIComponent(next)}` : "/signin";
+
+  useEffect(() => {
+    if (!me.ready || !me.signedIn) return;
+    router.replace(me.role ? (next ?? ROLE_HOME[me.role]) : "/signup");
+  }, [me.ready, me.signedIn, me.role, next, router]);
+
+  return (
+    <div>
+      <AuthHeading eyebrow="Welcome back" title="Sign in">
+        One sign in for members, employers and the Job Rotator team.
+      </AuthHeading>
+      <div className="mt-8">
+        {me.signedIn ? (
+          <p role="status" className="flex items-center gap-2 text-ink-soft">
+            <LoaderCircle aria-hidden className="size-4 animate-spin" />
+            Signing in
+          </p>
+        ) : (
+          <SignIn routing="hash" forceRedirectUrl={back} signUpUrl="/signup" appearance={clerkFormTheme} />
+        )}
+      </div>
+      <p className="mt-6 text-center text-ink-soft">
+        New to Job Rotator?{" "}
+        <Link href="/signup" className="font-medium text-ink underline underline-offset-4">
+          Create an account
+        </Link>
+      </p>
+    </div>
+  );
+}
+
+export const SignInForm = clerkEnabled ? ClerkSignInForm : DemoSignInForm;

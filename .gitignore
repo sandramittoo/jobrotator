@@ -47,3 +47,7 @@ api/**/obj
 api/target
 
 api/openapi/
+
+# playwright
+/test-results/
+/playwright-report/

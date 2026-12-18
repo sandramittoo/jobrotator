@@ -11,6 +11,7 @@
     "api:types:check": "npm run api:types && git diff --exit-code src/lib/api-types"
   },
   "dependencies": {
+    "@clerk/nextjs": "^7.15.2",
     "@fontsource/inter-tight": "^5.3.1",
     "lucide-react": "^1.92.0",
     "next": "16.5.2",
@@ -20,6 +21,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^20",
     "@types/react": "^19",

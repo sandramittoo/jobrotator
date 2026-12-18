@@ -8,11 +8,7 @@ import { Button } from "@/components/ui/Button";
 import { Sheet } from "@/components/ui/dialog";
 import { cn } from "@/lib/format";
 import { useSavedJobs } from "@/lib/hooks";
-import {
-  currentEmployer,
-  currentMember,
-  usePlatform,
-} from "@/lib/platform/store";
+import { ROLE_HOME, useAccount } from "@/components/auth/useAccount";
 import { Logo } from "./Logo";
 import { NAV_LINKS } from "./nav";
 
@@ -39,21 +35,14 @@ export function Header() {
     };
   }, []);
   const { saved } = useSavedJobs();
-  const platform = usePlatform();
-  const session = platform?.session ?? null;
-  const accountName = platform
-    ? (currentMember(platform)?.name ??
-      currentEmployer(platform)?.name ??
-      (session?.role === "admin" ? "Admin" : ""))
-    : "";
+  // The demo store's session, or the Clerk user when Clerk is on.
+  const me = useAccount();
+  const session = me.signedIn ? me : null;
+  const accountName = me.name;
   const account = session
     ? {
-        href:
-          session.role === "member"
-            ? "/account"
-            : session.role === "employer"
-              ? "/hire"
-              : "/admin",
+        // Signed in with no profile yet: finish signing up first.
+        href: session.role ? ROLE_HOME[session.role] : "/signup",
         label: "My dashboard",
       }
     : { href: "/signin", label: "Sign in" };

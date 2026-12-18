@@ -1,12 +1,17 @@
 "use client";
 
-import { ArrowLeft, ArrowRight, Check, LoaderCircle } from "lucide-react";
+import { useAuth } from "@clerk/nextjs";
+import { ArrowLeft, ArrowRight, Check, CircleAlert, LoaderCircle } from "lucide-react";
 import Link from "next/link";
+import { ClerkSignUpStep } from "@/components/auth/ClerkSignUpStep";
 import { PasswordInput } from "@/components/auth/PasswordInput";
+import { ROLE_HOME, useAccount } from "@/components/auth/useAccount";
 import { useRouter } from "next/navigation";
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { z } from "zod";
 import { Button } from "@/components/ui/Button";
+import { addCredential, createMember, type NewMemberBody } from "@/lib/authApi";
+import { clerkEnabled } from "@/lib/authMode";
 import { cn } from "@/lib/format";
 import {
   issues,
@@ -29,7 +34,7 @@ import {
   type MemberDraft,
 } from "./MemberFields";
 
-const STEPS: { title: string; short: string; intro: string; schema: z.ZodType }[] = [
+const STEPS: { title: string; short: string; intro: string; schema: z.ZodObject }[] = [
   { title: "About you", short: "About you", intro: "The basics, so employers can reach you once you say yes.", schema: memberBasicsSchema },
   {
     title: "Your skills", short: "Skills",
@@ -45,11 +50,36 @@ const STEPS: { title: string; short: string; intro: string; schema: z.ZodType }[
   { title: "Your membership", short: "Membership", intro: "Priced by stage of life. Every plan gets the same place in line.", schema: memberPlanSchema },
 ];
 
-export function JoinWizard() {
-  const router = useRouter();
+/** The step that asks for a field, so an error from the API can be shown where it belongs. */
+function stepOf(field: string) {
+  const top = field.split(/[.[]/)[0];
+  const i = STEPS.findIndex((s) => top in s.schema.shape);
+  return i < 0 ? 0 : i;
+}
+
+/** The phone pattern the API checks, so the mistake shows on the first step and not at the end. */
+const PHONE = /^\+?[\d\s().-]{7,20}$/;
+
+/** What finishing returns when it did not work: field errors and a message for the top of the form. */
+type Outcome = { errors?: Record<string, string>; failure?: string } | void;
+
+type WizardProps = {
+  /** Demo mode asks for a password on the first step; with Clerk the sign up already did. */
+  withPassword: boolean;
+  /** With Clerk the email is the one the person signed up with. */
+  lockEmail?: boolean;
+  phoneRequired?: boolean;
+  initial?: Partial<MemberDraft>;
+  /** Checks on the first step beyond its schema. */
+  checkBasics: (draft: MemberDraft, password: string) => Record<string, string>;
+  finish: (draft: MemberDraft, password: string) => Promise<Outcome>;
+};
+
+function Wizard({ withPassword, lockEmail = false, phoneRequired = false, initial, checkBasics, finish }: WizardProps) {
   const [step, setStep] = useState(0);
-  const [draft, setDraft] = useState<MemberDraft>(emptyDraft);
+  const [draft, setDraft] = useState<MemberDraft>(() => ({ ...emptyDraft(), ...initial }));
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [failure, setFailure] = useState("");
   const headingRef = useRef<HTMLHeadingElement>(null);
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -69,12 +99,7 @@ export function JoinWizard() {
   async function next(e: FormEvent) {
     e.preventDefault();
     const parsed = current.schema.safeParse(draftToInput(draft));
-    const extra: Record<string, string> = {};
-    if (step === 0) {
-      const pw = passwordSchema.safeParse(password);
-      if (!pw.success) extra.password = pw.error.issues[0].message;
-      if (parsed.success && platform.emailTaken(draft.email)) extra.email = "An account already uses this email. Sign in instead.";
-    }
+    const extra: Record<string, string> = step === 0 ? checkBasics(draft, password) : {};
     if (!parsed.success || Object.keys(extra).length) {
       const found = { ...(parsed.success ? {} : issues(parsed.error)), ...extra };
       setErrors(found);
@@ -86,10 +111,19 @@ export function JoinWizard() {
     }
     if (!last) return go(step + 1);
 
-    const input = draftToInput(draft) as unknown as Parameters<typeof platform.joinAsMember>[0];
     setBusy(true);
-    await platform.joinAsMember(input, password);
-    router.push("/account?welcome=1");
+    setFailure("");
+    const outcome = await finish(draft, password);
+    if (outcome) {
+      setBusy(false);
+      setFailure(outcome.failure ?? "");
+      const found = outcome.errors ?? {};
+      const first = Object.keys(found)[0];
+      if (first) {
+        setStep(stepOf(first));
+        setErrors(found);
+      }
+    }
   }
 
   const props = { value: draft, onChange: (p: Partial<MemberDraft>) => setDraft((d) => ({ ...d, ...p })), errors };
@@ -109,6 +143,12 @@ export function JoinWizard() {
       </ol>
 
       <form noValidate onSubmit={next} className="mt-8">
+        {failure && (
+          <p role="alert" className="mb-6 flex items-start gap-2 rounded-xl bg-[#fdecea] px-3.5 py-3 text-sm font-medium text-danger">
+            <CircleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
+            {failure}
+          </p>
+        )}
         <p className="text-sm font-medium text-mute">
           Step {step + 1} of {STEPS.length}
         </p>
@@ -120,17 +160,19 @@ export function JoinWizard() {
         <div key={step} className="animate-rise">
           {step === 0 && (
             <>
-              <BasicsSection {...props} />
-              <div data-field="password" className="mt-4">
-                <PasswordInput
-                  label="Create a password"
-                  autoComplete="new-password"
-                  hint="At least 8 characters, with a letter and a number. You will use it to sign in."
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  error={errors.password}
-                />
-              </div>
+              <BasicsSection {...props} lockEmail={lockEmail} phoneRequired={phoneRequired} />
+              {withPassword && (
+                <div data-field="password" className="mt-4">
+                  <PasswordInput
+                    label="Create a password"
+                    autoComplete="new-password"
+                    hint="At least 8 characters, with a letter and a number. You will use it to sign in."
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    error={errors.password}
+                  />
+                </div>
+              )}
             </>
           )}
           {step === 1 && <SkillsSection {...props} />}
@@ -146,7 +188,7 @@ export function JoinWizard() {
             <Link href="/privacy" className="underline underline-offset-2 hover:text-ink">Privacy Policy</Link>.
           </p>
         )}
-        {last && (
+        {last && withPassword && (
           <p className="mt-2 text-sm text-mute">
             In the demo your membership starts straight away. When the backend is live, this step takes
             the monthly payment securely with Stripe.
@@ -169,12 +211,125 @@ export function JoinWizard() {
           </Button>
         </div>
       </form>
-      <p className="mt-6 text-center text-sm text-ink-soft">
-        Already have an account?{" "}
-        <Link href="/signin?next=/account" className="font-medium text-ink underline underline-offset-4">
-          Sign in
-        </Link>
-      </p>
+      {withPassword && (
+        <p className="mt-6 text-center text-sm text-ink-soft">
+          Already have an account?{" "}
+          <Link href="/signin?next=/account" className="font-medium text-ink underline underline-offset-4">
+            Sign in
+          </Link>
+        </p>
+      )}
     </div>
   );
 }
+
+/** Demo mode: the in-browser store, exactly as before. */
+function DemoJoinWizard() {
+  const router = useRouter();
+  return (
+    <Wizard
+      withPassword
+      checkBasics={(draft, password) => {
+        const extra: Record<string, string> = {};
+        const pw = passwordSchema.safeParse(password);
+        if (!pw.success) extra.password = pw.error.issues[0].message;
+        if (memberBasicsSchema.safeParse(draftToInput(draft)).success && platform.emailTaken(draft.email))
+          extra.email = "An account already uses this email. Sign in instead.";
+        return extra;
+      }}
+      finish={async (draft, password) => {
+        const input = draftToInput(draft) as unknown as Parameters<typeof platform.joinAsMember>[0];
+        await platform.joinAsMember(input, password);
+        router.push("/account?welcome=1");
+      }}
+    />
+  );
+}
+
+/** The profile as POST /v1/members takes it. Credentials are added one by one after. */
+function toNewMember(draft: MemberDraft): NewMemberBody {
+  // Every step has passed its schema by now, so the fields are filled in.
+  const { credentials: _credentials, ...rest } = draftToInput(draft);
+  return { ...rest, name: rest.name.trim(), email: rest.email.trim(), phone: rest.phone.trim() } as NewMemberBody;
+}
+
+/**
+ * Clerk: sign up first (in place of the password field), then the same five
+ * steps. Finishing creates the profile with POST /v1/members and adds each
+ * certificate with POST /v1/me/credentials. Proof files are added later from
+ * the profile page.
+ */
+function ClerkJoinWizard() {
+  const router = useRouter();
+  const me = useAccount();
+  const { getToken } = useAuth();
+  const created = useRef(false);
+  const added = useRef(new Set<string>());
+
+  // Someone who already has a profile has nothing to join.
+  useEffect(() => {
+    if (me.ready && me.role) router.replace(ROLE_HOME[me.role]);
+  }, [me.ready, me.role, router]);
+
+  if (me.ready && !me.signedIn) {
+    return (
+      <div className="rounded-[1.125rem] border border-line bg-paper p-5 sm:p-8">
+        <h2 className="font-display text-3xl font-bold tracking-[-0.04em]">Create your account</h2>
+        <p className="mt-2 mb-7 text-ink-soft">
+          Start with your email and a password. Then tell us about your skills and when you can work.
+        </p>
+        <ClerkSignUpStep returnTo="/join" />
+        <p className="mt-6 text-center text-sm text-ink-soft">
+          Already have an account?{" "}
+          <Link href="/signin?next=/account" className="font-medium text-ink underline underline-offset-4">
+            Sign in
+          </Link>
+        </p>
+      </div>
+    );
+  }
+  if (!me.ready || me.role) {
+    return <div role="status" aria-label="Loading" className="h-[36rem] skeleton rounded-[1.125rem]" />;
+  }
+
+  return (
+    <Wizard
+      withPassword={false}
+      lockEmail
+      phoneRequired
+      initial={{ name: me.name, email: me.email }}
+      checkBasics={(draft): Record<string, string> =>
+        PHONE.test(draft.phone.trim()) ? {} : { phone: "Enter a phone number with 7 to 20 digits, for example 416-555-0100." }
+      }
+      finish={async (draft) => {
+        const token = () => getToken();
+        // A retry after a certificate failed must not try to join a second time.
+        if (!created.current) {
+          const res = await createMember(token, toNewMember(draft));
+          if (!res.ok) return { errors: res.errors, failure: res.message };
+          created.current = true;
+        }
+        const missed: string[] = [];
+        for (const c of draft.credentials) {
+          if (added.current.has(c.id)) continue;
+          const res = await addCredential(token, {
+            kind: c.kind,
+            name: c.name.trim(),
+            issuer: c.issuer.trim(),
+            year: c.year.trim(),
+            expires: c.expires || null,
+          });
+          if (res.ok) added.current.add(c.id);
+          else missed.push(c.name.trim());
+        }
+        if (missed.length)
+          return {
+            failure: `Your profile is saved, but we could not add ${missed.join(", ")}. Try again, or add it later from your profile.`,
+          };
+        router.push("/account?welcome=1");
+      }}
+    />
+  );
+}
+
+export const JoinWizard = clerkEnabled ? ClerkJoinWizard : DemoJoinWizard;
