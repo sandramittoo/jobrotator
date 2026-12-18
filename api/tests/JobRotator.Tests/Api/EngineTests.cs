@@ -206,6 +206,44 @@ public sealed class EngineTests(PostgresFixture postgres) : IAsyncLifetime
         }
     }
 
+    /// <summary>
+    /// Posting builds a line that includes member 1 (its queue_entries insert takes an FK share lock on the
+    /// member row) while member 1, holding their own member lock, accepts elsewhere or pauses. Neither may deadlock.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Posting_while_a_member_accepts_or_pauses_does_not_deadlock(bool accept)
+    {
+        await SeedMembers(1, 2);
+        var a = await Post("Line cook A");
+        Assert.Equal(QueueState.Offered, await StateOf(a, 1));
+
+        var poster = NewEngine();
+        var member = NewEngine();
+        var results = await Task.WhenAll(
+            Attempt(async () => await poster.PostOpeningAsync(Input("Line cook B"), Origin.Posted, Ct)),
+            Attempt(() => accept
+                ? member.RespondToOfferAsync(a, Fixtures.Id(1), accept: true, Ct)
+                : member.SetMemberStatusAsync(Fixtures.Id(1), MemberStatus.Paused, Ct)));
+
+        Assert.All(results, r => Assert.Null(r));
+        await using var db = NewDb();
+        var b = (await db.Openings.AsNoTracking().SingleAsync(o => o.Title == "Line cook B", Ct)).Id;
+        var m1 = await db.Members.AsNoTracking().SingleAsync(m => m.Id == Fixtures.Id(1), Ct);
+        Assert.Equal(accept ? MemberStatus.Placed : MemberStatus.Paused, m1.Status);
+        Assert.DoesNotContain(await Line(b), e => e.MemberId == Fixtures.Id(1) && e.State == QueueState.Offered);
+        Assert.Equal(QueueState.Offered, await StateOf(b, 2));
+        Assert.Empty(await NewEngine().RerunAsync(Ct));
+
+        static async Task<Exception?> Attempt(Func<Task> action)
+        {
+            await Task.Yield();
+            try { await action(); return null; }
+            catch (Exception e) { return e; }
+        }
+    }
+
     [Fact]
     public async Task Tick_frees_members_whose_placement_ended()
     {

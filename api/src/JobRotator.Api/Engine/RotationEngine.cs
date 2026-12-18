@@ -12,14 +12,19 @@ namespace JobRotator.Api.Engine;
 /// respondToBuyout, tick and rerun (src/lib/platform/store.ts), made safe for many people at once.
 ///
 /// Each public method is one READ COMMITTED transaction:
-///   1. Lock the member rows the action changes (<c>SELECT ... FOR UPDATE</c>, ordered by id).
-///   2. Lock every open opening plus the action's target opening (<c>FOR UPDATE</c>, ordered by id).
+///   1. Lock the member rows the action changes (<c>SELECT ... FOR NO KEY UPDATE</c>, ordered by id).
+///   2. Lock every open opening plus the action's target openings (<c>FOR UPDATE</c>, ordered by id).
 ///   3. Re-read everything after the locks, so the action sees what the previous holder committed.
 ///   4. Apply the action with the pure <see cref="Queue"/> functions, then re-run every open opening's line
 ///      against all members, exactly as the demo's <c>rerun</c> does after each change.
 ///   5. Save and commit, and return the offers that are new.
 ///
-/// Lock order is always members first, then openings, each by ascending id. Every action takes the opening
+/// Lock order is always members first, then openings, each by ascending id. Foreign keys add hidden locks:
+/// inserting a queue entry or placement takes <c>FOR KEY SHARE</c> on the member and opening rows it points at,
+/// often for members this transaction never locked, after it holds the opening locks. Member rows are therefore
+/// locked <c>FOR NO KEY UPDATE</c>, which still makes two actions on the same member wait for each other but does
+/// not block those key-share checks (the engine never changes a member's id). Every opening a new row points at
+/// is in the locked set: an accepted offer's opening is the target, and a buyout's opening is added to it. Every action takes the opening
 /// locks, so line changes run one at a time: two people can never both take the last spot.
 /// </summary>
 public class RotationEngine(AppDbContext db, TimeProvider clock)
@@ -163,7 +168,7 @@ public class RotationEngine(AppDbContext db, TimeProvider clock)
     {
         var freed = 0;
         var placed = new MemberLock(set => set.FromSql(
-            $"SELECT * FROM members WHERE status = 'placed' ORDER BY id FOR UPDATE"));
+            $"SELECT * FROM members WHERE status = 'placed' ORDER BY id FOR NO KEY UPDATE"));
         var result = await RunAsync(placed, [], u =>
         {
             var today = BusinessClock.Today(u.Now);
@@ -180,13 +185,13 @@ public class RotationEngine(AppDbContext db, TimeProvider clock)
 
     // ---------- the transaction ----------
 
-    /// <summary>Which member rows an action locks, as a <c>FOR UPDATE</c> query ordered by id.</summary>
+    /// <summary>Which member rows an action locks, as a <c>FOR NO KEY UPDATE</c> query ordered by id.</summary>
     private sealed record MemberLock(Func<DbSet<MemberEntity>, IQueryable<MemberEntity>>? Query);
 
     private static readonly MemberLock NoMembers = new(Query: null);
 
     private static MemberLock Lock(Guid[] ids) =>
-        new(set => set.FromSql($"SELECT * FROM members WHERE id = ANY({ids}) ORDER BY id FOR UPDATE"));
+        new(set => set.FromSql($"SELECT * FROM members WHERE id = ANY({ids}) ORDER BY id FOR NO KEY UPDATE"));
 
     /// <summary>The locked state one action works on.</summary>
     private sealed class Unit(DateTimeOffset now)
@@ -221,12 +226,26 @@ public class RotationEngine(AppDbContext db, TimeProvider clock)
             await db.Credentials.Where(c => ids.Contains(c.MemberId)).LoadAsync(ct);
             await db.Placements.Where(p => ids.Contains(p.MemberId)).LoadAsync(ct);
         }
-        if (buyoutId is { } bid) u.Buyout = await db.Buyouts.SingleOrDefaultAsync(b => b.Id == bid, ct);
+        if (buyoutId is { } bid)
+        {
+            u.Buyout = await db.Buyouts.SingleOrDefaultAsync(b => b.Id == bid, ct);
+            // Accepting may write a placement pointing at the buyout's opening; lock it with the others.
+            if (u.Buyout?.OpeningId is { } buyoutOpening) targetOpenings = [.. targetOpenings, buyoutOpening];
+        }
 
-        // 2. Then openings, by id: every open one, plus the target whatever its status.
-        var openingRows = await db.Openings
-            .FromSql($"SELECT * FROM openings WHERE status = 'open' OR id = ANY({targetOpenings}) ORDER BY id FOR UPDATE")
-            .ToListAsync(ct);
+        // 2. Then openings, by id: every open one, plus the targets whatever their status. Each statement sees
+        // only what was committed when it started, so an opening posted or re-opened by a transaction we just
+        // waited for is missed; ask again until the set stops growing.
+        List<OpeningEntity> openingRows;
+        var locked = 0;
+        while (true)
+        {
+            openingRows = await db.Openings
+                .FromSql($"SELECT * FROM openings WHERE status = 'open' OR id = ANY({targetOpenings}) ORDER BY id FOR UPDATE")
+                .ToListAsync(ct);
+            if (openingRows.Count == locked) break;
+            locked = openingRows.Count;
+        }
         var openingIds = openingRows.Select(o => o.Id).ToArray();
         await db.QueueEntries.Where(q => openingIds.Contains(q.OpeningId)).LoadAsync(ct);
 
@@ -248,8 +267,17 @@ public class RotationEngine(AppDbContext db, TimeProvider clock)
             .SelectMany(o => o.Queue.Select(e => (o.Id, e.MemberId, e.State)))
             .ToDictionary(x => (x.Id, x.MemberId), x => x.State);
 
-        // 4. The action, then the demo's rerun over every open opening.
+        // 4. The action, then the demo's rerun over every open opening. Offers held by anyone no longer
+        // available (a pause or placement that raced a post or re-open) are passed on first.
         action(u);
+        foreach (var (id, opening) in u.Openings.Where(x => x.Value.Status == OpeningStatus.Open).ToList())
+        {
+            foreach (var holder in opening.Queue.Where(e => e.State == QueueState.Offered).Select(e => e.MemberId).ToList())
+            {
+                if (u.Members.TryGetValue(holder, out var m) && m.Status == MemberStatus.Available) continue;
+                u.Openings[id] = Queue.WithdrawOffers(u.Openings[id], holder, u.Now);
+            }
+        }
         var pool = u.Members.Values.ToList();
         foreach (var (id, opening) in u.Openings.Where(x => x.Value.Status == OpeningStatus.Open).ToList())
             u.Openings[id] = Queue.Advance(opening with { Queue = Queue.Build(opening, pool) }, u.Now);
