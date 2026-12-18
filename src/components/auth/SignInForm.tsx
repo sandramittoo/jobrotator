@@ -11,6 +11,8 @@ import { issues, signInSchema } from "@/lib/platform/schemas";
 import { ADMIN_EMAIL, DEMO_PASSWORD } from "@/lib/platform/seed";
 import { platform } from "@/lib/platform/store";
 import { clerkEnabled } from "@/lib/authMode";
+import { safeNext } from "@/lib/safeNext";
+import { AccountError } from "./AccountError";
 import { AuthHeading } from "./AuthLayout";
 import { clerkFormTheme } from "./ClerkTheme";
 import { PasswordInput } from "./PasswordInput";
@@ -24,10 +26,6 @@ const SAMPLES = [
   { icon: ShieldCheck, label: "Admin", who: "Job Rotator team", email: ADMIN_EMAIL },
 ];
 
-/** Only same-site paths are followed after sign in. */
-function safeNext(next: string | null) {
-  return next && next.startsWith("/") && !next.startsWith("//") ? next : null;
-}
 
 function DemoSignInForm() {
   const router = useRouter();
@@ -143,9 +141,10 @@ function ClerkSignInForm() {
   const back = next ? `/signin?next=${encodeURIComponent(next)}` : "/signin";
 
   useEffect(() => {
-    if (!me.ready || !me.signedIn) return;
+    // An API error is not "no profile": stay here and offer a retry instead of routing.
+    if (!me.ready || !me.signedIn || me.error) return;
     router.replace(me.role ? (next ?? ROLE_HOME[me.role]) : "/signup");
-  }, [me.ready, me.signedIn, me.role, next, router]);
+  }, [me.ready, me.signedIn, me.role, me.error, next, router]);
 
   return (
     <div>
@@ -153,7 +152,9 @@ function ClerkSignInForm() {
         One sign in for members, employers and the Job Rotator team.
       </AuthHeading>
       <div className="mt-8">
-        {me.signedIn ? (
+        {me.signedIn && me.error ? (
+          <AccountError message={me.error} onRetry={me.retry} />
+        ) : me.signedIn ? (
           <p role="status" className="flex items-center gap-2 text-ink-soft">
             <LoaderCircle aria-hidden className="size-4 animate-spin" />
             Signing in

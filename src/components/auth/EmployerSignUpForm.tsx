@@ -4,7 +4,7 @@ import { useAuth } from "@clerk/nextjs";
 import { ArrowRight, CircleAlert, LoaderCircle } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/Button";
 import { Input, Select } from "@/components/ui/fields";
 import { LOCATIONS, type Location } from "@/data/jobs";
@@ -12,6 +12,7 @@ import { createEmployer } from "@/lib/authApi";
 import { clerkEnabled } from "@/lib/authMode";
 import { employerSchema, issues, passwordSchema } from "@/lib/platform/schemas";
 import { platform } from "@/lib/platform/store";
+import { AccountError } from "./AccountError";
 import { AuthHeading } from "./AuthLayout";
 import { ClerkSignUpStep } from "./ClerkSignUpStep";
 import { PasswordInput } from "./PasswordInput";
@@ -168,16 +169,23 @@ function ClerkEmployerSignUpForm() {
   const router = useRouter();
   const me = useAccount();
   const { getToken } = useAuth();
+  // Set once this form has created the profile, so its own redirect wins.
+  const finishing = useRef(false);
 
   // Someone who already has a profile has nothing to register.
   useEffect(() => {
+    if (finishing.current) return;
     if (me.ready && me.role) router.replace(ROLE_HOME[me.role]);
   }, [me.ready, me.role, router]);
 
   return (
     <div>
       <Heading />
-      {!me.signedIn && me.ready ? (
+      {me.signedIn && me.error ? (
+        <div className="mt-8">
+          <AccountError message={me.error} onRetry={me.retry} />
+        </div>
+      ) : !me.signedIn && me.ready ? (
         <div className="mt-8">
           <ClerkSignUpStep returnTo="/register" />
         </div>
@@ -191,6 +199,9 @@ function ClerkEmployerSignUpForm() {
           onSubmit={async (data) => {
             const res = await createEmployer(() => getToken(), data);
             if (!res.ok) return { errors: res.errors, failure: res.message };
+            // Pick up the new role now, so the header and redirects stop treating them as new.
+            finishing.current = true;
+            await me.refresh();
             router.push("/hire?welcome=1");
           }}
         />

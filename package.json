@@ -8,7 +8,9 @@
     "start": "next start",
     "lint": "eslint",
     "api:types": "bash scripts/api-types.sh",
-    "api:types:check": "npm run api:types && git diff --exit-code src/lib/api-types"
+    "api:types:check": "npm run api:types && git diff --exit-code src/lib/api-types",
+    "test:unit": "playwright test -c playwright.unit.config.ts",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@clerk/nextjs": "^7.15.2",

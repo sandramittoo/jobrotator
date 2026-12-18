@@ -1,7 +1,7 @@
 "use client";
 
 import { useAuth, useUser } from "@clerk/nextjs";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { lookUpRole } from "@/lib/authApi";
 import { clerkEnabled } from "@/lib/authMode";
 import { currentEmployer, currentMember, usePlatform } from "@/lib/platform/store";
@@ -16,7 +16,19 @@ export type Account = {
   role: Role | null;
   name: string;
   email: string;
+  /** Set when the API could not say whether a profile exists; nothing should route on `role` then. */
+  error: string;
+  /** Asks the API again after an error. */
+  retry: () => void;
+  /**
+   * Reloads the signed-in user after a profile is created, so the new role
+   * is seen at once (header, redirects) instead of the stale "no profile".
+   */
+  refresh: () => Promise<void>;
 };
+
+const noop = () => {};
+const done = async () => {};
 
 export const ROLE_HOME: Record<Role, string> = { member: "/account", employer: "/hire", admin: "/admin" };
 
@@ -34,7 +46,16 @@ function useDemoAccount(): Account {
     ? (currentMember(state)?.name ?? currentEmployer(state)?.name ?? (session?.role === "admin" ? "Admin" : ""))
     : "";
   const email = state ? (currentMember(state)?.email ?? currentEmployer(state)?.email ?? "") : "";
-  return { ready: state !== null, signedIn: session !== null, role: session?.role ?? null, name, email };
+  return {
+    ready: state !== null,
+    signedIn: session !== null,
+    role: session?.role ?? null,
+    name,
+    email,
+    error: "",
+    retry: noop,
+    refresh: done,
+  };
 }
 
 /**
@@ -46,29 +67,52 @@ function useClerkAccount(): Account {
   const { getToken } = useAuth();
   const userId = user?.id ?? null;
   const metaRole = asRole(user?.publicMetadata?.role);
-  const [looked, setLooked] = useState<{ userId: string; role: Role | null } | null>(null);
+  const [looked, setLooked] = useState<{ userId: string; role: Role | null; error: string } | null>(null);
+  // Bumped to ask the API again: after an error, or after a profile is created.
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (!userId || metaRole) return;
     let live = true;
     lookUpRole(() => getToken()).then(
-      (role) => live && setLooked({ userId, role }),
-      () => live && setLooked({ userId, role: null }),
+      (role) => live && setLooked({ userId, role, error: "" }),
+      (e: unknown) =>
+        live &&
+        setLooked({
+          userId,
+          role: null,
+          error: e instanceof Error && e.message ? e.message : "We could not check your account. Please try again.",
+        }),
     );
     return () => {
       live = false;
     };
-  }, [userId, metaRole, getToken]);
+  }, [userId, metaRole, getToken, attempt]);
 
-  if (!isLoaded) return { ready: false, signedIn: false, role: null, name: "", email: "" };
-  if (!isSignedIn || !user) return { ready: true, signedIn: false, role: null, name: "", email: "" };
-  const lookedUp = looked?.userId === user.id ? looked : null;
+  const retry = useCallback(() => {
+    setLooked(null);
+    setAttempt((n) => n + 1);
+  }, []);
+
+  const refresh = useCallback(async () => {
+    setLooked(null);
+    await user?.reload();
+    setAttempt((n) => n + 1);
+  }, [user]);
+
+  if (!isLoaded) return { ready: false, signedIn: false, role: null, name: "", email: "", error: "", retry, refresh };
+  if (!isSignedIn || !user)
+    return { ready: true, signedIn: false, role: null, name: "", email: "", error: "", retry, refresh };
+  const lookedUp = metaRole === null && looked?.userId === user.id ? looked : null;
   return {
     ready: metaRole !== null || lookedUp !== null,
     signedIn: true,
     role: metaRole ?? lookedUp?.role ?? null,
     name: user.fullName ?? "",
     email: user.primaryEmailAddress?.emailAddress ?? "",
+    error: lookedUp?.error ?? "",
+    retry,
+    refresh,
   };
 }
 

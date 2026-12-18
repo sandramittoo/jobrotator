@@ -41,8 +41,14 @@ export function Header() {
   const accountName = me.name;
   const account = session
     ? {
-        // Signed in with no profile yet: finish signing up first.
-        href: session.role ? ROLE_HOME[session.role] : "/signup",
+        // Signed in with no profile yet: finish signing up first. While the
+        // role is unknown (loading, or the API could not answer), /signin
+        // works it out or shows the error.
+        href: session.role
+          ? ROLE_HOME[session.role]
+          : session.ready && !session.error
+            ? "/signup"
+            : "/signin",
         label: "My dashboard",
       }
     : { href: "/signin", label: "Sign in" };

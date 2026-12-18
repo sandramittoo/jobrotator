@@ -3,6 +3,7 @@
 import { useAuth } from "@clerk/nextjs";
 import { ArrowLeft, ArrowRight, Check, CircleAlert, LoaderCircle } from "lucide-react";
 import Link from "next/link";
+import { AccountError } from "@/components/auth/AccountError";
 import { ClerkSignUpStep } from "@/components/auth/ClerkSignUpStep";
 import { PasswordInput } from "@/components/auth/PasswordInput";
 import { ROLE_HOME, useAccount } from "@/components/auth/useAccount";
@@ -266,10 +267,22 @@ function ClerkJoinWizard() {
   const created = useRef(false);
   const added = useRef(new Set<string>());
 
-  // Someone who already has a profile has nothing to join.
+  // Someone who already has a profile has nothing to join. Once this wizard
+  // has created the profile, the new role must not trigger this redirect:
+  // finishing (certificates, then the welcome page) is in charge.
+  const [joined, setJoined] = useState(false);
   useEffect(() => {
+    if (joined) return;
     if (me.ready && me.role) router.replace(ROLE_HOME[me.role]);
-  }, [me.ready, me.role, router]);
+  }, [joined, me.ready, me.role, router]);
+
+  if (me.signedIn && me.error) {
+    return (
+      <div className="rounded-[1.125rem] border border-line bg-paper p-5 sm:p-8">
+        <AccountError message={me.error} onRetry={me.retry} />
+      </div>
+    );
+  }
 
   if (me.ready && !me.signedIn) {
     return (
@@ -288,7 +301,8 @@ function ClerkJoinWizard() {
       </div>
     );
   }
-  if (!me.ready || me.role) {
+  // After joining, keep the wizard on screen (a certificate may still need a retry).
+  if (!joined && (!me.ready || me.role)) {
     return <div role="status" aria-label="Loading" className="h-[36rem] skeleton rounded-[1.125rem]" />;
   }
 
@@ -308,6 +322,9 @@ function ClerkJoinWizard() {
           const res = await createMember(token, toNewMember(draft));
           if (!res.ok) return { errors: res.errors, failure: res.message };
           created.current = true;
+          setJoined(true);
+          // Pick up the new role now, so the header and redirects stop treating them as new.
+          await me.refresh();
         }
         const missed: string[] = [];
         for (const c of draft.credentials) {
