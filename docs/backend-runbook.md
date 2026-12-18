@@ -1,0 +1,74 @@
+# Job Rotator API runbook
+
+The API is the .NET app in `api/`. It runs on Railway, in the project `jobrotator`.
+
+## Railway layout
+
+| Thing | Staging | Production |
+| --- | --- | --- |
+| Environment | `staging` | `production` (created at cut-over) |
+| Postgres | `Postgres` (Railway template) | same |
+| File bucket | `uploads` (iad) | same |
+| API service | `api`, public at https://api-staging-4c1ebf35.up.railway.app | `api` |
+| Worker | `worker`, cron `*/5 * * * *`, start `dotnet JobRotator.Api.dll worker`, restart never | same |
+
+The API service uses the Dockerfile in `api/`, listens on 8080 (`PORT=8080`), healthcheck `/v1/health` (timeout 120 s), restart on failure up to 5 times. These settings live on the service in Railway, not in a config file.
+
+## Variables
+
+Set at the environment level so both services see them. Never commit values.
+
+| Name | Value |
+| --- | --- |
+| `ASPNETCORE_ENVIRONMENT` | `Production` (turns on the real mailer, S3 and Stripe, and requires every setting below) |
+| `DATABASE_URL` | `${{Postgres.DATABASE_URL}}` |
+| `S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | `${{uploads.ENDPOINT}}` and so on |
+| `ALLOWED_ORIGINS`, `CLERK_AUTHORIZED_PARTIES` | comma-separated site origins (`https://jobrotator.vercel.app,http://localhost:3000` on staging) |
+| `SITE_URL` | the site's address, used for links in emails |
+| `CLERK_ISSUER` | the Clerk Frontend API URL, e.g. `https://<app>.clerk.accounts.dev` |
+| `CLERK_SECRET_KEY` | from the Clerk dashboard |
+| `CLERK_WEBHOOK_SECRET` | from the Clerk webhook endpoint (`whsec_...`) pointing at `/v1/webhooks/clerk`, events `user.updated`, `user.deleted` |
+| `RESEND_API_KEY` | a sending-only Resend key (staging: `jobrotator-staging`) |
+| `EMAIL_FROM` | optional; defaults to `Job Rotator <onboarding@resend.dev>`, which only delivers to the Resend account owner. Set it to an address on a verified domain before real users sign up. |
+| `CONTACT_INBOX` | where form submissions go |
+| `STRIPE_SECRET_KEY` | test key on staging, live key on production |
+| `STRIPE_WEBHOOK_SECRET` | from the Stripe webhook endpoint pointing at `/v1/webhooks/stripe`, events `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted` |
+| `FORMS_PER_MINUTE` | optional, default 10 per visitor IP |
+
+Never set `SKIP_STARTUP_MIGRATIONS` on Railway. It exists only for a test.
+
+## Deploy
+
+The repo is not connected to Railway. Deploy from your machine:
+
+```bash
+cd api
+railway link            # project jobrotator, environment staging
+railway up --service api --detach
+railway up --service worker --detach
+curl https://api-staging-4c1ebf35.up.railway.app/v1/health   # {"ok":true,"db":"up"}
+```
+
+The API applies database migrations itself on start, under an advisory lock, so two starting copies never race.
+
+## Rollback
+
+In the Railway dashboard, open the service's deployments and redeploy the last good one. Migrations only add things, so the previous build runs against the newer schema.
+
+## One-off commands
+
+```bash
+railway ssh --service api -- dotnet JobRotator.Api.dll grant-admin you@example.com
+```
+
+`grant-admin` makes an existing Clerk user an admin (they must have signed in once).
+
+Seed sample data on staging only (it refuses when `RAILWAY_ENVIRONMENT_NAME` is `production`):
+
+```bash
+npx tsx scripts/export-seed.ts > /tmp/seed.json
+railway ssh --service api -- 'cat > /tmp/seed.json' < /tmp/seed.json
+railway ssh --service api -- dotnet JobRotator.Api.dll seed /tmp/seed.json
+```
+
+Sample people have `@example.com` addresses; the mailer never sends to reserved domains, so nobody is emailed.
