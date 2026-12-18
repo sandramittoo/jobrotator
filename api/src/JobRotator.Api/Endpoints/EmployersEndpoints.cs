@@ -1,0 +1,187 @@
+using JobRotator.Api.Auth;
+using JobRotator.Api.Data;
+using JobRotator.Api.Data.Entities;
+using JobRotator.Api.Domain;
+using JobRotator.Api.Engine;
+using JobRotator.Api.Http;
+using JobRotator.Api.Rotation;
+using JobRotator.Api.Services;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+
+namespace JobRotator.Api.Endpoints;
+
+public static class EmployersEndpoints
+{
+    private const string EmailIndex = "ix_employers_email_lower";
+
+    public static void MapEmployers(this RouteGroupBuilder v1)
+    {
+        // Any signed-in person may register once; the role policies cannot apply until the account exists.
+        v1.MapPost("/employers", RegisterAsync).RequireAuthorization().Validate<NewEmployerInput>();
+
+        var me = v1.MapGroup("/me").RequireAuthorization(Policies.Employer);
+        me.MapGet("/employer", GetAsync);
+        me.MapPatch("/employer", PatchAsync).Validate<EmployerPatchInput>();
+        me.MapGet("/openings", ListOpeningsAsync);
+        me.MapPost("/openings", PostOpeningAsync).Validate<NewOpeningInput>();
+        me.MapPatch("/openings/{id:guid}/status", SetStatusAsync).Validate<OpeningStatusInput>();
+        me.MapGet("/openings/{id:guid}/line", LineAsync);
+        me.MapGet("/placed", PlacedAsync);
+    }
+
+    private static async Task<IResult> RegisterAsync(
+        NewEmployerInput input, CurrentUser user, AppDbContext db, IClerkClient clerk, TimeProvider time,
+        ILogger<RotationEngine> log, CancellationToken ct)
+    {
+        // Read straight from the table, not through CurrentUser, which caches the answer for the request.
+        var clerkId = user.ClerkId;
+        var existing = await db.Accounts.AsNoTracking().Where(a => a.ClerkUserId == clerkId).Select(a => (Role?)a.Role).FirstOrDefaultAsync(ct);
+        if (existing is not null)
+            throw existing == Role.Employer
+                ? ApiException.Conflict("You have already registered as an employer.")
+                : ApiException.Conflict("This sign-in already belongs to a member or admin account, so it cannot also register as an employer.");
+
+        var id = Guid.NewGuid();
+        var employer = new EmployerEntity
+        {
+            Id = id,
+            Name = input.Name.Trim(),
+            Contact = input.Contact.Trim(),
+            Email = input.Email.Trim(),
+            Location = input.Location,
+            Joined = time.GetUtcNow(),
+        };
+
+        // The profile and Clerk's role go in together: if Clerk cannot be told, nothing is kept and the person can retry.
+        await using (var tx = await db.Database.BeginTransactionAsync(ct))
+        {
+            db.Employers.Add(employer);
+            db.Accounts.Add(new AccountEntity { ClerkUserId = clerkId, Role = Role.Employer, EmployerId = id });
+            try
+            {
+                await db.SaveChangesAsync(ct);
+            }
+            catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation } pg)
+            {
+                throw pg.ConstraintName == EmailIndex
+                    ? ApiException.Conflict("Someone has already registered with that email address.")
+                    : ApiException.Conflict("You have already registered as an employer.");
+            }
+
+            try
+            {
+                await clerk.SetRoleAsync(clerkId, Role.Employer, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                log.LogError(ex, "Could not set the employer role in Clerk for a new employer");
+                throw ApiException.Upstream("We could not finish setting up your account. Please try again.");
+            }
+            await tx.CommitAsync(ct);
+        }
+
+        return Envelope.Created(new { employer = await LoadEmployerAsync(db, id, ct) });
+    }
+
+    private static async Task<IResult> GetAsync(CurrentUser user, AppDbContext db, CancellationToken ct) =>
+        Envelope.Ok(new { employer = await LoadEmployerAsync(db, await user.EmployerIdAsync(), ct) });
+
+    private static async Task<IResult> PatchAsync(EmployerPatchInput input, CurrentUser user, AppDbContext db, CancellationToken ct)
+    {
+        var id = await user.EmployerIdAsync();
+        var row = await db.Employers.FirstOrDefaultAsync(e => e.Id == id, ct) ?? throw ApiException.NotFound();
+        row.Name = input.Name?.Trim() ?? row.Name;
+        row.Contact = input.Contact?.Trim() ?? row.Contact;
+        row.Location = input.Location ?? row.Location;
+        await db.SaveChangesAsync(ct);
+        return Envelope.Ok(new { employer = Mapping.ToDomain(row) });
+    }
+
+    private static async Task<IResult> ListOpeningsAsync(CurrentUser user, AppDbContext db, CancellationToken ct)
+    {
+        var employerId = await user.EmployerIdAsync();
+        var rows = await db.Openings.AsNoTracking().Where(o => o.EmployerId == employerId)
+            .Include(o => o.QueueEntries).AsSplitQuery().OrderByDescending(o => o.Posted).ToListAsync(ct);
+        return Envelope.Ok(new { openings = rows.Select(r => Mapping.ToDomain(r)).Select(Wrap).ToList() });
+    }
+
+    private static async Task<IResult> PostOpeningAsync(
+        NewOpeningInput input, CurrentUser user, RotationEngine engine, OfferNotifier notifier, CancellationToken ct)
+    {
+        var employerId = await user.EmployerIdAsync();
+        var (opening, offers) = await engine.PostOpeningAsync(new NewOpening(
+            employerId, input.Title.Trim(), input.Field, input.Kind, input.CoverReason, input.Location, input.Workplace,
+            input.Hours, input.Start, input.End, input.Pay, input.Summary.Trim(),
+            [.. input.Requirements.Select(r => r.Trim())], [.. input.RequiredCredentials.Select(r => r.Trim())], input.Spots),
+            Origin.Posted, ct);
+        await notifier.SendAsync(offers, ct);
+        return Envelope.Created(Wrap(opening));
+    }
+
+    private static async Task<IResult> SetStatusAsync(
+        Guid id, OpeningStatusInput input, CurrentUser user, AppDbContext db, RotationEngine engine, OfferNotifier notifier, CancellationToken ct)
+    {
+        var employerId = await user.EmployerIdAsync();
+        var current = await db.Openings.AsNoTracking().Where(o => o.Id == id && o.EmployerId == employerId)
+            .Select(o => (OpeningStatus?)o.Status).FirstOrDefaultAsync(ct) ?? throw ApiException.NotFound();
+        // The engine marks an opening filled when its spots are taken; it is not the employer's to reopen.
+        if (current == OpeningStatus.Filled) throw ApiException.Conflict("This opening is filled, so its status cannot change.");
+
+        IReadOnlyList<OfferEvent> offers;
+        try
+        {
+            offers = await engine.SetOpeningStatusAsync(id, input.Status, ct);
+        }
+        catch (EngineException e) when (e.Error == EngineError.NotFound)
+        {
+            throw ApiException.NotFound();
+        }
+        await notifier.SendAsync(offers, ct);
+
+        var row = await db.Openings.AsNoTracking().Include(o => o.QueueEntries).AsSplitQuery().FirstAsync(o => o.Id == id, ct);
+        return Envelope.Ok(Wrap(Mapping.ToDomain(row)));
+    }
+
+    private static async Task<IResult> LineAsync(Guid id, CurrentUser user, AppDbContext db, CancellationToken ct)
+    {
+        var employerId = await user.EmployerIdAsync();
+        var row = await db.Openings.AsNoTracking().Where(o => o.Id == id && o.EmployerId == employerId)
+            .Include(o => o.QueueEntries).AsSplitQuery().FirstOrDefaultAsync(ct) ?? throw ApiException.NotFound();
+
+        var memberIds = row.QueueEntries.Select(q => q.MemberId).ToArray();
+        // Only the name and skills are read: nothing else about a member is loaded, let alone returned.
+        var members = await db.Members.AsNoTracking().Where(m => memberIds.Contains(m.Id))
+            .Select(m => new { m.Id, m.Name, Skills = m.Skills.OrderBy(s => s.Rank).Select(s => new Skill(s.Field, s.Title, s.Years)).ToList() })
+            .ToDictionaryAsync(m => m.Id, ct);
+
+        var line = row.QueueEntries.OrderBy(q => q.Position)
+            .Where(q => members.ContainsKey(q.MemberId))
+            .Select(q => new LineEntry(FirstName(members[q.MemberId].Name), members[q.MemberId].Skills, q.Tier, q.SameCity, q.State, q.OfferedAt, q.RespondBy))
+            .ToList();
+        return Envelope.Ok(new { line });
+    }
+
+    private static async Task<IResult> PlacedAsync(CurrentUser user, AppDbContext db, CancellationToken ct)
+    {
+        var employerId = await user.EmployerIdAsync();
+        var placed = await db.Placements.AsNoTracking()
+            .Where(p => p.OpeningId != null && db.Openings.Any(o => o.Id == p.OpeningId && o.EmployerId == employerId))
+            .Join(db.Members, p => p.MemberId, m => m.Id, (p, m) => new { p, m.Name })
+            .OrderByDescending(x => x.p.Start).ToListAsync(ct);
+        return Envelope.Ok(new { placed = placed.Select(x => new PlacedPerson(x.p.MemberId, FirstName(x.Name), x.p.Title, x.p.Start, x.p.End)).ToList() });
+    }
+
+    /// <summary>Everything before the first space; employers never see a surname.</summary>
+    private static string FirstName(string name)
+    {
+        var trimmed = name.Trim();
+        var space = trimmed.IndexOf(' ');
+        return space < 0 ? trimmed : trimmed[..space];
+    }
+
+    private static OpeningWithCounts Wrap(Opening o) => new(OpeningSummary.From(o), Queue.Counts(o));
+
+    private static async Task<Employer> LoadEmployerAsync(AppDbContext db, Guid id, CancellationToken ct) =>
+        Mapping.ToDomain(await db.Employers.AsNoTracking().FirstAsync(e => e.Id == id, ct));
+}

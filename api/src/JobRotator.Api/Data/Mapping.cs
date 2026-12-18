@@ -45,6 +45,8 @@ public static class Mapping
             ? new ProofMeta(e.ProofName ?? "", e.ProofSize ?? 0, e.ProofType ?? "", uploaded)
             : null);
 
+    public static Employer ToDomain(EmployerEntity e) => new(e.Id, e.Name, e.Contact, e.Email, e.Location, e.Joined);
+
     public static Placement ToDomain(PlacementEntity e) =>
         new(e.Id, e.OpeningId ?? Guid.Empty, e.Title, e.EmployerName, e.Start, e.End, e.Reference, e.Hired);
 
