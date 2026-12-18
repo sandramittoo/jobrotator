@@ -2,6 +2,7 @@ using JobRotator.Api.Config;
 using JobRotator.Api.Data;
 using JobRotator.Api.Domain;
 using JobRotator.Api.Endpoints;
+using JobRotator.Api.Engine;
 using JobRotator.Api.Http;
 using JobRotator.Api.Services;
 using Microsoft.AspNetCore.Cors.Infrastructure;
@@ -37,6 +38,8 @@ if (builder.Environment.IsDevelopment() || builder.Environment.IsEnvironment("Te
 builder.Services.AddSingleton(sp => DbSetup.CreateDataSource(sp.GetRequiredService<IOptions<AppOptions>>().Value.DatabaseUrl
     ?? throw new InvalidOperationException("DATABASE_URL is not set.")));
 builder.Services.AddDbContext<AppDbContext>((sp, o) => DbSetup.Configure(o, sp.GetRequiredService<NpgsqlDataSource>()));
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddScoped<RotationEngine>();
 
 // Envelope.Ok and the OpenAPI generator read these, so the host speaks the same JSON as Json.Options.
 builder.Services.ConfigureHttpJsonOptions(o => Json.Configure(o.SerializerOptions));

@@ -102,3 +102,21 @@ public record Buyout(
     DateTimeOffset CreatedAt,
     DateTimeOffset? RespondedAt,
     DateTimeOffset? PaidAt);
+
+/// <summary>What an employer (or admin) supplies to post an opening; the engine sets the rest.</summary>
+public record NewOpening(
+    Guid EmployerId,
+    string Title,
+    Category Field,
+    WorkKind Kind,
+    CoverReason? CoverReason,
+    Location Location,
+    Workplace Workplace,
+    OpeningHours Hours,
+    DateOnly Start,
+    DateOnly? End,
+    Pay? Pay,
+    string Summary,
+    IReadOnlyList<string> Requirements,
+    IReadOnlyList<string> RequiredCredentials,
+    int Spots);

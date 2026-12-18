@@ -1,0 +1,289 @@
+using System.Data;
+using JobRotator.Api.Data;
+using JobRotator.Api.Data.Entities;
+using JobRotator.Api.Domain;
+using JobRotator.Api.Rotation;
+using Microsoft.EntityFrameworkCore;
+
+namespace JobRotator.Api.Engine;
+
+/// <summary>
+/// Every action that changes a rotation line. Port of the demo store's respondToOffer, setOpeningStatus,
+/// respondToBuyout, tick and rerun (src/lib/platform/store.ts), made safe for many people at once.
+///
+/// Each public method is one READ COMMITTED transaction:
+///   1. Lock the member rows the action changes (<c>SELECT ... FOR UPDATE</c>, ordered by id).
+///   2. Lock every open opening plus the action's target opening (<c>FOR UPDATE</c>, ordered by id).
+///   3. Re-read everything after the locks, so the action sees what the previous holder committed.
+///   4. Apply the action with the pure <see cref="Queue"/> functions, then re-run every open opening's line
+///      against all members, exactly as the demo's <c>rerun</c> does after each change.
+///   5. Save and commit, and return the offers that are new.
+///
+/// Lock order is always members first, then openings, each by ascending id. Every action takes the opening
+/// locks, so line changes run one at a time: two people can never both take the last spot.
+/// </summary>
+public class RotationEngine(AppDbContext db, TimeProvider clock)
+{
+    /// <summary>Re-runs every open opening's line against the current members.</summary>
+    public async Task<IReadOnlyList<OfferEvent>> RerunAsync(CancellationToken ct) =>
+        (await RunAsync(NoMembers, [], _ => { }, ct)).Offers;
+
+    /// <summary>Posts an opening; it goes live at once and the first offers go out.</summary>
+    public async Task<(Opening Opening, IReadOnlyList<OfferEvent> Offers)> PostOpeningAsync(
+        NewOpening input, Origin origin, CancellationToken ct)
+    {
+        if (!await db.Employers.AnyAsync(e => e.Id == input.EmployerId, ct)) throw new EngineException(EngineError.NotFound);
+        var id = Guid.NewGuid();
+        var result = await RunAsync(NoMembers, [], u =>
+        {
+            var opening = new Opening(
+                id, input.EmployerId, input.Title, input.Field, input.Kind, input.CoverReason, input.Location,
+                input.Workplace, input.Hours, input.Start, input.End, input.Pay, input.Summary, input.Requirements,
+                input.RequiredCredentials, input.Spots, OpeningStatus.Open, u.Now, origin, []);
+            var row = Mapping.ToEntity(opening);
+            db.Openings.Add(row);
+            u.OpeningRows[id] = row;
+            u.Openings[id] = opening;
+        }, ct);
+        return (result.Unit.Openings[id], result.Offers);
+    }
+
+    /// <summary>
+    /// A member says yes or no to an offer. Saying yes places them and withdraws their other offers.
+    /// An answer after <see cref="QueueEntry.RespondBy"/> marks the offer expired, moves the line on,
+    /// commits that, and then throws <see cref="EngineError.OfferEnded"/>.
+    /// </summary>
+    public async Task<IReadOnlyList<OfferEvent>> RespondToOfferAsync(Guid openingId, Guid memberId, bool accept, CancellationToken ct)
+    {
+        var lockedMembers = accept ? Lock([memberId]) : NoMembers;
+        var result = await RunAsync(lockedMembers, [openingId], u =>
+        {
+            if (!u.Openings.TryGetValue(openingId, out var opening) || !u.Members.ContainsKey(memberId))
+                throw new EngineException(EngineError.NotFound);
+
+            var entry = opening.Queue.FirstOrDefault(e => e.MemberId == memberId);
+            if (entry is null || entry.State == QueueState.Waiting) throw new EngineException(EngineError.NotOffered);
+            if (entry.State != QueueState.Offered) throw new EngineException(EngineError.AlreadyAnswered);
+            // Offered on an opening that has since filled, paused or closed.
+            if (opening.Status != OpeningStatus.Open) throw new EngineException(EngineError.NotOffered);
+            if (entry.RespondBy < u.Now)
+            {
+                // The re-run expires it and offers the next person; the error is raised after the commit.
+                u.ErrorAfterCommit = EngineError.OfferEnded;
+                return;
+            }
+
+            u.Openings[openingId] = Queue.Respond(opening, memberId, accept, u.Now);
+            if (!accept) return;
+
+            WithdrawOffers(u, memberId, except: openingId);
+            var member = u.Members[memberId];
+            var placement = new Placement(
+                Guid.NewGuid(), openingId, opening.Title, u.EmployerNames[opening.EmployerId], opening.Start, opening.End,
+                Reference: false, Hired: false);
+            u.Members[memberId] = member with
+            {
+                Status = MemberStatus.Placed,
+                LastPlaced = u.Now,
+                Placements = [.. member.Placements, placement],
+            };
+        }, ct);
+        return result.Offers;
+    }
+
+    /// <summary>Changes a member's status. Pausing or hiring passes their outstanding offers on at once.</summary>
+    public async Task<IReadOnlyList<OfferEvent>> SetMemberStatusAsync(Guid memberId, MemberStatus status, CancellationToken ct)
+    {
+        var result = await RunAsync(Lock([memberId]), [], u =>
+        {
+            if (!u.Members.TryGetValue(memberId, out var member)) throw new EngineException(EngineError.NotFound);
+            if (status is MemberStatus.Paused or MemberStatus.Hired) WithdrawOffers(u, memberId);
+            u.Members[memberId] = member with { Status = status };
+        }, ct);
+        return result.Offers;
+    }
+
+    /// <summary>Opens, pauses, fills or closes an opening. Anything but open takes its offers back to waiting.</summary>
+    public async Task<IReadOnlyList<OfferEvent>> SetOpeningStatusAsync(Guid openingId, OpeningStatus status, CancellationToken ct)
+    {
+        var result = await RunAsync(NoMembers, [openingId], u =>
+        {
+            if (!u.Openings.TryGetValue(openingId, out var opening)) throw new EngineException(EngineError.NotFound);
+            var queue = status == OpeningStatus.Open
+                ? opening.Queue
+                : [.. opening.Queue.Select(e => e.State == QueueState.Offered
+                    ? e with { State = QueueState.Waiting, OfferedAt = null, RespondBy = null }
+                    : e)];
+            u.Openings[openingId] = opening with { Status = status, Queue = queue };
+        }, ct);
+        return result.Offers;
+    }
+
+    /// <summary>
+    /// A member accepts or declines an employer's buyout. Accepting means they are hired permanently:
+    /// they leave every line and their open offers pass on.
+    /// </summary>
+    public async Task<IReadOnlyList<OfferEvent>> RespondToBuyoutAsync(Guid buyoutId, Guid memberId, bool accept, CancellationToken ct)
+    {
+        var result = await RunAsync(Lock([memberId]), [], u =>
+        {
+            // Read under the member lock: every answer to this member's buyouts holds it.
+            var row = u.Buyout;
+            if (row is null || row.MemberId != memberId || !u.Members.TryGetValue(memberId, out var member))
+                throw new EngineException(EngineError.NotFound);
+            var buyout = Mapping.ToDomain(row);
+            if (buyout.Status != BuyoutStatus.Offered) throw new EngineException(EngineError.AlreadyAnswered);
+
+            Mapping.Apply(buyout with
+            {
+                Status = accept ? BuyoutStatus.Accepted : BuyoutStatus.Declined,
+                RespondedAt = u.Now,
+            }, row);
+            if (!accept) return;
+
+            var employer = u.EmployerNames[buyout.EmployerId];
+            var placements = member.Placements.ToList();
+            if (placements.Count > 0 && placements[^1].Employer == employer)
+                placements[^1] = placements[^1] with { Hired = true };
+            else
+                placements.Add(new Placement(
+                    Guid.NewGuid(), buyout.OpeningId ?? Guid.Empty, buyout.Role, employer, BusinessClock.Today(u.Now), null,
+                    Reference: false, Hired: true));
+            WithdrawOffers(u, memberId);
+            u.Members[memberId] = member with { Status = MemberStatus.Hired, Placements = placements };
+        }, ct, buyoutId);
+        return result.Offers;
+    }
+
+    /// <summary>
+    /// The worker's run: frees placed members whose last placement ended before today (Toronto), expires
+    /// offers nobody answered in time, and offers the next people in line.
+    /// </summary>
+    public async Task<TickReport> TickAsync(CancellationToken ct)
+    {
+        var freed = 0;
+        var placed = new MemberLock(set => set.FromSql(
+            $"SELECT * FROM members WHERE status = 'placed' ORDER BY id FOR UPDATE"));
+        var result = await RunAsync(placed, [], u =>
+        {
+            var today = BusinessClock.Today(u.Now);
+            foreach (var id in u.MemberRows.Keys)
+            {
+                var member = u.Members[id];
+                if (member.Status != MemberStatus.Placed || member.Placements.LastOrDefault()?.End is not { } end || end >= today) continue;
+                u.Members[id] = member with { Status = MemberStatus.Available };
+                freed++;
+            }
+        }, ct);
+        return new TickReport(result.Expired, freed, result.Offers);
+    }
+
+    // ---------- the transaction ----------
+
+    /// <summary>Which member rows an action locks, as a <c>FOR UPDATE</c> query ordered by id.</summary>
+    private sealed record MemberLock(Func<DbSet<MemberEntity>, IQueryable<MemberEntity>>? Query);
+
+    private static readonly MemberLock NoMembers = new(Query: null);
+
+    private static MemberLock Lock(Guid[] ids) =>
+        new(set => set.FromSql($"SELECT * FROM members WHERE id = ANY({ids}) ORDER BY id FOR UPDATE"));
+
+    /// <summary>The locked state one action works on.</summary>
+    private sealed class Unit(DateTimeOffset now)
+    {
+        public DateTimeOffset Now { get; } = now;
+        /// <summary>Every member, as records; the action replaces the ones it changes (which must be locked).</summary>
+        public Dictionary<Guid, Member> Members { get; } = [];
+        public Dictionary<Guid, MemberEntity> MemberRows { get; } = [];
+        /// <summary>Every locked opening, as records; the action replaces the ones it changes.</summary>
+        public Dictionary<Guid, Opening> Openings { get; } = [];
+        public Dictionary<Guid, OpeningEntity> OpeningRows { get; } = [];
+        public Dictionary<Guid, string> EmployerNames { get; } = [];
+        public BuyoutEntity? Buyout { get; set; }
+        public EngineError? ErrorAfterCommit { get; set; }
+    }
+
+    private sealed record Outcome(Unit Unit, IReadOnlyList<OfferEvent> Offers, int Expired);
+
+    private async Task<Outcome> RunAsync(MemberLock members, Guid[] targetOpenings, Action<Unit> action, CancellationToken ct, Guid? buyoutId = null)
+    {
+        // Rows tracked by an earlier call would shadow what the locks let us re-read.
+        db.ChangeTracker.Clear();
+        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
+        var u = new Unit(clock.GetUtcNow());
+
+        // 1. Members first, by id.
+        if (members.Query is { } lockMembers)
+        {
+            foreach (var row in await lockMembers(db.Members).ToListAsync(ct)) u.MemberRows[row.Id] = row;
+            var ids = u.MemberRows.Keys.ToArray();
+            await db.MemberSkills.Where(s => ids.Contains(s.MemberId)).LoadAsync(ct);
+            await db.Credentials.Where(c => ids.Contains(c.MemberId)).LoadAsync(ct);
+            await db.Placements.Where(p => ids.Contains(p.MemberId)).LoadAsync(ct);
+        }
+        if (buyoutId is { } bid) u.Buyout = await db.Buyouts.SingleOrDefaultAsync(b => b.Id == bid, ct);
+
+        // 2. Then openings, by id: every open one, plus the target whatever its status.
+        var openingRows = await db.Openings
+            .FromSql($"SELECT * FROM openings WHERE status = 'open' OR id = ANY({targetOpenings}) ORDER BY id FOR UPDATE")
+            .ToListAsync(ct);
+        var openingIds = openingRows.Select(o => o.Id).ToArray();
+        await db.QueueEntries.Where(q => openingIds.Contains(q.OpeningId)).LoadAsync(ct);
+
+        // 3. Everything else is read after the locks, so it includes whatever the last holder committed.
+        var everyone = await db.Members.AsNoTracking()
+            .Include(m => m.Skills).Include(m => m.Credentials).Include(m => m.Placements)
+            .AsSplitQuery().ToListAsync(ct);
+        foreach (var m in everyone) u.Members[m.Id] = Mapping.ToDomain(m);
+        foreach (var (id, row) in u.MemberRows) u.Members[id] = Mapping.ToDomain(row);
+        foreach (var row in openingRows)
+        {
+            u.OpeningRows[row.Id] = row;
+            u.Openings[row.Id] = Mapping.ToDomain(row);
+        }
+        var employerIds = openingRows.Select(o => o.EmployerId).Append(u.Buyout?.EmployerId ?? Guid.Empty).Distinct().ToArray();
+        foreach (var e in await db.Employers.AsNoTracking().Where(e => employerIds.Contains(e.Id)).Select(e => new { e.Id, e.Name }).ToListAsync(ct))
+            u.EmployerNames[e.Id] = e.Name;
+        var before = u.Openings.Values
+            .SelectMany(o => o.Queue.Select(e => (o.Id, e.MemberId, e.State)))
+            .ToDictionary(x => (x.Id, x.MemberId), x => x.State);
+
+        // 4. The action, then the demo's rerun over every open opening.
+        action(u);
+        var pool = u.Members.Values.ToList();
+        foreach (var (id, opening) in u.Openings.Where(x => x.Value.Status == OpeningStatus.Open).ToList())
+            u.Openings[id] = Queue.Advance(opening with { Queue = Queue.Build(opening, pool) }, u.Now);
+
+        // 5. Write back, commit, report.
+        foreach (var (id, row) in u.MemberRows) Mapping.Apply(u.Members[id], row);
+        foreach (var (id, row) in u.OpeningRows) Mapping.Apply(u.Openings[id], row);
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+
+        var offers = new List<OfferEvent>();
+        var expired = 0;
+        foreach (var opening in u.Openings.Values.OrderBy(o => o.Id))
+        {
+            foreach (var e in opening.Queue)
+            {
+                var was = before.TryGetValue((opening.Id, e.MemberId), out var s) ? s : (QueueState?)null;
+                if (e.State == QueueState.Offered && was != QueueState.Offered)
+                    offers.Add(new OfferEvent(e.MemberId, opening.Id, e.RespondBy!.Value));
+                if (e.State == QueueState.Expired && was == QueueState.Offered) expired++;
+            }
+        }
+
+        if (u.ErrorAfterCommit is { } error) throw new EngineException(error, offers);
+        return new Outcome(u, offers, expired);
+    }
+
+    /// <summary>Takes back every offer the member holds (the same as them declining), except on one opening.</summary>
+    private static void WithdrawOffers(Unit u, Guid memberId, Guid? except = null)
+    {
+        foreach (var (id, opening) in u.Openings.ToList())
+        {
+            if (id == except || !opening.Queue.Any(e => e.MemberId == memberId && e.State == QueueState.Offered)) continue;
+            u.Openings[id] = Queue.WithdrawOffers(opening, memberId, u.Now);
+        }
+    }
+}
