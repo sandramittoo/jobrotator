@@ -52,7 +52,7 @@ public class PublicTests(ApiFactory factory, PostgresFixture postgres) : IClassF
         Status = status,
         Posted = Fixtures.Now.AddDays(-postedDaysAgo),
         Origin = origin,
-        PayAmount = 22,
+        PayAmount = 2200,
         PayPeriod = PayPeriod.Hour,
         Summary = "Cover the front desk.",
         Requirements = ["Friendly manner"],
@@ -137,13 +137,30 @@ public class PublicTests(ApiFactory factory, PostgresFixture postgres) : IClassF
         Assert.Equal("On-site", job.GetProperty("workplace").GetString());
         Assert.Equal("Rotational", job.GetProperty("type").GetString());
         Assert.Equal("Customer Service", job.GetProperty("category").GetString());
-        Assert.Equal(22, job.GetProperty("salary").GetProperty("min").GetInt64());
-        Assert.Equal(22, job.GetProperty("salary").GetProperty("max").GetInt64());
+        Assert.Equal(2200, job.GetProperty("salary").GetProperty("minCents").GetInt64());
+        Assert.Equal(2200, job.GetProperty("salary").GetProperty("maxCents").GetInt64());
         Assert.Equal("hour", job.GetProperty("salary").GetProperty("period").GetString());
         Assert.Equal("2026-12-12", job.GetProperty("posted").GetString());
         Assert.Equal("Cover the front desk.", job.GetProperty("summary").GetString());
         Assert.Empty(job.GetProperty("responsibilities").EnumerateArray());
         Assert.Equal(["First Aid (required)", "Friendly manner"], job.GetProperty("requirements").EnumerateArray().Select(r => r.GetString()).ToArray());
+    }
+
+    [Fact]
+    public async Task Posted_is_the_toronto_date()
+    {
+        await SeedAsync();
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var row = await db.Openings.FindAsync([Plain], Ct);
+            // 23:30 on 17 Dec in Toronto (UTC-5) is already 18 Dec in UTC.
+            row!.Posted = new DateTimeOffset(2026, 12, 18, 4, 30, 0, TimeSpan.Zero);
+            await db.SaveChangesAsync(Ct);
+        }
+
+        var job = (await Body(await Anonymous().GetAsync($"/v1/jobs/{Plain}", Ct))).GetProperty("job");
+        Assert.Equal("2026-12-17", job.GetProperty("posted").GetString());
     }
 
     [Theory]

@@ -2,11 +2,16 @@ using JobRotator.Api.Data;
 using JobRotator.Api.Data.Entities;
 using JobRotator.Api.Domain;
 using JobRotator.Api.Http;
+using JobRotator.Api.Rotation;
 using Microsoft.EntityFrameworkCore;
 
 namespace JobRotator.Api.Endpoints;
 
-/// <summary>What the job board shows for one opening. Mirrors <c>Job</c> in src/data/jobs.ts; nothing here identifies a member or the employer's contact.</summary>
+/// <summary>
+/// What the job board shows for one opening. Mirrors <c>Job</c> in src/data/jobs.ts; nothing here identifies a member
+/// or the employer's contact. Money is integer cents (as everywhere in this API), so the site converts to dollars
+/// for display. <c>Posted</c> is the Toronto calendar date.
+/// </summary>
 public record JobListing(
     Guid Id,
     string Title,
@@ -21,7 +26,8 @@ public record JobListing(
     IReadOnlyList<string> Responsibilities,
     IReadOnlyList<string> Requirements);
 
-public record JobSalary(long Min, long Max, PayPeriod Period);
+/// <summary>Pay in integer cents. A posted opening has one amount, so min and max are equal.</summary>
+public record JobSalary(long MinCents, long MaxCents, PayPeriod Period);
 
 /// <summary>Anonymous reads. Open posted openings only, as the board's own listings.</summary>
 public static class PublicEndpoints
@@ -84,7 +90,7 @@ public static class PublicEndpoints
         TypeOf(o),
         o.Field,
         o.PayAmount is { } amount && o.PayPeriod is { } period ? new JobSalary(amount, amount, period) : null,
-        DateOnly.FromDateTime(o.Posted.UtcDateTime),
+        BusinessClock.Today(o.Posted),
         o.Summary,
         [],
         [.. o.RequiredCredentials.Select(c => $"{c} (required)"), .. o.Requirements]);

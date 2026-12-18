@@ -1269,9 +1269,9 @@ export interface components {
         };
         JobSalary: {
             /** Format: int64 */
-            min: number;
+            minCents: number;
             /** Format: int64 */
-            max: number;
+            maxCents: number;
             period: components["schemas"]["PayPeriod"];
         };
         /** @enum {string} */
