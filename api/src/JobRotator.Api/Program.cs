@@ -40,8 +40,9 @@ if (builder.Configuration["PORT"] is { Length: > 0 } port && !builder.Environmen
 
 var app = builder.Build();
 
-app.UseEnvelopeErrors();
+// CORS first so every response, including error envelopes, is stamped before anything can replace it.
 app.UseCors();
+app.UseEnvelopeErrors();
 
 var v1 = app.MapGroup("/v1");
 v1.MapHealth();

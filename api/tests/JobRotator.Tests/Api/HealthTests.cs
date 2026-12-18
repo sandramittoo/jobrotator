@@ -56,4 +56,21 @@ public class HealthTests(ApiFactory factory) : IClassFixture<ApiFactory>
         var deniedRes = await client.SendAsync(denied, TestContext.Current.CancellationToken);
         Assert.False(deniedRes.Headers.Contains("Access-Control-Allow-Origin"));
     }
+
+    [Theory]
+    [InlineData("/__test/conflict", HttpStatusCode.Conflict, "x")]
+    [InlineData("/__test/boom", HttpStatusCode.InternalServerError, "Something went wrong. Please try again.")]
+    [InlineData("/v1/nope", HttpStatusCode.NotFound, null)]
+    public async Task Error_envelopes_still_carry_cors_headers(string path, HttpStatusCode status, string? message)
+    {
+        var req = new HttpRequestMessage(HttpMethod.Get, path);
+        req.Headers.Add("Origin", ApiFactory.AllowedOrigin);
+        var res = await factory.CreateClient().SendAsync(req, TestContext.Current.CancellationToken);
+
+        Assert.Equal(status, res.StatusCode);
+        var body = await Body(res);
+        Assert.False(body.GetProperty("ok").GetBoolean());
+        if (message is not null) Assert.Equal(message, body.GetProperty("message").GetString());
+        Assert.Equal(ApiFactory.AllowedOrigin, Assert.Single(res.Headers.GetValues("Access-Control-Allow-Origin")));
+    }
 }
