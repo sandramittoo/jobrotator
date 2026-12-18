@@ -1282,6 +1282,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/openings/{id}/line": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/openings/{id}/status": {
         parameters: {
             query?: never;
@@ -1646,6 +1681,21 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AdminLineEntry: {
+            /** Format: uuid */
+            memberId: string;
+            name: string;
+            /** Format: int32 */
+            position: number;
+            /** Format: int32 */
+            tier: number;
+            sameCity: boolean;
+            state: components["schemas"]["QueueState"];
+            /** Format: date-time */
+            offeredAt: null | string;
+            /** Format: date-time */
+            respondBy: null | string;
+        };
         AdminMemberStatusInput: {
             status: components["schemas"]["MemberStatus"];
         };

@@ -4,6 +4,7 @@ import { BadgeCheck, Building2, CircleCheck, DollarSign, Megaphone, Plus, Refres
 import { useMemo, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/Button";
 import { FormMessage } from "@/components/ui/FormMessage";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { cn } from "@/lib/format";
 import { remoteEnabled } from "@/lib/platform";
 import { shortDate, timeLeft } from "@/lib/platform/format";
@@ -17,6 +18,7 @@ import {
   useAdminEmployers,
   useAdminMembers,
   useAdminOpenings,
+  useAdminOpeningLine,
   useAdminOverview,
   verifyCredential,
 } from "@/lib/platform/remote";
@@ -34,6 +36,7 @@ import {
 import { ActivityFeed, ActivityList } from "./ActivityFeed";
 import { OpeningCard, OpeningCardView } from "./OpeningCard";
 import { OpeningForm } from "./OpeningForm";
+import { RotationLineView, type LineRow } from "./RotationLine";
 import { DashboardSkeleton, PlatformShell, RemoteShell, SignOutButton } from "./PlatformShell";
 import { Chip, DashboardHero, EmptyPanel, Panel, PanelTitle, StatTile, Tabs, type HeroFocus } from "./ui";
 
@@ -760,11 +763,7 @@ function RemoteAdminDashboard() {
               opening={summaryToCard(o.opening)}
               counts={o.counts}
               employer={o.employerName}
-              line={
-                <p className="rounded-xl bg-surface px-4 py-5 text-ink-soft">
-                  {o.counts.waiting + o.counts.offered} in line, {o.counts.offered} with an offer out, {o.counts.accepted} said yes.
-                </p>
-              }
+              line={<AdminRemoteLine id={o.opening.id} status={o.opening.status} requiredCredentials={o.opening.requiredCredentials} />}
               onSetStatus={(status) => setOpeningStatusAsAdmin(o.opening.id, status)}
             />
           ),
@@ -796,4 +795,19 @@ function RemoteAdminDashboard() {
 
 function errorText(e: unknown) {
   return e instanceof Error && e.message ? e.message : "Something went wrong. Please try again.";
+}
+
+/** An opening's line with full names, fetched only once its card is opened. */
+function AdminRemoteLine({ id, status, requiredCredentials }: { id: string; status: OpeningStatus; requiredCredentials: string[] }) {
+  const { data, error } = useAdminOpeningLine(id);
+  if (!data) return error ? <FormMessage status="error" message={errorText(error)} /> : <Skeleton className="h-28" />;
+  const rows: LineRow[] = data.map((e) => ({
+    key: e.memberId,
+    name: e.name,
+    tier: e.tier,
+    sameCity: e.sameCity,
+    state: e.state,
+    respondBy: e.respondBy,
+  }));
+  return <RotationLineView rows={rows} status={status} requiredCredentials={requiredCredentials} view="admin" />;
 }

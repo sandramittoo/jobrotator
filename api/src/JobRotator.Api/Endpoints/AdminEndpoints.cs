@@ -30,6 +30,7 @@ public static class AdminEndpoints
         g.MapGet("/credentials/{id:guid}/proof", ProofAsync);
         g.MapGet("/employers", ListEmployersAsync);
         g.MapGet("/openings", ListOpeningsAsync);
+        g.MapGet("/openings/{id:guid}/line", OpeningLineAsync);
         g.MapPost("/openings", PostOpeningAsync).Validate<AdminOpeningInput>();
         g.MapPatch("/openings/{id:guid}/status", SetOpeningStatusAsync).Validate<OpeningStatusInput>();
         g.MapGet("/buyouts", ListBuyoutsAsync);
@@ -220,6 +221,19 @@ public static class AdminEndpoints
             .OrderByDescending(o => o.Posted).ThenBy(o => o.Id).ToListAsync(ct);
         var names = await db.Employers.AsNoTracking().ToDictionaryAsync(e => e.Id, e => e.Name, ct);
         return Envelope.Ok(new { openings = rows.Select(r => Wrap(r, names)).ToList() });
+    }
+
+    private static async Task<IResult> OpeningLineAsync(Guid id, AppDbContext db, CancellationToken ct)
+    {
+        var entries = await db.QueueEntries.AsNoTracking().Where(q => q.OpeningId == id).OrderBy(q => q.Position).ToListAsync(ct);
+        if (entries.Count == 0 && !await db.Openings.AsNoTracking().AnyAsync(o => o.Id == id, ct)) throw ApiException.NotFound();
+
+        var memberIds = entries.Select(q => q.MemberId).ToArray();
+        var names = await db.Members.AsNoTracking().Where(m => memberIds.Contains(m.Id)).ToDictionaryAsync(m => m.Id, m => m.Name, ct);
+        var line = entries.Where(q => names.ContainsKey(q.MemberId))
+            .Select(q => new AdminLineEntry(q.MemberId, names[q.MemberId], q.Position, q.Tier, q.SameCity, q.State, q.OfferedAt, q.RespondBy))
+            .ToList();
+        return Envelope.Ok(new { line });
     }
 
     private static async Task<IResult> PostOpeningAsync(

@@ -14,6 +14,7 @@ import { useEffect } from "react";
 import useSWR from "swr";
 import { apiFetch, setTokenGetter } from "@/lib/apiClient";
 import type {
+  AdminLineEntry,
   AdminMemberFilter,
   AdminOpening,
   AdminOverview,
@@ -72,6 +73,10 @@ export const useOpeningLine = (id: string | null) =>
 export const usePlaced = () => pick(useApi<{ placed: PlacedPerson[] }>("/v1/me/placed"), "placed");
 
 /* ---------- admin ---------- */
+
+/** One opening's line with full names, fetched when its admin card is opened. */
+export const useAdminOpeningLine = (id: string | null) =>
+  pick(useApi<{ line: AdminLineEntry[] }>(id ? `/v1/admin/openings/${id}/line` : null), "line");
 
 export const useAdminOverview = () => useApi<AdminOverview>("/v1/admin/overview");
 

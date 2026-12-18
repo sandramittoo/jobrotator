@@ -45,6 +45,7 @@ export type OpeningWithCounts = { opening: OpeningSummary; counts: QueueCounts }
 export type AdminOpening = OpeningWithCounts & { employerName: string };
 
 export type LineEntry = S["LineEntry"];
+export type AdminLineEntry = S["AdminLineEntry"];
 export type PlacedPerson = S["PlacedPerson"];
 
 export type AdminOverview = {

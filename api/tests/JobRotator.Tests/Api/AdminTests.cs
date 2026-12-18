@@ -159,6 +159,7 @@ public class AdminTests(ApiFactory factory, PostgresFixture postgres) : IClassFi
         { "GET", "/v1/admin/credentials/00000000-0000-0000-0000-000000000001/proof" },
         { "GET", "/v1/admin/employers" },
         { "GET", "/v1/admin/openings" },
+        { "GET", "/v1/admin/openings/00000000-0000-0000-0000-000000000001/line" },
         { "POST", "/v1/admin/openings" },
         { "PATCH", "/v1/admin/openings/00000000-0000-0000-0000-000000000001/status" },
         { "GET", "/v1/admin/buyouts" },
@@ -179,6 +180,51 @@ public class AdminTests(ApiFactory factory, PostgresFixture postgres) : IClassFi
 
         var anon = await factory.CreateClient().SendAsync(new HttpRequestMessage(new HttpMethod(method), route) { Content = JsonContent.Create(new { }) }, Ct);
         Assert.Equal(HttpStatusCode.Unauthorized, anon.StatusCode);
+    }
+
+    [Fact]
+    public async Task Opening_line_lists_full_names_in_order_and_unknown_opening_is_404()
+    {
+        var employer = await SeedEmployerAsync();
+        var opening = await SeedOpeningAsync(employer);
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        var respondBy = DateTimeOffset.UtcNow.AddHours(4);
+        await InDb(db =>
+        {
+            foreach (var (id, name) in new[] { (first, "Ana Maria Lopez"), (second, "Ben Cole") })
+                db.Members.Add(new MemberEntity
+                {
+                    Id = id,
+                    Name = name,
+                    Email = $"{id:N}@example.test",
+                    Phone = "416 555 0100",
+                    Location = Location.Toronto,
+                    Headline = "Cook",
+                    Kinds = [WorkKind.Cover],
+                    Hours = Hours.Either,
+                    AvailableFrom = DateOnly.FromDateTime(DateTime.UtcNow),
+                    Groups = [],
+                    ReferredBy = "",
+                    Plan = MembershipId.Student,
+                    Status = MemberStatus.Available,
+                    Joined = DateTimeOffset.UtcNow,
+                });
+            db.QueueEntries.Add(new QueueEntryEntity { OpeningId = opening, MemberId = second, Position = 1, State = QueueState.Waiting });
+            db.QueueEntries.Add(new QueueEntryEntity { OpeningId = opening, MemberId = first, Position = 0, State = QueueState.Offered, OfferedAt = DateTimeOffset.UtcNow, RespondBy = respondBy });
+            return Task.CompletedTask;
+        });
+
+        var res = await As(Admin).GetAsync($"/v1/admin/openings/{opening}/line", Ct);
+
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        var line = (await Body(res)).GetProperty("line").EnumerateArray().ToList();
+        Assert.Equal(["Ana Maria Lopez", "Ben Cole"], line.Select(l => l.GetProperty("name").GetString()));
+        Assert.Equal([0, 1], line.Select(l => l.GetProperty("position").GetInt32()));
+        Assert.Equal("offered", line[0].GetProperty("state").GetString());
+        Assert.NotEqual(JsonValueKind.Null, line[0].GetProperty("respondBy").ValueKind);
+
+        Assert.Equal(HttpStatusCode.NotFound, (await As(Admin).GetAsync($"/v1/admin/openings/{Guid.NewGuid()}/line", Ct)).StatusCode);
     }
 
     [Fact]
