@@ -7,8 +7,11 @@ using System.Text.Json;
 using JobRotator.Api.Data;
 using JobRotator.Api.Data.Entities;
 using JobRotator.Api.Domain;
+using JobRotator.Api.Services;
 using JobRotator.Tests.Infrastructure;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -149,6 +152,41 @@ public class PaymentsTests(ApiFactory factory, PostgresFixture postgres) : IClas
     {
         await using var db = NewDb();
         return await db.Payments.AsNoTracking().ToListAsync(Ct);
+    }
+
+    // ---- payments not set up ----
+
+    /// <summary>The same app with the disabled gateway and no Stripe webhook secret, as a deployment with no Stripe keys runs.</summary>
+    private WebApplicationFactory<Program> PaymentsOff() => factory.WithWebHostBuilder(b =>
+    {
+        b.ConfigureAppConfiguration((_, c) => c.AddInMemoryCollection(new Dictionary<string, string?> { ["STRIPE_WEBHOOK_SECRET"] = "" }));
+        b.ConfigureServices(s => s.AddSingleton<IStripeGateway, DisabledStripeGateway>());
+    });
+
+    private static async Task AssertNotSetUp(HttpResponseMessage res)
+    {
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, res.StatusCode);
+        var body = await Body(res);
+        Assert.Equal("Payments are not set up yet.", body.GetProperty("message").GetString());
+    }
+
+    [Fact]
+    public async Task Checkout_endpoints_answer_503_when_payments_are_not_set_up()
+    {
+        using var off = PaymentsOff();
+
+        await AssertNotSetUp(await off.CreateClient().PostAsJsonAsync("/v1/checkout/advert", new { planId = "standard" }, Ct));
+        await AssertNotSetUp(await off.CreateClient().SignedInAs("user_acme").PostAsJsonAsync("/v1/checkout/advert", new { planId = "featured", openingId = AcmeOpening }, Ct));
+        await AssertNotSetUp(await off.CreateClient().SignedInAs("user_ada").PostAsync("/v1/me/subscription/checkout", null, Ct));
+    }
+
+    [Fact]
+    public async Task The_stripe_webhook_answers_503_when_payments_are_not_set_up()
+    {
+        using var off = PaymentsOff();
+        var payload = Session("evt_off", "cs_off", "standard", 9900);
+
+        await AssertNotSetUp(await Hook(payload, client: off.CreateClient()));
     }
 
     // ---- webhook ----

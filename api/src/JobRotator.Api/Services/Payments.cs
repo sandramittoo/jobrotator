@@ -74,6 +74,19 @@ public static class PlanCatalog
     };
 }
 
+/// <summary>
+/// The gateway when no Stripe keys are set: nothing can be bought, so opening a session answers 503 in the usual envelope.
+/// With payments off no Stripe subscription can exist, so cancelling one succeeds and never blocks a deleted account.
+/// </summary>
+public sealed class DisabledStripeGateway : IStripeGateway
+{
+    public const string Message = "Payments are not set up yet.";
+
+    public Task<string> CreateCheckoutAsync(CheckoutRequest request, CancellationToken ct) => throw new ApiException(503, Message);
+
+    public Task CancelSubscriptionAsync(string subscriptionId, CancellationToken ct) => Task.CompletedTask;
+}
+
 /// <summary>Talks to Stripe with STRIPE_SECRET_KEY. The client is built on first use, so the key is only needed when a session is opened.</summary>
 public sealed class StripeGateway(IOptions<AppOptions> options) : IStripeGateway
 {

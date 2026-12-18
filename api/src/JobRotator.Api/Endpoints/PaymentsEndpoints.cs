@@ -109,7 +109,7 @@ public static class PaymentsEndpoints
         HttpRequest request, StripeWebhookProcessor processor, IOptions<AppOptions> options, CancellationToken ct)
     {
         var secret = options.Value.StripeWebhookSecret;
-        if (string.IsNullOrWhiteSpace(secret)) throw new ApiException(503, "Stripe is not configured on this deployment.");
+        if (string.IsNullOrWhiteSpace(secret)) throw new ApiException(503, DisabledStripeGateway.Message);
 
         // The signature covers the exact bytes Stripe sent, so the body is read as text and never bound to a model.
         using var reader = new StreamReader(request.Body, Encoding.UTF8);

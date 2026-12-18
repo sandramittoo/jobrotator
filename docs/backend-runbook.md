@@ -20,7 +20,7 @@ Set at the environment level so both services see them. Never commit values.
 
 | Name | Value |
 | --- | --- |
-| `ASPNETCORE_ENVIRONMENT` | `Production` (turns on the real mailer, S3 and Stripe, and requires every setting below) |
+| `ASPNETCORE_ENVIRONMENT` | `Production` (turns on the real mailer, S3 and Stripe, and requires every setting below except the optional Stripe pair) |
 | `DATABASE_URL` | `${{Postgres.DATABASE_URL}}` |
 | `S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | `${{uploads.ENDPOINT}}` and so on |
 | `ALLOWED_ORIGINS`, `CLERK_AUTHORIZED_PARTIES` | comma-separated site origins (`https://jobrotator.vercel.app,http://localhost:3000` on staging) |
@@ -31,8 +31,8 @@ Set at the environment level so both services see them. Never commit values.
 | `RESEND_API_KEY` | a sending-only Resend key (staging: `jobrotator-staging`) |
 | `EMAIL_FROM` | staging: `Job Rotator <jobrotator@joincite.com>` (joincite.com is the verified Resend domain for now; move to a jobrotator.com address once that domain is verified). Defaults to `onboarding@resend.dev`, which only delivers to the Resend account owner. |
 | `CONTACT_INBOX` | where form submissions go |
-| `STRIPE_SECRET_KEY` | test key on staging, live key on production |
-| `STRIPE_WEBHOOK_SECRET` | from the Stripe webhook endpoint pointing at `/v1/webhooks/stripe`, events `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted` |
+| `STRIPE_SECRET_KEY` | optional, but set together with `STRIPE_WEBHOOK_SECRET` (one without the other fails startup). Test key on staging, live key on production. With both unset the API boots with payments off: checkout endpoints and `/v1/webhooks/stripe` answer 503 "Payments are not set up yet." until they are set. |
+| `STRIPE_WEBHOOK_SECRET` | optional, both-or-neither with `STRIPE_SECRET_KEY`. From the Stripe webhook endpoint pointing at `/v1/webhooks/stripe`, events `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted` |
 | `FORMS_PER_MINUTE` | optional, default 10 per visitor IP |
 
 Never set `SKIP_STARTUP_MIGRATIONS` on Railway. It exists only for a test.

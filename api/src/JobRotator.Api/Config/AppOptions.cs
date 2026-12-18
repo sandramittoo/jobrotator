@@ -115,7 +115,7 @@ public sealed class AppOptionsValidator(Microsoft.Extensions.Hosting.IHostEnviro
         foreach (var bad in AppOptions.ParseOrigins(o.AllowedOrigins).Invalid)
             failures.Add($"ALLOWED_ORIGINS contains '{bad}', which is not an absolute http(s) URL.");
 
-        // Real storage, mail and payment settings are only optional where the in-memory
+        // Real storage and mail settings are only optional where the in-memory
         // implementations are used: Development and Testing.
         if (!env.IsDevelopment() && !env.IsEnvironment("Testing"))
         {
@@ -127,8 +127,12 @@ public sealed class AppOptionsValidator(Microsoft.Extensions.Hosting.IHostEnviro
             Require("S3_SECRET_ACCESS_KEY", o.S3SecretAccessKey);
             Require("RESEND_API_KEY", o.ResendApiKey);
             Require("CONTACT_INBOX", o.ContactInbox);
-            Require("STRIPE_SECRET_KEY", o.StripeSecretKey);
-            Require("STRIPE_WEBHOOK_SECRET", o.StripeWebhookSecret);
+
+            // Payments are optional, but half set up is a mistake: both keys or neither.
+            var hasKey = !string.IsNullOrWhiteSpace(o.StripeSecretKey);
+            var hasHook = !string.IsNullOrWhiteSpace(o.StripeWebhookSecret);
+            if (hasKey && !hasHook) failures.Add("STRIPE_WEBHOOK_SECRET is missing: STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET must be set together.");
+            if (hasHook && !hasKey) failures.Add("STRIPE_SECRET_KEY is missing: STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET must be set together.");
         }
 
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);

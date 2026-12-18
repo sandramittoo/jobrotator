@@ -64,6 +64,28 @@ public class ProductionWiringTests
     }
 
     [Fact]
+    public void Production_with_both_stripe_settings_uses_the_real_gateway()
+    {
+        using var factory = Production();
+        Assert.IsType<StripeGateway>(factory.Services.GetRequiredService<IStripeGateway>());
+    }
+
+    [Fact]
+    public void Production_with_no_stripe_settings_starts_with_payments_disabled()
+    {
+        using var factory = Production(s => { s.Remove("STRIPE_SECRET_KEY"); s.Remove("STRIPE_WEBHOOK_SECRET"); });
+        Assert.IsType<DisabledStripeGateway>(factory.Services.GetRequiredService<IStripeGateway>());
+    }
+
+    [Fact]
+    public void Production_refuses_to_start_with_only_one_stripe_setting()
+    {
+        using var factory = Production(s => s.Remove("STRIPE_WEBHOOK_SECRET"));
+        var ex = Assert.ThrowsAny<Exception>(() => factory.Services);
+        Assert.Contains("STRIPE_WEBHOOK_SECRET", Flatten(ex));
+    }
+
+    [Fact]
     public void Production_refuses_to_start_without_a_resend_key()
     {
         using var factory = Production(s => s.Remove("RESEND_API_KEY"));

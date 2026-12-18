@@ -462,6 +462,18 @@ public sealed class ClerkWebhookTests : IClassFixture<ApiFactory>, IAsyncLifetim
     }
 
     [Fact]
+    public async Task A_deleted_member_is_removed_even_when_payments_are_not_set_up()
+    {
+        await AddSubscriptionAsync(Ada, "active");
+        using var off = _app.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton<IStripeGateway, DisabledStripeGateway>()));
+
+        var res = await PostAsync(Deleted("user_m1"), app: off);
+
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        Assert.False(await Db().Members.AnyAsync(m => m.Id == Ada, Ct));
+    }
+
+    [Fact]
     public async Task An_already_cancelled_or_missing_subscription_is_not_cancelled_again()
     {
         var stripe = _app.Services.GetRequiredService<FakeStripeGateway>();

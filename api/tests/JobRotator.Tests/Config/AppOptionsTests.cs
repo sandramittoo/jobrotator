@@ -82,6 +82,47 @@ public class AppOptionsTests
         Assert.Contains("RESEND_API_KEY", result.FailureMessage);
     }
 
+    private static AppOptions Deployed(string? secretKey, string? webhookSecret)
+    {
+        var o = Valid();
+        o.ClerkSecretKey = "sk";
+        o.ClerkWebhookSecret = "whsec";
+        o.S3Bucket = "b";
+        o.S3Endpoint = "https://s3.test";
+        o.S3AccessKeyId = "k";
+        o.S3SecretAccessKey = "s";
+        o.ResendApiKey = "re";
+        o.ContactInbox = "team@a.test";
+        o.StripeSecretKey = secretKey;
+        o.StripeWebhookSecret = webhookSecret;
+        return o;
+    }
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("", "  ")]
+    [InlineData("sk_test_x", "whsec_x")]
+    public void Stripe_settings_are_both_or_neither_so_both_set_and_neither_set_pass(string? key, string? hook) =>
+        Assert.True(Check(Deployed(key, hook), "Production").Succeeded);
+
+    [Fact]
+    public void A_stripe_key_without_its_webhook_secret_fails_naming_the_missing_one()
+    {
+        var result = Check(Deployed("sk_test_x", null), "Production");
+        Assert.True(result.Failed);
+        Assert.Contains("STRIPE_WEBHOOK_SECRET", result.FailureMessage);
+        Assert.Contains("must be set together", result.FailureMessage);
+    }
+
+    [Fact]
+    public void A_stripe_webhook_secret_without_its_key_fails_naming_the_missing_one()
+    {
+        var result = Check(Deployed(null, "whsec_x"), "Production");
+        Assert.True(result.Failed);
+        Assert.Contains("STRIPE_SECRET_KEY is missing", result.FailureMessage);
+        Assert.Contains("must be set together", result.FailureMessage);
+    }
+
     [Fact]
     public void Development_does_not_require_storage_and_mail_settings() =>
         Assert.True(Check(Valid(), "Development").Succeeded);

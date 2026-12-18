@@ -52,7 +52,11 @@ builder.Services.AddSingleton<IClerkClient, ClerkHttpClient>();
 builder.Services.AddScoped<OfferNotifier>();
 builder.Services.AddScoped<ClerkUserSync>();
 builder.Services.AddScoped<FormSubmitter>();
-builder.Services.AddSingleton<IStripeGateway, StripeGateway>();
+// Deployed environments run payments only when the Stripe settings are set (startup validation rejects exactly one).
+// Read when the gateway is first needed, so the final configuration decides.
+builder.Services.AddSingleton<IStripeGateway>(sp => PaymentsAreOff(sp.GetRequiredService<IHostEnvironment>(), sp.GetRequiredService<IOptions<AppOptions>>().Value)
+    ? new DisabledStripeGateway()
+    : ActivatorUtilities.CreateInstance<StripeGateway>(sp));
 builder.Services.AddScoped<StripeWebhookProcessor>();
 builder.Services.AddValidators();
 
@@ -76,6 +80,9 @@ if (builder.Configuration["PORT"] is { Length: > 0 } port && !builder.Environmen
     builder.WebHost.UseUrls($"http://+:{port}");
 
 var app = builder.Build();
+
+if (!BuildContext.IsOpenApiGeneration && PaymentsAreOff(app.Environment, app.Services.GetRequiredService<IOptions<AppOptions>>().Value))
+    app.Logger.LogInformation("Payments are disabled: STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET are not set.");
 
 if (args is ["grant-admin", ..])
     return await JobRotator.Api.Commands.GrantAdmin.RunAsync(app.Services, args, Console.Out, CancellationToken.None);
@@ -129,5 +136,9 @@ if (!app.Environment.IsEnvironment("Testing") && !BuildContext.IsOpenApiGenerati
 
 app.Run();
 return 0;
+
+static bool PaymentsAreOff(IHostEnvironment env, AppOptions o) =>
+    !env.IsDevelopment() && !env.IsEnvironment("Testing")
+    && string.IsNullOrWhiteSpace(o.StripeSecretKey) && string.IsNullOrWhiteSpace(o.StripeWebhookSecret);
 
 public partial class Program;
