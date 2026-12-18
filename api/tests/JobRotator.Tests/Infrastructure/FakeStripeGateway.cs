@@ -18,6 +18,8 @@ public sealed class FakeStripeGateway : IStripeGateway
     public Task CancelSubscriptionAsync(string subscriptionId, CancellationToken ct)
     {
         if (Down) throw new HttpRequestException("Stripe is down.");
+        // Stripe refuses to cancel twice with a 400, and the real gateway turns that into success; the fake makes a second call visible.
+        if (_cancelled.Contains(subscriptionId)) throw new InvalidOperationException("already canceled");
         _cancelled.Enqueue(subscriptionId);
         return Task.CompletedTask;
     }

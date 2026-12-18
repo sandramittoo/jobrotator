@@ -80,6 +80,13 @@ public sealed class StripeGateway(IOptions<AppOptions> options) : IStripeGateway
     private SessionService? _sessions;
     private SubscriptionService? _subscriptions;
 
+    /// <summary>Stripe answers 404 / resource_missing for an unknown subscription, and 400 "A canceled subscription can only update..." for one already cancelled.</summary>
+    private static bool AlreadyEnded(StripeException ex) =>
+        ex.HttpStatusCode == System.Net.HttpStatusCode.NotFound
+        || ex.StripeError?.Code == "resource_missing"
+        || (ex.StripeError?.Message ?? ex.Message).Contains("canceled subscription", StringComparison.OrdinalIgnoreCase)
+        || (ex.StripeError?.Message ?? ex.Message).Contains("already canceled", StringComparison.OrdinalIgnoreCase);
+
     public async Task CancelSubscriptionAsync(string subscriptionId, CancellationToken ct)
     {
         var key = options.Value.StripeSecretKey;
@@ -89,9 +96,9 @@ public sealed class StripeGateway(IOptions<AppOptions> options) : IStripeGateway
         {
             await _subscriptions.CancelAsync(subscriptionId, cancellationToken: ct);
         }
-        catch (StripeException ex) when (ex.StripeError?.Code == "resource_missing" || ex.HttpStatusCode == System.Net.HttpStatusCode.NotFound)
+        catch (StripeException ex) when (AlreadyEnded(ex))
         {
-            // Already gone at Stripe: what we wanted.
+            // Already gone or already cancelled at Stripe: what we wanted.
         }
     }
 

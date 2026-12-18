@@ -500,6 +500,35 @@ public sealed class ClerkWebhookTests : IClassFixture<ApiFactory>, IAsyncLifetim
         Assert.False(await Db().Members.AnyAsync(m => m.Id == Ada, Ct));
     }
 
+    [Fact]
+    public async Task A_retry_after_the_cancel_succeeded_does_not_cancel_again()
+    {
+        var storage = new FlakyStorage();
+        using var flaky = _app.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton<IStorage>(storage)));
+        var stripe = flaky.Services.GetRequiredService<FakeStripeGateway>();
+        var proof = $"proofs/{Guid.NewGuid()}.pdf";
+        await storage.PutAsync(proof, new MemoryStream("%PDF-1.4"u8.ToArray()), "application/pdf", Ct);
+        await AddSubscriptionAsync(Ada, "active");
+        await using (var db = Db())
+        {
+            db.Credentials.Add(new CredentialEntity { Id = Guid.NewGuid(), MemberId = Ada, Kind = CredentialKind.Certificate, Name = "X", Issuer = "Y", Year = "2025", ProofKey = proof, ProofName = "p.pdf", ProofType = "application/pdf", ProofSize = 8, UploadedAt = Fixtures.Now });
+            await db.SaveChangesAsync(Ct);
+        }
+        // Stripe cancels, then the file delete fails.
+        storage.FailOnCall = 1;
+
+        Assert.Equal(HttpStatusCode.InternalServerError, (await PostAsync(Deleted("user_m1"), app: flaky)).StatusCode);
+
+        Assert.Equal(["sub_1"], stripe.CancelledSubscriptions);
+        Assert.Equal("canceled", await Db().Subscriptions.Select(s => s.Status).SingleAsync(Ct));
+
+        // A second cancel would throw "already canceled"; the retry must not make one.
+        Assert.Equal(HttpStatusCode.OK, (await PostAsync(Deleted("user_m1"), app: flaky)).StatusCode);
+        Assert.Equal(["sub_1"], stripe.CancelledSubscriptions);
+        Assert.False(await Db().Members.AnyAsync(m => m.Id == Ada, Ct));
+        Assert.Equal(0, storage.Count);
+    }
+
     // ---------- setup mistakes ----------
 
     [Fact]

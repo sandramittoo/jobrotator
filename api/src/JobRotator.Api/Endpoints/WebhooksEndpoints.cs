@@ -170,7 +170,12 @@ public class ClerkUserSync(
         // Stripe first: if it fails, nothing here has changed and Clerk's retry starts again from the top.
         var subscriptionId = await db.Subscriptions.AsNoTracking()
             .Where(s => s.MemberId == memberId && s.StripeSubscriptionId != null && s.Status != "canceled").Select(s => s.StripeSubscriptionId).FirstOrDefaultAsync(ct);
-        if (subscriptionId is not null) await stripe.CancelSubscriptionAsync(subscriptionId, ct);
+        if (subscriptionId is not null)
+        {
+            await stripe.CancelSubscriptionAsync(subscriptionId, ct);
+            // Saved on its own, at once: if a later step fails, the retry sees it is cancelled and does not ask Stripe again.
+            await db.Subscriptions.Where(s => s.MemberId == memberId).ExecuteUpdateAsync(set => set.SetProperty(s => s.Status, "canceled"), ct);
+        }
 
         // Pausing takes their offers back to the line at once. The engine rereads everything under its lock, so this is safe beside other actions.
         try
