@@ -216,6 +216,52 @@ public class EmployersTests(ApiFactory factory, PostgresFixture postgres) : ICla
     }
 
     [Fact]
+    public async Task Activity_has_the_offer_deadline_and_events_without_private_fields()
+    {
+        await factory.SeedAccountAsync("user_sam", Role.Employer);
+        var memberId = await SeedMemberAsync();
+        var id = await PostAsync("user_sam");
+
+        var res = await As("user_sam").GetAsync("/v1/me/activity", Ct);
+
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        var text = await res.Content.ReadAsStringAsync(Ct);
+        foreach (var s in new[] { "ana@x.com", "416 555 0100", "Lopez", "Maria", "Ana" })
+            Assert.DoesNotContain(s, text);
+        var body = JsonDocument.Parse(text).RootElement;
+        var next = body.GetProperty("next");
+        Assert.Equal(id, next.GetProperty("openingId").GetGuid());
+        Assert.Equal(1, next.GetProperty("candidate").GetInt32());
+        Assert.Equal(1, next.GetProperty("inLine").GetInt32());
+        Assert.NotEqual(default, next.GetProperty("respondBy").GetDateTimeOffset());
+        var kinds = body.GetProperty("events").EnumerateArray().Select(e => e.GetProperty("kind").GetString()).ToList();
+        Assert.Contains("posted", kinds);
+        Assert.Contains("offered", kinds);
+
+        // Say yes and fill the opening: the yes shows the first name, the opening shows as filled, nothing is due.
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var entry = await db.QueueEntries.SingleAsync(q => q.OpeningId == id && q.MemberId == memberId, Ct);
+            entry.State = QueueState.Accepted;
+            entry.RespondedAt = DateTimeOffset.UtcNow;
+            (await db.Openings.SingleAsync(o => o.Id == id, Ct)).Status = OpeningStatus.Filled;
+            await db.SaveChangesAsync(Ct);
+        }
+        var after = (await Body(await As("user_sam").GetAsync("/v1/me/activity", Ct)));
+        Assert.Equal(JsonValueKind.Null, after.GetProperty("next").ValueKind);
+        var events = after.GetProperty("events").EnumerateArray().ToList();
+        var yes = Assert.Single(events, e => e.GetProperty("kind").GetString() == "accepted");
+        Assert.Equal("Ana", yes.GetProperty("firstName").GetString());
+        Assert.Contains(events, e => e.GetProperty("kind").GetString() == "filled");
+        Assert.DoesNotContain("Lopez", after.GetRawText());
+
+        // Another employer sees none of it.
+        await factory.SeedAccountAsync("user_eve", Role.Employer);
+        Assert.Empty((await Body(await As("user_eve").GetAsync("/v1/me/activity", Ct))).GetProperty("events").EnumerateArray());
+    }
+
+    [Fact]
     public async Task Other_employers_line_is_404()
     {
         await factory.SeedAccountAsync("user_sam", Role.Employer);

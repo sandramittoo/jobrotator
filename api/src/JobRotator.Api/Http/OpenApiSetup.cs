@@ -56,5 +56,5 @@ public record DomainCatalog(
     BuyoutStatus BuyoutStatus, MembershipId MembershipId, Origin Origin,
     Skill Skill, ProofMeta ProofMeta, Credential Credential, Placement Placement, Member Member,
     Employer Employer, Pay Pay, QueueEntry QueueEntry, Opening Opening, Buyout Buyout,
-    LineEntry LineEntry, AdminLineEntry AdminLineEntry, PlacedPerson PlacedPerson,
+    LineEntry LineEntry, AdminLineEntry AdminLineEntry, EmployerActivity EmployerActivity, PlacedPerson PlacedPerson,
     JobType JobType, JobListing JobListing);

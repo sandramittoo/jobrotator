@@ -854,6 +854,39 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/placed": {
         parameters: {
             query?: never;
@@ -1793,6 +1826,23 @@ export interface components {
             /** Format: date-time */
             joined: string;
         };
+        EmployerActivity: {
+            events: components["schemas"]["EmployerEvent"][];
+            next: null | components["schemas"]["NextOffer"];
+        };
+        EmployerEvent: {
+            kind: string;
+            /** Format: date-time */
+            at: string;
+            /** Format: uuid */
+            openingId: string;
+            title: string;
+            /** Format: int32 */
+            candidate: null | number;
+            firstName: null | string;
+            /** Format: int32 */
+            matched: null | number;
+        };
         EmployerPatchInput: {
             name: null | string;
             contact: null | string;
@@ -1941,6 +1991,17 @@ export interface components {
             requiredCredentials: string[];
             /** Format: int32 */
             spots: number;
+        };
+        NextOffer: {
+            /** Format: uuid */
+            openingId: string;
+            title: string;
+            /** Format: int32 */
+            candidate: number;
+            /** Format: int32 */
+            inLine: number;
+            /** Format: date-time */
+            respondBy: string;
         };
         OfferAnswerInput: {
             accept: null | boolean;

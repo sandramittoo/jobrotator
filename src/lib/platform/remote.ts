@@ -23,6 +23,7 @@ import type {
   ApiJob,
   ApiMember,
   BuyoutView,
+  EmployerActivity,
   LineEntry,
   MyMember,
   Offer,
@@ -70,6 +71,8 @@ export const useMyEmployer = () => pick(useApi<{ employer: ApiEmployer }>("/v1/m
 export const useMyOpenings = () => pick(useApi<{ openings: OpeningWithCounts[] }>("/v1/me/openings"), "openings");
 export const useOpeningLine = (id: string | null) =>
   pick(useApi<{ line: LineEntry[] }>(id ? `/v1/me/openings/${id}/line` : null), "line");
+/** What the rotation did on this employer's openings, and the offer due soonest. */
+export const useEmployerActivity = () => useApi<EmployerActivity>("/v1/me/activity");
 export const usePlaced = () => pick(useApi<{ placed: PlacedPerson[] }>("/v1/me/placed"), "placed");
 
 /* ---------- admin ---------- */

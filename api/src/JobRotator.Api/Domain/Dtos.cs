@@ -22,3 +22,14 @@ public record LineEntry(
     DateTimeOffset? RespondBy);
 
 public record PlacedPerson(Guid MemberId, string FirstName, string Title, DateOnly Start, DateOnly? End);
+
+/// <summary>
+/// One thing that happened on an employer's opening. Only the line position ("Candidate 3") is given,
+/// and a first name once that person said yes; no contact details or last names.
+/// </summary>
+public record EmployerEvent(string Kind, DateTimeOffset At, Guid OpeningId, string Title, int? Candidate, string? FirstName, int? Matched);
+
+/// <summary>The open offer closest to its deadline, for the employer's header.</summary>
+public record NextOffer(Guid OpeningId, string Title, int Candidate, int InLine, DateTimeOffset RespondBy);
+
+public record EmployerActivity(IReadOnlyList<EmployerEvent> Events, NextOffer? Next);

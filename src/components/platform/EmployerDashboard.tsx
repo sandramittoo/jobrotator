@@ -1,6 +1,6 @@
 "use client";
 
-import { BellRing, Briefcase, CircleCheck, Handshake, Mail, Megaphone, Plus, RefreshCw, Siren, Users } from "lucide-react";
+import { BellRing, Briefcase, CircleCheck, CircleSlash, Clock, Handshake, Mail, Megaphone, Plus, RefreshCw, Send, Siren, Users } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/Button";
@@ -14,6 +14,7 @@ import {
   useMyBuyouts,
   useMyEmployer,
   useMyOpenings,
+  useEmployerActivity,
   useOpeningLine,
   usePlaced,
   type OpeningWithCounts,
@@ -429,6 +430,7 @@ function RemoteEmployerDashboard() {
   const employer = useMyEmployer();
   const openings = useMyOpenings();
   const placed = usePlaced();
+  const activityData = useEmployerActivity().data;
   const buyouts = useMyBuyouts();
   const failed = employer.error ?? openings.error ?? placed.error ?? buyouts.error;
 
@@ -448,7 +450,7 @@ function RemoteEmployerDashboard() {
   const live = mine.filter((o) => o.opening.status === "open" || o.opening.status === "paused");
   const past = mine.filter((o) => o.opening.status === "filled" || o.opening.status === "closed");
   const people = peopleFromPlaced(placed.data ?? []);
-  const waiting = live.find((o) => o.opening.status === "open" && o.counts.offered > 0);
+  const next = activityData?.next ?? null;
 
   const card = (o: OpeningWithCounts, justPosted: string | null) => (
     <OpeningCardView
@@ -461,13 +463,23 @@ function RemoteEmployerDashboard() {
     />
   );
 
-  const activity: ActivityEvent[] = mine.map((o) => ({
-    at: o.opening.posted,
-    icon: Megaphone,
-    tone: "bg-surface text-ink",
-    text: `You posted ${o.opening.title}`,
-    detail: `${o.counts.waiting + o.counts.offered + o.counts.accepted + o.counts.passed} matched in line`,
-  }));
+  const activity: ActivityEvent[] = (activityData?.events ?? []).map((e) => {
+    const who = e.firstName ?? `Candidate ${e.candidate}`;
+    switch (e.kind) {
+      case "offered":
+        return { at: e.at, icon: Send, tone: "bg-accent-soft text-accent-deep", text: `Offer sent to ${who}`, detail: e.title };
+      case "accepted":
+        return { at: e.at, icon: CircleCheck, tone: "bg-[#e6f4ec] text-success", text: `${who} said yes`, detail: e.title };
+      case "declined":
+        return { at: e.at, icon: CircleSlash, tone: "bg-surface text-ink-soft", text: `${who} passed, so it moved on`, detail: e.title };
+      case "expired":
+        return { at: e.at, icon: Clock, tone: "bg-surface text-ink-soft", text: `No answer from ${who}, so it moved on`, detail: e.title };
+      case "filled":
+        return { at: e.at, icon: CircleCheck, tone: "bg-[#e6f4ec] text-success", text: `${e.title} is filled`, detail: "" };
+      default:
+        return { at: e.at, icon: Megaphone, tone: "bg-surface text-ink", text: `You posted ${e.title}`, detail: `${e.matched ?? 0} matched in line` };
+    }
+  });
 
   return (
     <>
@@ -488,10 +500,10 @@ function RemoteEmployerDashboard() {
           people: people.length,
         }}
         waiting={
-          waiting
+          next
             ? {
-                title: `${waiting.opening.title}: offer out`,
-                meta: "If they pass or do not answer in time, it moves to the next person.",
+                title: `${next.title}: offer out to candidate ${next.candidate}`,
+                meta: `If they pass or do not answer ${timeLeft(next.respondBy)}, it moves to the next person.`,
               }
             : null
         }

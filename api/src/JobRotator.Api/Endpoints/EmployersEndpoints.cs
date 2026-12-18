@@ -27,6 +27,7 @@ public static class EmployersEndpoints
         me.MapPost("/openings", PostOpeningAsync).Validate<NewOpeningInput>();
         me.MapPatch("/openings/{id:guid}/status", SetStatusAsync).Validate<OpeningStatusInput>();
         me.MapGet("/openings/{id:guid}/line", LineAsync);
+        me.MapGet("/activity", ActivityAsync);
         me.MapGet("/placed", PlacedAsync);
     }
 
@@ -160,6 +161,43 @@ public static class EmployersEndpoints
             .Select(q => new LineEntry(FirstName(members[q.MemberId].Name), members[q.MemberId].Skills, q.Tier, q.SameCity, q.State, q.OfferedAt, q.RespondBy))
             .ToList();
         return Envelope.Ok(new { line });
+    }
+
+    /// <summary>What the rotation has done on this employer's openings, from the queue and opening rows, plus the next offer due.</summary>
+    private static async Task<IResult> ActivityAsync(CurrentUser user, AppDbContext db, CancellationToken ct)
+    {
+        var employerId = await user.EmployerIdAsync();
+        var rows = await db.Openings.AsNoTracking().Where(o => o.EmployerId == employerId)
+            .Include(o => o.QueueEntries).AsSplitQuery().ToListAsync(ct);
+        var accepted = rows.SelectMany(o => o.QueueEntries).Where(q => q.State == QueueState.Accepted).Select(q => q.MemberId).Distinct().ToArray();
+        var firstNames = (await db.Members.AsNoTracking().Where(m => accepted.Contains(m.Id)).Select(m => new { m.Id, m.Name }).ToListAsync(ct))
+            .ToDictionary(m => m.Id, m => FirstName(m.Name));
+
+        var events = new List<EmployerEvent>();
+        NextOffer? next = null;
+        foreach (var o in rows)
+        {
+            var line = o.QueueEntries.OrderBy(q => q.Position).ToList();
+            events.Add(new EmployerEvent("posted", o.Posted, o.Id, o.Title, null, null, line.Count));
+            for (var i = 0; i < line.Count; i++)
+            {
+                var q = line[i];
+                var candidate = i + 1;
+                if (q.OfferedAt is { } offered) events.Add(new EmployerEvent("offered", offered, o.Id, o.Title, candidate, null, null));
+                if (q.RespondedAt is { } answered)
+                {
+                    var kind = q.State switch { QueueState.Accepted => "accepted", QueueState.Declined => "declined", QueueState.Expired => "expired", _ => null };
+                    if (kind is not null)
+                        events.Add(new EmployerEvent(kind, answered, o.Id, o.Title, candidate, q.State == QueueState.Accepted ? firstNames.GetValueOrDefault(q.MemberId) : null, null));
+                }
+                if (o.Status == OpeningStatus.Open && q.State == QueueState.Offered && q.RespondBy is { } due && (next is null || due < next.RespondBy))
+                    next = new NextOffer(o.Id, o.Title, candidate, line.Count(x => x.State is QueueState.Waiting or QueueState.Offered), due);
+            }
+            // The opening has no filled timestamp: it filled when its last yes came in.
+            if (o.Status == OpeningStatus.Filled && line.Where(q => q.State == QueueState.Accepted && q.RespondedAt != null).Select(q => q.RespondedAt).Max() is { } filled)
+                events.Add(new EmployerEvent("filled", filled, o.Id, o.Title, null, null, null));
+        }
+        return Envelope.Ok(new EmployerActivity([.. events.OrderByDescending(e => e.At).Take(60)], next));
     }
 
     private static async Task<IResult> PlacedAsync(CurrentUser user, AppDbContext db, CancellationToken ct)
