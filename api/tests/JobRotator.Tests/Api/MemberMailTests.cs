@@ -180,6 +180,29 @@ public sealed class MemberMailTests : IClassFixture<ApiFactory>, IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_reminder_is_not_sent_for_an_offer_that_ran_out_while_earlier_mails_were_going()
+    {
+        await PostOpeningAsync(title: "First cover");
+        await PostOpeningAsync(title: "Second cover");
+        _clock.Advance(TimeSpan.FromHours(47));
+        await using (var scope = _app.Services.CreateAsyncScope())
+        {
+            // Both offers are due a reminder when the pass starts.
+            var due = await scope.ServiceProvider.GetRequiredService<AppDbContext>().QueueEntries.CountAsync(q => q.State == QueueState.Offered && q.RemindedAt == null, Ct);
+            Assert.Equal(2, due);
+        }
+        // Sending the first mail takes so long that both offers have run out before the second would be claimed.
+        using var slow = _app.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton<IMailer>(new SlowMailer(_clock))));
+        var slowMailer = (SlowMailer)slow.Services.GetRequiredService<IMailer>();
+
+        await using (var scope = slow.Services.CreateAsyncScope())
+            Assert.Equal(1, await scope.ServiceProvider.GetRequiredService<OfferNotifier>().RemindAsync(Ct));
+
+        Assert.Equal(1, slowMailer.Count);
+        Assert.Equal(1, await RemindedCountAsync());
+    }
+
+    [Fact]
     public async Task A_reminder_does_not_go_out_for_an_answered_offer()
     {
         var (opening, _) = await PostOpeningAsync();
@@ -249,6 +272,18 @@ public sealed class MemberMailTests : IClassFixture<ApiFactory>, IAsyncLifetime
             Assert.Contains("$2,500 per month", mail.Text);
         }
         finally { CultureInfo.CurrentCulture = before; }
+    }
+
+    /// <summary>Counts what it sends, and the first send takes three hours of the test clock.</summary>
+    private sealed class SlowMailer(FakeTimeProvider clock) : IMailer
+    {
+        public int Count { get; private set; }
+
+        public Task SendAsync(MailMessage m, CancellationToken ct)
+        {
+            if (Count++ == 0) clock.Advance(TimeSpan.FromHours(3));
+            return Task.CompletedTask;
+        }
     }
 
     private sealed class ThrowingMailer : IMailer

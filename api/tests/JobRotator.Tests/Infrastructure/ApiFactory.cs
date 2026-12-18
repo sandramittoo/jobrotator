@@ -21,6 +21,8 @@ public class ApiFactory(PostgresFixture postgres) : WebApplicationFactory<Progra
     public MemoryMailer Mailer => Services.GetRequiredService<MemoryMailer>();
     public FakeStripeGateway Stripe => Services.GetRequiredService<FakeStripeGateway>();
     public const string StripeWebhookSecret = "whsec_test_secret";
+    /// <summary>A Svix signing secret for tests: "whsec_" plus the base64 of the key.</summary>
+    public static readonly string ClerkWebhookSecret = "whsec_" + Convert.ToBase64String("test-clerk-webhook-secret-key!"u8.ToArray());
     public FakeClerkClient Clerk => Services.GetRequiredService<FakeClerkClient>();
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -55,6 +57,7 @@ public class ApiFactory(PostgresFixture postgres) : WebApplicationFactory<Progra
         ["CLERK_AUTHORIZED_PARTIES"] = AllowedOrigin,
         ["CONTACT_INBOX"] = ContactInbox,
         ["STRIPE_WEBHOOK_SECRET"] = StripeWebhookSecret,
+        ["CLERK_WEBHOOK_SECRET"] = ClerkWebhookSecret,
         // High enough that no test trips the limiter by accident; the rate limit test lowers it.
         ["FORMS_PER_MINUTE"] = "1000",
     };

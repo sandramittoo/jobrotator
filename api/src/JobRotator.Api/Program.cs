@@ -12,13 +12,6 @@ using Microsoft.AspNetCore.Cors.Infrastructure;
 using Microsoft.Extensions.Options;
 using Npgsql;
 
-// Admin and cron commands share this binary; each arrives in its own task.
-if (args.Length > 0 && args[0] is "seed")
-{
-    Console.WriteLine($"{args[0]}: not implemented");
-    return 0;
-}
-
 var builder = WebApplication.CreateBuilder(args);
 
 var optionsBuilder = builder.Services.AddOptions<AppOptions>().BindConfiguration("");
@@ -57,6 +50,7 @@ builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddScoped<RotationEngine>();
 builder.Services.AddSingleton<IClerkClient, ClerkHttpClient>();
 builder.Services.AddScoped<OfferNotifier>();
+builder.Services.AddScoped<ClerkUserSync>();
 builder.Services.AddScoped<FormSubmitter>();
 builder.Services.AddSingleton<IStripeGateway, StripeGateway>();
 builder.Services.AddScoped<StripeWebhookProcessor>();
@@ -85,6 +79,9 @@ var app = builder.Build();
 
 if (args is ["grant-admin", ..])
     return await JobRotator.Api.Commands.GrantAdmin.RunAsync(app.Services, args, Console.Out, CancellationToken.None);
+
+if (args is ["seed", ..])
+    return await JobRotator.Api.Commands.Seed.RunAsync(app.Services, args, Console.Out, CancellationToken.None);
 
 if (args is ["worker", ..])
 {
@@ -123,6 +120,7 @@ v1.MapCredentials();
 v1.MapAdmin();
 v1.MapForms();
 v1.MapPayments();
+v1.MapWebhooks();
 app.MapDomainCatalogForDocument();
 
 // The test fixture migrates its own database, and the OpenAPI generator has no database at all.

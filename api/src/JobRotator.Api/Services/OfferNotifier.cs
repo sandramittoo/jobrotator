@@ -68,10 +68,13 @@ public class OfferNotifier(AppDbContext db, IMailer mailer, IOptions<AppOptions>
             var sent = 0;
             foreach (var q in due)
             {
+                // Read the clock again: earlier mails in this loop take time, and an offer that has run out since the
+                // select must not get an "ends soon" mail.
+                var claimTime = time.GetUtcNow();
                 var claimed = await db.QueueEntries.Where(e =>
                         e.OpeningId == q.OpeningId && e.MemberId == q.MemberId && e.State == QueueState.Offered
-                        && e.RemindedAt == null && e.OfferedAt == q.OfferedAt)
-                    .ExecuteUpdateAsync(set => set.SetProperty(e => e.RemindedAt, now), ct);
+                        && e.RemindedAt == null && e.OfferedAt == q.OfferedAt && e.RespondBy > claimTime)
+                    .ExecuteUpdateAsync(set => set.SetProperty(e => e.RemindedAt, claimTime), ct);
                 if (claimed == 0 || !members.TryGetValue(q.MemberId, out var member) || !openings.TryGetValue(q.OpeningId, out var opening)) continue;
                 var mail = MailTemplates.Reminder(member.Email, member.Name, opening.Title, opening.Employer, q.RespondBy, SiteUrl);
                 if (await TrySendAsync(mail, $"reminder for opening {q.OpeningId} to member {q.MemberId}", ct)) sent++;
