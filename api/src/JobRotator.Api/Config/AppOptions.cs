@@ -8,6 +8,8 @@ namespace JobRotator.Api.Config;
 public sealed class AppOptions
 {
     public const int DefaultPort = 8080;
+    /// <summary>How many anonymous form posts one address may make a minute.</summary>
+    public const int DefaultFormsPerMinute = 10;
     public const string DefaultEmailFrom = "Job Rotator <onboarding@resend.dev>";
 
     [ConfigurationKeyName("DATABASE_URL")] public string? DatabaseUrl { get; set; }
@@ -27,6 +29,7 @@ public sealed class AppOptions
     [ConfigurationKeyName("STRIPE_SECRET_KEY")] public string? StripeSecretKey { get; set; }
     [ConfigurationKeyName("STRIPE_WEBHOOK_SECRET")] public string? StripeWebhookSecret { get; set; }
     [ConfigurationKeyName("SITE_URL")] public string? SiteUrl { get; set; }
+    [ConfigurationKeyName("FORMS_PER_MINUTE")] public int FormsPerMinute { get; set; } = DefaultFormsPerMinute;
     [ConfigurationKeyName("PORT")] public int Port { get; set; } = DefaultPort;
 
     /// <summary>Npgsql connection string derived from <see cref="DatabaseUrl"/>.</summary>

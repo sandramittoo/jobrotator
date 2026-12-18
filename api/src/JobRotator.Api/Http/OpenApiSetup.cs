@@ -25,6 +25,9 @@ public static class OpenApiSetup
                 // A placement with no opening sends null (see NoOpeningConverter).
                 if (context.JsonTypeInfo.Type == typeof(Placement) && schema.Properties is { } props && props.TryGetValue("openingId", out var prop) && prop is OpenApiSchema opening)
                     opening.Type = JsonSchemaType.String | JsonSchemaType.Null;
+                // The headcount is read as text from a string or a number (see TextOrNumberConverter), and described as text.
+                if (context.JsonTypeInfo.Type == typeof(TalentInput) && schema.Properties is { } talent && talent.TryGetValue("headcount", out var headcount) && headcount is OpenApiSchema count)
+                    count.Type = JsonSchemaType.String | JsonSchemaType.Null;
                 return Task.CompletedTask;
             });
             // The catalog route exists only while the document is generated; once its schemas are

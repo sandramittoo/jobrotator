@@ -6,6 +6,7 @@ using JobRotator.Api.Endpoints;
 using JobRotator.Api.Engine;
 using JobRotator.Api.Http;
 using JobRotator.Api.Services;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Cors.Infrastructure;
 using Microsoft.Extensions.Options;
@@ -33,13 +34,20 @@ if (builder.Environment.IsDevelopment() || builder.Environment.IsEnvironment("Te
 {
     builder.Services.AddSingleton<MemoryStorage>();
     builder.Services.AddSingleton<IStorage>(sp => sp.GetRequiredService<MemoryStorage>());
-    builder.Services.AddSingleton<MemoryMailer>();
-    builder.Services.AddSingleton<IMailer>(sp => sp.GetRequiredService<MemoryMailer>());
+    // Tests always collect mail in memory; a developer with a Resend key can send real mail from Development.
+    if (builder.Environment.IsDevelopment() && !string.IsNullOrWhiteSpace(builder.Configuration["RESEND_API_KEY"]))
+        builder.Services.AddResendMailer();
+    else
+    {
+        builder.Services.AddSingleton<MemoryMailer>();
+        builder.Services.AddSingleton<IMailer>(sp => sp.GetRequiredService<MemoryMailer>());
+    }
 }
 else
 {
-    // Startup validation has already required the S3 settings here.
+    // Startup validation has already required the S3 and Resend settings here.
     builder.Services.AddSingleton<IStorage, S3Storage>();
+    builder.Services.AddResendMailer();
 }
 
 builder.Services.AddSingleton(sp => DbSetup.CreateDataSource(sp.GetRequiredService<IOptions<AppOptions>>().Value.DatabaseUrl
@@ -49,6 +57,7 @@ builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddScoped<RotationEngine>();
 builder.Services.AddSingleton<IClerkClient, ClerkHttpClient>();
 builder.Services.AddScoped<OfferNotifier>();
+builder.Services.AddScoped<FormSubmitter>();
 builder.Services.AddValidators();
 
 // Envelope.Ok and the OpenAPI generator read these, so the host speaks the same JSON as Json.Options.
@@ -59,6 +68,7 @@ builder.Services.AddHttpContextAccessor();
 builder.Services.AddClerkAuth();
 builder.Services.AddRolePolicies();
 
+builder.Services.AddFormsRateLimit();
 builder.Services.AddCors();
 builder.Services.AddOptions<CorsOptions>().Configure<IOptions<AppOptions>>((cors, app) =>
     cors.AddDefaultPolicy(p => p.WithOrigins([.. app.Value.Origins]).AllowAnyHeader().AllowAnyMethod()));
@@ -84,9 +94,19 @@ if (args is ["worker", ..])
     return await JobRotator.Api.Commands.Worker.RunAsync(app.Services, stop.Token);
 }
 
+// Behind Railway's proxy the caller's address is the last X-Forwarded-For entry the proxy added; the form rate limit keys on it.
+app.UseForwardedHeaders(new ForwardedHeadersOptions
+{
+    ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto,
+    ForwardLimit = 1,
+    KnownIPNetworks = { },
+    KnownProxies = { },
+});
+
 // CORS first so every response, including error envelopes, is stamped before anything can replace it.
 app.UseCors();
 app.UseEnvelopeErrors();
+app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 
@@ -99,10 +119,11 @@ v1.MapBuyouts();
 v1.MapEmployers();
 v1.MapCredentials();
 v1.MapAdmin();
+v1.MapForms();
 app.MapDomainCatalogForDocument();
 
 // The test fixture migrates its own database, and the OpenAPI generator has no database at all.
-if (!app.Environment.IsEnvironment("Testing") && !BuildContext.IsOpenApiGeneration)
+if (!app.Environment.IsEnvironment("Testing") && !BuildContext.IsOpenApiGeneration && !app.Configuration.GetValue<bool>("SKIP_STARTUP_MIGRATIONS"))
     await StartupMigrations.ApplyAsync(app.Services);
 
 app.Run();

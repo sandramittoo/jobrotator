@@ -15,6 +15,7 @@ namespace JobRotator.Tests.Infrastructure;
 public class ApiFactory(PostgresFixture postgres) : WebApplicationFactory<Program>
 {
     public const string AllowedOrigin = "https://jobrotator.test";
+    public const string ContactInbox = "team@inbox.test";
 
     public MemoryStorage Storage => Services.GetRequiredService<MemoryStorage>();
     public MemoryMailer Mailer => Services.GetRequiredService<MemoryMailer>();
@@ -48,6 +49,9 @@ public class ApiFactory(PostgresFixture postgres) : WebApplicationFactory<Progra
         ["SITE_URL"] = AllowedOrigin,
         ["CLERK_ISSUER"] = "https://clerk.test",
         ["CLERK_AUTHORIZED_PARTIES"] = AllowedOrigin,
+        ["CONTACT_INBOX"] = ContactInbox,
+        // High enough that no test trips the limiter by accident; the rate limit test lowers it.
+        ["FORMS_PER_MINUTE"] = "1000",
     };
 }
 
