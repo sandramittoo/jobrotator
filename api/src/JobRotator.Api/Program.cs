@@ -6,6 +6,7 @@ using JobRotator.Api.Endpoints;
 using JobRotator.Api.Engine;
 using JobRotator.Api.Http;
 using JobRotator.Api.Services;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Cors.Infrastructure;
 using Microsoft.Extensions.Options;
 using Npgsql;
@@ -35,6 +36,11 @@ if (builder.Environment.IsDevelopment() || builder.Environment.IsEnvironment("Te
     builder.Services.AddSingleton<MemoryMailer>();
     builder.Services.AddSingleton<IMailer>(sp => sp.GetRequiredService<MemoryMailer>());
 }
+else
+{
+    // Startup validation has already required the S3 settings here.
+    builder.Services.AddSingleton<IStorage, S3Storage>();
+}
 
 builder.Services.AddSingleton(sp => DbSetup.CreateDataSource(sp.GetRequiredService<IOptions<AppOptions>>().Value.DatabaseUrl
     ?? throw new InvalidOperationException("DATABASE_URL is not set.")));
@@ -58,6 +64,8 @@ builder.Services.AddOptions<CorsOptions>().Configure<IOptions<AppOptions>>((cors
     cors.AddDefaultPolicy(p => p.WithOrigins([.. app.Value.Origins]).AllowAnyHeader().AllowAnyMethod()));
 
 builder.WebHost.ConfigureKestrel(k => k.Limits.MaxRequestBodySize = 6 * 1024 * 1024);
+// The test server ignores Kestrel's limit, so the form reader enforces the same ceiling itself.
+builder.Services.Configure<FormOptions>(o => o.MultipartBodyLengthLimit = CredentialsEndpoints.FormLimit);
 if (builder.Configuration["PORT"] is { Length: > 0 } port && !builder.Environment.IsEnvironment("Testing"))
     builder.WebHost.UseUrls($"http://+:{port}");
 
@@ -72,6 +80,7 @@ app.UseAuthorization();
 var v1 = app.MapGroup("/v1");
 v1.MapHealth();
 v1.MapMembers();
+v1.MapCredentials();
 v1.MapRoleStubs();
 app.MapDomainCatalogForDocument();
 
