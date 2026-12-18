@@ -37,6 +37,526 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["NewMemberInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/employers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["NewEmployerInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/member": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["MemberPatchInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        trace?: never;
+    };
+    "/v1/me/member/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["MemberStatusInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/employer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["EmployerPatchInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        trace?: never;
+    };
+    "/v1/me/openings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["NewOpeningInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/openings/{id}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["OpeningStatusInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        trace?: never;
+    };
+    "/v1/me/openings/{id}/line": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/placed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["CredentialInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/credentials/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/credentials/{id}/proof": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -66,8 +586,8 @@ export interface components {
         BuyoutStatus: "offered" | "accepted" | "declined" | "paid";
         /** @enum {string} */
         Category: "Tech" | "Finance" | "Culinary" | "Hospitality" | "Healthcare" | "Administrative" | "Construction" | "Customer Service";
-        /** @enum {string} */
-        CoverReason: "Sick day" | "Vacation" | "Family care" | "Parental leave" | "Sabbatical" | "Bereavement" | "Other";
+        /** @enum {unknown} */
+        CoverReason: "Sick day" | "Vacation" | "Family care" | "Parental leave" | "Sabbatical" | "Bereavement" | "Other" | null;
         Credential: {
             /** Format: uuid */
             id: string;
@@ -80,6 +600,14 @@ export interface components {
             verified: boolean;
             proof: null | components["schemas"]["ProofMeta"];
         };
+        CredentialInput: {
+            kind: components["schemas"]["CredentialKind"];
+            name: string;
+            issuer: string;
+            year: string;
+            /** Format: date */
+            expires: null | string;
+        };
         /** @enum {string} */
         CredentialKind: "degree" | "diploma" | "certificate" | "licence";
         Employer: {
@@ -91,6 +619,11 @@ export interface components {
             location: components["schemas"]["Location"];
             /** Format: date-time */
             joined: string;
+        };
+        EmployerPatchInput: {
+            name: null | string;
+            contact: null | string;
+            location: null | components["schemas"]["Location"];
         };
         /** @enum {string} */
         Group: "student" | "senior" | "volunteer" | "fair-chance";
@@ -136,10 +669,71 @@ export interface components {
             lastPlaced: null | string;
             placements: components["schemas"]["Placement"][];
         };
+        MemberPatchInput: {
+            name: null | string;
+            phone: null | string;
+            location: null | components["schemas"]["Location"];
+            anyLocation: null | boolean;
+            headline: null | string;
+            about: null | string;
+            skills: null | components["schemas"]["Skill"][];
+            kinds: null | components["schemas"]["WorkKind"][];
+            hours: null | components["schemas"]["Hours"];
+            /** Format: date */
+            availableFrom: null | string;
+            groups: null | components["schemas"]["Group"][];
+            referredBy: null | string;
+            plan: null | components["schemas"]["MembershipId"];
+        };
         /** @enum {string} */
         MembershipId: "student" | "standard" | "senior" | "volunteer";
         /** @enum {string} */
         MemberStatus: "available" | "placed" | "paused" | "hired";
+        MemberStatusInput: {
+            status: components["schemas"]["MemberStatus"];
+        };
+        NewEmployerInput: {
+            name: string;
+            contact: string;
+            email: string;
+            location: components["schemas"]["Location"];
+        };
+        NewMemberInput: {
+            name: string;
+            email: string;
+            phone: string;
+            location: components["schemas"]["Location"];
+            anyLocation: boolean;
+            headline: string;
+            about: string;
+            skills: components["schemas"]["Skill"][];
+            kinds: components["schemas"]["WorkKind"][];
+            hours: components["schemas"]["Hours"];
+            /** Format: date */
+            availableFrom: string;
+            groups: components["schemas"]["Group"][];
+            referredBy: string;
+            plan: components["schemas"]["MembershipId"];
+        };
+        NewOpeningInput: {
+            title: string;
+            field: components["schemas"]["Category"];
+            kind: components["schemas"]["WorkKind"];
+            coverReason: null | components["schemas"]["CoverReason"];
+            location: components["schemas"]["Location"];
+            workplace: components["schemas"]["Workplace"];
+            hours: components["schemas"]["OpeningHours"];
+            /** Format: date */
+            start: string;
+            /** Format: date */
+            end: null | string;
+            pay: null | components["schemas"]["Pay"];
+            summary: string;
+            requirements: string[];
+            requiredCredentials: string[];
+            /** Format: int32 */
+            spots: number;
+        };
         Opening: {
             /** Format: uuid */
             id: string;
@@ -172,6 +766,9 @@ export interface components {
         OpeningHours: "full" | "part";
         /** @enum {string} */
         OpeningStatus: "open" | "filled" | "paused" | "closed";
+        OpeningStatusInput: {
+            status: components["schemas"]["OpeningStatus"];
+        };
         /** @enum {string} */
         Origin: "seed" | "posted";
         Pay: {
@@ -195,7 +792,7 @@ export interface components {
             /** Format: uuid */
             id: string;
             /** Format: uuid */
-            openingId: string;
+            openingId: null | string;
             title: string;
             employer: string;
             /** Format: date */

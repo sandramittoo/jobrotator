@@ -88,22 +88,26 @@ public sealed class NewOpeningValidator : AbstractValidator<NewOpeningInput>
 {
     public NewOpeningValidator()
     {
-        RuleFor(x => x.Title).Must(v => v is not null && v.Trim().Length is >= 2 and <= 120)
-            .WithMessage("Add a job title, between 2 and 120 characters.");
+        RuleFor(x => x.Title).Must(v => v is not null && v.Trim().Length >= 2).WithMessage("Add a job title.")
+            .Must(v => v is null || v.Trim().Length <= 120).WithMessage("Keep the job title to 120 characters or fewer.");
         RuleFor(x => x.Field).IsInEnum().WithMessage("Choose a field.");
         RuleFor(x => x.Kind).IsInEnum().WithMessage("Choose the kind of work.");
         RuleFor(x => x.Location).IsInEnum().WithMessage("Choose a location.");
         RuleFor(x => x.Workplace).IsInEnum().WithMessage("Choose on-site, hybrid or remote.");
         RuleFor(x => x.Hours).IsInEnum().WithMessage("Choose full time or part time.");
-        RuleFor(x => x.Spots).InclusiveBetween(1, 50).WithMessage("Choose between 1 and 50 people.");
-        RuleFor(x => x.Summary).Must(v => v is not null && v.Trim().Length is >= 1 and <= 600)
-            .WithMessage("Describe the work in a sentence or two, up to 600 characters.");
-        RuleFor(x => x.End).Must((x, end) => end is null || end >= x.Start)
-            .WithMessage("The end date cannot be before the start date.");
+        RuleFor(x => x.Spots).GreaterThanOrEqualTo(1).WithMessage("At least one person.")
+            .LessThanOrEqualTo(50).WithMessage("Choose between 1 and 50 people.");
+        RuleFor(x => x.Summary).Must(v => v is not null && v.Trim().Length >= 1).WithMessage("Describe the work in a sentence or two.")
+            .Must(v => v is null || v.Trim().Length <= 600).WithMessage("Keep the summary to 600 characters or fewer.");
+        // Same three rules, in the same order and words, as openingSchema in src/lib/platform/schemas.ts.
         RuleFor(x => x.CoverReason)
-            .Must((x, reason) => x.Kind == WorkKind.Cover ? reason is not null : reason is null)
-            .WithMessage(x => x.Kind == WorkKind.Cover ? "Choose why cover is needed." : "A reason applies to cover work only.");
+            .Must((x, reason) => x.Kind != WorkKind.Cover || reason is not null).WithMessage("Choose why cover is needed.");
+        RuleFor(x => x.CoverReason)
+            .Must((x, reason) => x.Kind == WorkKind.Cover || reason is null).WithMessage("A reason applies to cover work only.");
         RuleFor(x => x.CoverReason).Must(r => r is null || Enum.IsDefined(r.Value)).WithMessage("Choose why cover is needed.");
+        RuleFor(x => x.End).Cascade(CascadeMode.Stop)
+            .Must((x, end) => x.Kind == WorkKind.Permanent || end is not null).WithMessage("Add an end date.")
+            .Must((x, end) => end is null || end >= x.Start).WithMessage("The end date is before the start.");
         When(x => x.Pay is not null, () =>
         {
             RuleFor(x => x.Pay!.Amount).GreaterThan(0).WithMessage("Pay must be above zero.").OverridePropertyName("pay.amount");

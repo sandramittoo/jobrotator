@@ -319,6 +319,57 @@ public class EmployersTests(ApiFactory factory, PostgresFixture postgres) : ICla
         Assert.False((await Body(res)).GetProperty("ok").GetBoolean());
     }
 
+    private async Task<JsonElement> Rejected(Action<Dictionary<string, object?>> edit)
+    {
+        await factory.SeedAccountAsync("user_sam", Role.Employer);
+        var res = await As("user_sam").PostAsJsonAsync("/v1/me/openings", Opening(edit), Ct);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, res.StatusCode);
+        return (await Body(res)).GetProperty("errors");
+    }
+
+    [Fact]
+    public async Task Cover_without_reason_uses_the_demo_message()
+    {
+        var errors = await Rejected(o => o["coverReason"] = null);
+        Assert.Equal("Choose why cover is needed.", errors.GetProperty("coverReason").GetString());
+    }
+
+    [Theory]
+    [InlineData("temporary")]
+    [InlineData("contract")]
+    [InlineData("cover")]
+    public async Task Non_permanent_work_needs_an_end_date(string kind)
+    {
+        var errors = await Rejected(o => { o["kind"] = kind; o["end"] = null; o["coverReason"] = kind == "cover" ? "Sick day" : null; });
+        Assert.Equal("Add an end date.", errors.GetProperty("end").GetString());
+    }
+
+    [Fact]
+    public async Task Permanent_work_may_have_no_end_date()
+    {
+        await factory.SeedAccountAsync("user_sam", Role.Employer);
+        var res = await As("user_sam").PostAsJsonAsync("/v1/me/openings",
+            Opening(o => { o["kind"] = "permanent"; o["end"] = null; o["coverReason"] = null; }), Ct);
+        Assert.Equal(HttpStatusCode.Created, res.StatusCode);
+    }
+
+    [Fact]
+    public async Task End_before_start_uses_the_demo_message()
+    {
+        var errors = await Rejected(o => o["end"] = DaysOut(5));
+        Assert.Equal("The end date is before the start.", errors.GetProperty("end").GetString());
+    }
+
+    [Fact]
+    public async Task Demo_field_messages_are_kept()
+    {
+        var errors = await Rejected(o => { o["title"] = ""; o["summary"] = ""; o["spots"] = 0; o["pay"] = new { amount = 0, period = "hour" }; });
+        Assert.Equal("Add a job title.", errors.GetProperty("title").GetString());
+        Assert.Equal("Describe the work in a sentence or two.", errors.GetProperty("summary").GetString());
+        Assert.Equal("At least one person.", errors.GetProperty("spots").GetString());
+        Assert.Equal("Pay must be above zero.", errors.GetProperty("pay.amount").GetString());
+    }
+
     [Fact]
     public async Task End_before_start_is_422()
     {
