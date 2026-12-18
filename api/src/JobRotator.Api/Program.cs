@@ -80,6 +80,7 @@ app.UseAuthorization();
 var v1 = app.MapGroup("/v1");
 v1.MapHealth();
 v1.MapMembers();
+v1.MapOffers();
 v1.MapEmployers();
 v1.MapCredentials();
 v1.MapRoleStubs();

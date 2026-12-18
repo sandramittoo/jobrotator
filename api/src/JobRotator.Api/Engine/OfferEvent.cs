@@ -10,7 +10,7 @@ public enum EngineError
 {
     /// <summary>The opening, member or buyout does not exist (or is not this member's).</summary>
     NotFound,
-    /// <summary>The offer ran out before the answer arrived; it has been marked expired and passed on.</summary>
+    /// <summary>The offer ran out before the answer arrived (or had already been expired by the worker); it is expired and the line has moved on.</summary>
     OfferEnded,
     /// <summary>This member holds no offer for this opening, or the opening is no longer open.</summary>
     NotOffered,

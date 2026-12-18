@@ -74,6 +74,8 @@ public class RotationEngine(AppDbContext db, TimeProvider clock)
 
             var entry = opening.Queue.FirstOrDefault(e => e.MemberId == memberId);
             if (entry is null || entry.State == QueueState.Waiting) throw new EngineException(EngineError.NotOffered);
+            // The worker already ran out this member's offer: the same "ended" answer as a late reply, with nothing left to commit.
+            if (entry.State == QueueState.Expired) throw new EngineException(EngineError.OfferEnded);
             if (entry.State != QueueState.Offered) throw new EngineException(EngineError.AlreadyAnswered);
             // Offered on an opening that has since filled, paused or closed.
             if (opening.Status != OpeningStatus.Open) throw new EngineException(EngineError.NotOffered);
