@@ -8,7 +8,7 @@ namespace JobRotator.Api.Commands;
 
 /// <summary>
 /// <c>worker</c>: one pass of the rotation clock, run every 5 minutes by a Railway cron. Expires offers nobody answered,
-/// frees members whose work has ended, offers the next people in line and emails them.
+/// frees members whose work has ended, offers the next people in line, emails them, and reminds anyone whose offer is about to run out.
 /// </summary>
 public static class Worker
 {
@@ -38,7 +38,9 @@ public static class Worker
             await using var scope = services.CreateAsyncScope();
             var report = await scope.ServiceProvider.GetRequiredService<RotationEngine>().TickAsync(ct);
             // The tick has committed; mail failures are logged and swallowed inside the notifier.
-            await scope.ServiceProvider.GetRequiredService<OfferNotifier>().SendAsync(report.Offers, ct);
+            var notifier = scope.ServiceProvider.GetRequiredService<OfferNotifier>();
+            await notifier.SendAsync(report.Offers, ct);
+            await notifier.RemindAsync(ct);
             log.LogInformation("Worker pass done: {Report}", JsonSerializer.Serialize(report, Json.Options));
             return report;
         }

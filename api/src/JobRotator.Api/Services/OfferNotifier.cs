@@ -1,24 +1,43 @@
 using JobRotator.Api.Config;
 using JobRotator.Api.Data;
+using JobRotator.Api.Domain;
 using JobRotator.Api.Engine;
-using JobRotator.Api.Rotation;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 
 namespace JobRotator.Api.Services;
 
 /// <summary>
-/// Emails people the offers the engine just made. Call it after the engine's transaction has committed:
-/// a mail that fails to send must never undo or fail the change that caused it, so failures are logged and swallowed.
+/// Emails members about offers, reminders and buyouts. Call it after the change that caused the mail has committed:
+/// a mail that fails to send must never undo or fail that change, so failures are logged and swallowed.
 /// </summary>
-public class OfferNotifier(AppDbContext db, IMailer mailer, IOptions<AppOptions> options, ILogger<OfferNotifier> log)
+public class OfferNotifier(AppDbContext db, IMailer mailer, IOptions<AppOptions> options, TimeProvider time, ILogger<OfferNotifier> log)
 {
+    /// <summary>The last stretch of an offer in which the reminder goes out.</summary>
+    private static readonly TimeSpan ReminderLead = TimeSpan.FromHours(2);
+
+    /// <summary>Offers shorter than this are reminded at half their window instead, so a reminder never lands right after the offer.</summary>
+    private static readonly TimeSpan ShortWindow = TimeSpan.FromHours(4);
+
+    private string? SiteUrl => options.Value.SiteUrl;
+
+    /// <summary>Tells each member in <paramref name="offers"/> that they have an offer.</summary>
     public async Task SendAsync(IReadOnlyList<OfferEvent> offers, CancellationToken ct)
     {
         if (offers.Count == 0) return;
         try
         {
-            await SendAllAsync(offers, ct);
+            var memberIds = offers.Select(o => o.MemberId).Distinct().ToArray();
+            var openingIds = offers.Select(o => o.OpeningId).Distinct().ToArray();
+            var members = await MembersAsync(memberIds, ct);
+            var openings = await OpeningsAsync(openingIds, ct);
+
+            foreach (var offer in offers)
+            {
+                if (!members.TryGetValue(offer.MemberId, out var member) || !openings.TryGetValue(offer.OpeningId, out var opening)) continue;
+                var mail = MailTemplates.Offer(member.Email, member.Name, opening.Title, opening.Employer, opening.Start, opening.Pay, offer.RespondBy, SiteUrl);
+                await TrySendAsync(mail, $"offer for opening {offer.OpeningId} to member {offer.MemberId}", ct);
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -26,33 +45,94 @@ public class OfferNotifier(AppDbContext db, IMailer mailer, IOptions<AppOptions>
         }
     }
 
-    private async Task SendAllAsync(IReadOnlyList<OfferEvent> offers, CancellationToken ct)
+    /// <summary>
+    /// Sends "your offer ends soon" for every open offer that has reached its reminder time and has not had one.
+    /// An offer is claimed by one conditional update before its mail goes out, so overlapping passes cannot send it twice
+    /// (and a mail that then fails is not retried: one reminder at most, as promised). Returns how many were sent.
+    /// </summary>
+    public async Task<int> RemindAsync(CancellationToken ct)
     {
-        var memberIds = offers.Select(o => o.MemberId).Distinct().ToArray();
-        var openingIds = offers.Select(o => o.OpeningId).Distinct().ToArray();
-        var members = await db.Members.AsNoTracking().Where(m => memberIds.Contains(m.Id))
-            .Select(m => new { m.Id, m.Name, m.Email }).ToDictionaryAsync(m => m.Id, ct);
-        var openings = await db.Openings.AsNoTracking().Where(o => openingIds.Contains(o.Id))
-            .Select(o => new { o.Id, o.Title, o.Start }).ToDictionaryAsync(o => o.Id, ct);
-        var site = options.Value.SiteUrl?.TrimEnd('/');
-
-        foreach (var offer in offers)
+        try
         {
-            if (!members.TryGetValue(offer.MemberId, out var member) || !openings.TryGetValue(offer.OpeningId, out var opening)) continue;
-            try
+            var now = time.GetUtcNow();
+            var open = await db.QueueEntries.AsNoTracking()
+                .Where(q => q.State == QueueState.Offered && q.RemindedAt == null && q.OfferedAt != null && q.RespondBy > now)
+                .Select(q => new { q.OpeningId, q.MemberId, OfferedAt = q.OfferedAt!.Value, RespondBy = q.RespondBy!.Value })
+                .ToListAsync(ct);
+            var due = open.Where(q => q.RespondBy - now <= ReminderWindow(q.RespondBy - q.OfferedAt)).ToList();
+            if (due.Count == 0) return 0;
+
+            var members = await MembersAsync(due.Select(q => q.MemberId).Distinct().ToArray(), ct);
+            var openings = await OpeningsAsync(due.Select(q => q.OpeningId).Distinct().ToArray(), ct);
+
+            var sent = 0;
+            foreach (var q in due)
             {
-                var by = TimeZoneInfo.ConvertTime(offer.RespondBy, BusinessClock.Zone).ToString("MMMM d 'at' h:mm tt");
-                var first = member.Name.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? member.Name;
-                var link = site is null ? "" : $"\n\nAnswer here: {site}/account";
-                var text = $"Hi {first},\n\nYou are next in line for {opening.Title}, starting {opening.Start:MMMM d}. " +
-                           $"Please accept or pass by {by} (Toronto time). If you do not answer, the offer moves to the next person.{link}";
-                var html = "<p>" + string.Join("</p><p>", System.Net.WebUtility.HtmlEncode(text).Split("\n\n")) + "</p>";
-                await mailer.SendAsync(new MailMessage([member.Email], $"You have an offer: {opening.Title}", html, text, null, []), ct);
+                var claimed = await db.QueueEntries.Where(e =>
+                        e.OpeningId == q.OpeningId && e.MemberId == q.MemberId && e.State == QueueState.Offered
+                        && e.RemindedAt == null && e.OfferedAt == q.OfferedAt)
+                    .ExecuteUpdateAsync(set => set.SetProperty(e => e.RemindedAt, now), ct);
+                if (claimed == 0 || !members.TryGetValue(q.MemberId, out var member) || !openings.TryGetValue(q.OpeningId, out var opening)) continue;
+                var mail = MailTemplates.Reminder(member.Email, member.Name, opening.Title, opening.Employer, q.RespondBy, SiteUrl);
+                if (await TrySendAsync(mail, $"reminder for opening {q.OpeningId} to member {q.MemberId}", ct)) sent++;
             }
-            catch (Exception ex)
-            {
-                log.LogWarning(ex, "Could not email offer for opening {OpeningId} to member {MemberId}", offer.OpeningId, offer.MemberId);
-            }
+            return sent;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            log.LogError(ex, "Could not send offer reminders");
+            return 0;
         }
     }
+
+    /// <summary>Tells a member that an employer has offered to hire them.</summary>
+    public async Task SendBuyoutAsync(Guid buyoutId, CancellationToken ct)
+    {
+        try
+        {
+            var row = await (from b in db.Buyouts.AsNoTracking()
+                             where b.Id == buyoutId
+                             join m in db.Members.AsNoTracking() on b.MemberId equals m.Id
+                             join e in db.Employers.AsNoTracking() on b.EmployerId equals e.Id
+                             select new { m.Name, m.Email, Employer = e.Name, b.Role, b.AmountCents, b.Message }).SingleOrDefaultAsync(ct);
+            if (row is null) return;
+            await TrySendAsync(MailTemplates.Buyout(row.Email, row.Name, row.Employer, row.Role, row.AmountCents, row.Message, SiteUrl), $"buyout {buyoutId}", ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            log.LogError(ex, "Could not look up the details to email buyout {BuyoutId}", buyoutId);
+        }
+    }
+
+    /// <summary>Two hours before the end of the offer, or half of it when the whole offer is shorter than four hours.</summary>
+    private static TimeSpan ReminderWindow(TimeSpan window) => window < ShortWindow ? window / 2 : ReminderLead;
+
+    private async Task<bool> TrySendAsync(MailMessage mail, string what, CancellationToken ct)
+    {
+        try
+        {
+            await mailer.SendAsync(mail, ct);
+            return true;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            log.LogWarning(ex, "Could not email {What}", what);
+            return false;
+        }
+    }
+
+    private Task<Dictionary<Guid, MemberContact>> MembersAsync(Guid[] ids, CancellationToken ct) =>
+        db.Members.AsNoTracking().Where(m => ids.Contains(m.Id)).Select(m => new MemberContact(m.Id, m.Name, m.Email)).ToDictionaryAsync(m => m.Id, ct);
+
+    private Task<Dictionary<Guid, OpeningSummary>> OpeningsAsync(Guid[] ids, CancellationToken ct) =>
+        (from o in db.Openings.AsNoTracking()
+         where ids.Contains(o.Id)
+         join e in db.Employers.AsNoTracking() on o.EmployerId equals e.Id
+         select new { o.Id, o.Title, Employer = e.Name, o.Start, o.PayAmount, o.PayPeriod })
+        .ToDictionaryAsync(o => o.Id, o => new OpeningSummary(o.Title, o.Employer, o.Start,
+            o.PayAmount is { } amount && o.PayPeriod is { } period ? new Pay(amount, period) : null), ct);
+
+    private sealed record MemberContact(Guid Id, string Name, string Email);
+
+    private sealed record OpeningSummary(string Title, string Employer, DateOnly Start, Pay? Pay);
 }

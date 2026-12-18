@@ -5,6 +5,7 @@ using JobRotator.Api.Data;
 using JobRotator.Api.Data.Entities;
 using JobRotator.Api.Domain;
 using JobRotator.Api.Engine;
+using JobRotator.Api.Services;
 using JobRotator.Tests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -109,6 +110,50 @@ public class BuyoutsTests(ApiFactory factory, PostgresFixture postgres) : IClass
         var res = await Offer(employer, memberId);
         Assert.Equal(HttpStatusCode.Created, res.StatusCode);
         return (await Body(res)).GetProperty("buyout").GetProperty("id").GetGuid();
+    }
+
+    [Fact]
+    public async Task Offering_a_buyout_emails_the_member_and_a_mail_failure_does_not_undo_it()
+    {
+        await SeedAsync();
+
+        var id = await OfferOk("user_acme", Ada);
+
+        var mail = Assert.Single(factory.Mailer.Sent);
+        Assert.Equal(["ada@example.test"], mail.To);
+        Assert.Equal("Acme Kitchen would like to hire you", mail.Subject);
+        Assert.Contains("Sous chef", mail.Text);
+        Assert.Contains("$1,500", mail.Text);
+        Assert.Contains("We loved working with you.", mail.Text);
+        Assert.Contains("https://jobrotator.test/account", mail.Html);
+        Assert.DoesNotContain('\u2014', mail.Html + mail.Text + mail.Subject);
+
+        // With mail down, the second employer's offer still saves.
+        await using (var db = NewDb())
+        {
+            db.Placements.Add(new PlacementEntity
+            {
+                Id = Guid.NewGuid(),
+                MemberId = Bob,
+                OpeningId = AcmeOpening,
+                Title = "Line cook cover",
+                EmployerName = "Acme Kitchen",
+                Start = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-20),
+                End = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-18),
+            });
+            await db.SaveChangesAsync(Ct);
+        }
+        using var failing = factory.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton<IMailer, ThrowingMailer>()));
+        var res = await failing.CreateClient().SignedInAs("user_acme").PostAsJsonAsync("/v1/me/buyouts",
+            new { memberId = Bob, role = "Cook", amount = 100000, message = "" }, Ct);
+        Assert.Equal(HttpStatusCode.Created, res.StatusCode);
+        Assert.Equal(BuyoutStatus.Offered, (await RowAsync((await Body(res)).GetProperty("buyout").GetProperty("id").GetGuid())).Status);
+        Assert.NotEqual(Guid.Empty, id);
+    }
+
+    private sealed class ThrowingMailer : IMailer
+    {
+        public Task SendAsync(MailMessage m, CancellationToken ct) => throw new InvalidOperationException("mail is down");
     }
 
     private Task<HttpResponseMessage> Answer(string member, Guid id, bool accept) =>

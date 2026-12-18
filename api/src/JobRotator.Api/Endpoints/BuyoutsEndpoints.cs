@@ -49,7 +49,7 @@ public static class BuyoutsEndpoints
     /// (a placement carries its opening, not its employer). Anything else is a 404, so the answer never says whether
     /// that person exists.
     /// </summary>
-    private static async Task<IResult> OfferAsync(NewBuyoutInput input, CurrentUser user, AppDbContext db, TimeProvider time, CancellationToken ct)
+    private static async Task<IResult> OfferAsync(NewBuyoutInput input, CurrentUser user, AppDbContext db, TimeProvider time, OfferNotifier notifier, CancellationToken ct)
     {
         var employerId = await user.EmployerIdAsync();
         var memberId = input.MemberId!.Value;
@@ -87,6 +87,8 @@ public static class BuyoutsEndpoints
             // A second request for the same pair got in between the check above and this save.
             throw ApiException.Conflict(AlreadyOffered);
         }
+        // Saved: tell the member. A mail that fails is logged inside and never fails the offer.
+        await notifier.SendBuyoutAsync(row.Id, ct);
         return Envelope.Created(new { buyout = (await ViewsAsync(db, db.Buyouts.Where(b => b.Id == row.Id), ct)).Single() });
     }
 

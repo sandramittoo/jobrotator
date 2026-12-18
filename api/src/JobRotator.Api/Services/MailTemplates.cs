@@ -1,5 +1,8 @@
+using System.Globalization;
 using System.Net;
 using System.Text;
+using JobRotator.Api.Domain;
+using JobRotator.Api.Rotation;
 
 namespace JobRotator.Api.Services;
 
@@ -30,6 +33,81 @@ public static class MailTemplates
         var text = string.Join("\n", shown.Select(f => $"{f.Label}: {f.Value}"));
 
         return new MailMessage([], oneLineSubject, html, text, replyTo, []);
+    }
+
+    /// <summary>"You have an offer": the member is next in line for an opening and has until <paramref name="respondBy"/> to answer.</summary>
+    public static MailMessage Offer(string to, string memberName, string title, string employer, DateOnly start, Pay? pay, DateTimeOffset respondBy, string? siteUrl) =>
+        Member(to, $"You have an offer: {title}", memberName,
+            [
+                $"You are next in line for {title} with {employer}.",
+                $"Starts: {Day(start)}\nPay: {PayText(pay)}\nAnswer by {Moment(respondBy)} (Toronto time)",
+                "If you do not answer in time, the offer moves to the next person in line.",
+            ], "Accept or pass here", AccountLink(siteUrl));
+
+    /// <summary>"Your offer ends soon": sent once per offer, when the time left runs short.</summary>
+    public static MailMessage Reminder(string to, string memberName, string title, string employer, DateTimeOffset respondBy, string? siteUrl) =>
+        Member(to, $"Your offer ends soon: {title}", memberName,
+            [
+                $"Your offer for {title} with {employer} ends soon.",
+                $"Answer by {Moment(respondBy)} (Toronto time).",
+                "If you do not answer in time, the offer moves to the next person in line.",
+            ], "Accept or pass here", AccountLink(siteUrl));
+
+    /// <summary>An employer wants to hire the member for good.</summary>
+    public static MailMessage Buyout(string to, string memberName, string employer, string role, long amountCents, string message, string? siteUrl)
+    {
+        var paragraphs = new List<string>
+        {
+            $"{employer} would like to hire you as {role}.",
+            $"They are offering {Money(amountCents)}.",
+        };
+        if (!string.IsNullOrWhiteSpace(message)) paragraphs.Add($"Their message to you: {message.Trim()}");
+        paragraphs.Add("Accepting means you are hired by them. You can also turn it down.");
+        return Member(to, $"{employer} would like to hire you", memberName, paragraphs, "Answer here", AccountLink(siteUrl));
+    }
+
+    /// <summary>"Fri 18 Dec, 3:00 pm" in Toronto time, the same whatever the server's culture or timezone.</summary>
+    public static string Moment(DateTimeOffset at)
+    {
+        var local = TimeZoneInfo.ConvertTime(at, BusinessClock.Zone);
+        return local.ToString("ddd d MMM, h:mm", CultureInfo.InvariantCulture) + (local.Hour < 12 ? " am" : " pm");
+    }
+
+    /// <summary>"Thu 24 Dec".</summary>
+    public static string Day(DateOnly date) => date.ToString("ddd d MMM", CultureInfo.InvariantCulture);
+
+    /// <summary>"$20", "$20.50" or "$2,500" from cents (the currency is always CAD).</summary>
+    public static string Money(long cents) =>
+        "$" + (cents % 100 == 0 ? (cents / 100).ToString("N0", CultureInfo.InvariantCulture) : (cents / 100m).ToString("N2", CultureInfo.InvariantCulture));
+
+    public static string PayText(Pay? pay) => pay is null ? "Volunteer" : pay.Period == PayPeriod.Placement
+        ? $"{Money(pay.Amount)} for the placement"
+        : $"{Money(pay.Amount)} per {pay.Period.ToString().ToLowerInvariant()}";
+
+    private static string? AccountLink(string? siteUrl) => string.IsNullOrWhiteSpace(siteUrl) ? null : siteUrl.TrimEnd('/') + "/account";
+
+    /// <summary>
+    /// A short email to one member: a greeting, paragraphs (a paragraph may hold several lines), and a link when the site address is known.
+    /// Every value is encoded for the HTML part; the text part is the same words as typed.
+    /// </summary>
+    private static MailMessage Member(string to, string subject, string memberName, IReadOnlyList<string> paragraphs, string linkLabel, string? link)
+    {
+        var first = memberName.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? memberName;
+        var all = new List<string> { $"Hi {first}," };
+        all.AddRange(paragraphs);
+
+        var text = new StringBuilder(string.Join("\n\n", all));
+        var html = new StringBuilder("<div style=\"font-family:Inter,Helvetica,Arial,sans-serif;max-width:560px;margin:0 auto;padding:24px;font-size:15px;line-height:1.5;color:#1b1b1b\">");
+        foreach (var paragraph in all)
+            html.Append("<p style=\"margin:0 0 16px\">").Append(WebUtility.HtmlEncode(paragraph).Replace("\n", "<br>")).Append("</p>");
+        if (link is not null)
+        {
+            text.Append($"\n\n{linkLabel}: {link}");
+            html.Append("<p style=\"margin:0\"><a href=\"").Append(WebUtility.HtmlEncode(link)).Append("\">").Append(WebUtility.HtmlEncode(linkLabel)).Append("</a></p>");
+        }
+        html.Append("</div>");
+
+        return new MailMessage([to], OneLine(subject), html.ToString(), text.ToString(), null, []);
     }
 
     /// <summary>Subjects carry what a visitor typed, so line breaks are folded into spaces.</summary>
