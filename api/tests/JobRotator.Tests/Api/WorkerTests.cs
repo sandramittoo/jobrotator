@@ -147,6 +147,33 @@ public sealed class WorkerTests : IClassFixture<ApiFactory>, IAsyncLifetime
         Assert.Equal(QueueState.Offered, await StateOf(opening, 2));
     }
 
+    /// <summary>An app whose database tick fails: the engine cannot be built.</summary>
+    private WebApplicationFactory<Program> BrokenEngineApp() =>
+        _app.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddScoped<RotationEngine>(_ => throw new InvalidOperationException("tick failed"))));
+
+    [Fact]
+    public async Task The_lock_is_released_when_the_pass_throws()
+    {
+        using var broken = BrokenEngineApp();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Worker.RunOnceAsync(broken.Services, Ct));
+
+        // Not skipped: the failed pass let go of 4242.
+        Assert.NotNull(await Worker.RunOnceAsync(_app.Services, Ct));
+    }
+
+    [Fact]
+    public async Task RunAsync_exits_1_when_the_pass_fails_and_0_when_cancelled()
+    {
+        using var broken = BrokenEngineApp();
+        Assert.Equal(1, await Worker.RunAsync(broken.Services, Ct));
+
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+        Assert.Equal(0, await Worker.RunAsync(_app.Services, cancelled.Token));
+        Assert.Equal(0, await Worker.RunAsync(_app.Services, Ct));
+    }
+
     private sealed class ThrowingMailer : IMailer
     {
         public Task SendAsync(MailMessage m, CancellationToken ct) => throw new InvalidOperationException("mail is down");

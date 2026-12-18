@@ -6,7 +6,10 @@ using JobRotator.Api.Data;
 using JobRotator.Api.Data.Entities;
 using JobRotator.Api.Domain;
 using JobRotator.Tests.Infrastructure;
+using JobRotator.Api.Services;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -291,6 +294,47 @@ public class AdminTests(ApiFactory factory, PostgresFixture postgres) : IClassFi
         Assert.Equal(HttpStatusCode.NotFound, (await As(Admin).PostAsJsonAsync($"/v1/admin/credentials/{Guid.NewGuid()}/verify", new { verified = true }, Ct)).StatusCode);
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await As(Admin).PostAsJsonAsync($"/v1/admin/credentials/{bare}/verify", new { }, Ct)).StatusCode);
         Assert.Empty(await AuditRows());
+    }
+
+    /// <summary>The same app, but every save that adds an audit row fails.</summary>
+    private WebApplicationFactory<Program> AppWithFailingAuditSaves() =>
+        factory.WithWebHostBuilder(b => b.ConfigureServices(s =>
+            s.ConfigureDbContext<AppDbContext>(o => o.AddInterceptors(new FailingAuditInterceptor()))));
+
+    private sealed class FailingAuditInterceptor : SaveChangesInterceptor
+    {
+        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default) =>
+            eventData.Context!.ChangeTracker.Entries<AuditLogEntity>().Any(e => e.State == EntityState.Added)
+                ? throw new InvalidOperationException("audit table is down")
+                : ValueTask.FromResult(result);
+    }
+
+    [Fact]
+    public async Task A_failed_audit_save_after_a_committed_change_still_succeeds_and_mails()
+    {
+        var opening = await SeedOpeningAsync(await SeedEmployerAsync());
+        await JoinAs("user_ada", "Ada Member", "ada@example.test");
+        await JoinAs("user_bob", "Bob Member", "bob@example.test");
+        factory.Mailer.Clear();
+
+        using var app = AppWithFailingAuditSaves();
+        var res = await app.CreateClient().SignedInAs(Admin).PatchAsJsonAsync(
+            $"/v1/admin/members/{await MemberIdAsync("ada@example.test")}", new { status = "paused" }, Ct);
+
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        Assert.Equal(QueueState.Offered, await StateOf(opening, "bob@example.test"));
+        Assert.Contains(app.Services.GetRequiredService<MemoryMailer>().Sent, m => m.To.Contains("bob@example.test"));
+        Assert.Empty(await AuditRows());
+    }
+
+    [Fact]
+    public async Task An_engine_error_is_not_swallowed_by_the_audit_handling()
+    {
+        using var app = AppWithFailingAuditSaves();
+        var res = await app.CreateClient().SignedInAs(Admin).PatchAsJsonAsync($"/v1/admin/members/{Guid.NewGuid()}", new { status = "paused" }, Ct);
+
+        Assert.Equal(HttpStatusCode.NotFound, res.StatusCode);
     }
 
     [Fact]

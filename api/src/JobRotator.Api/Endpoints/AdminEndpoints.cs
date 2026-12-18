@@ -134,7 +134,6 @@ public static class AdminEndpoints
         return row is null ? null : Mapping.ToDomain(row);
     }
 
-    /// <summary>Any status, including back to available from hired. It goes through the engine so offers are withdrawn or the lines re-run as needed.</summary>
     /// <summary>
     /// Writes the audit row for an engine change that has already committed. The mail has gone first, so a failed save is
     /// logged instead of failing a request whose change is real; the row is lost only if the database is failing too.
@@ -153,6 +152,7 @@ public static class AdminEndpoints
         }
     }
 
+    /// <summary>Any status, including back to available from hired. It goes through the engine so offers are withdrawn or the lines re-run as needed.</summary>
     private static async Task<IResult> SetMemberStatusAsync(
         Guid id, AdminMemberStatusInput input, CurrentUser user, AppDbContext db, RotationEngine engine, OfferNotifier notifier, TimeProvider time,
         ILogger<RotationEngine> log, CancellationToken ct)
