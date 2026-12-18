@@ -106,12 +106,12 @@ public class PaymentsTests(ApiFactory factory, PostgresFixture postgres) : IClas
         return await (client ?? factory.CreateClient()).SendAsync(req, Ct);
     }
 
-    private static string Event(string id, string type, object obj) => JsonSerializer.Serialize(new
+    private static string Event(string id, string type, object obj, long? created = null) => JsonSerializer.Serialize(new
     {
         id,
         @object = "event",
         type,
-        created = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+        created = created ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
         livemode = false,
         data = new { @object = obj },
     });
@@ -134,16 +134,16 @@ public class PaymentsTests(ApiFactory factory, PostgresFixture postgres) : IClas
             }.Where(kv => kv.Value is not null).ToDictionary(kv => kv.Key, kv => kv.Value),
         });
 
-    private static string Subscription(string eventId, string type, string status, Guid member, string subId = "sub_1", string plan = "standard") =>
+    private static string Subscription(string eventId, string type, string status, Guid member, string subId = "sub_1", string? plan = "standard", long? created = null) =>
         Event(eventId, type, new
         {
             id = subId,
             @object = "subscription",
             status,
             customer = "cus_1",
-            metadata = new { kind = "membership", memberId = member.ToString(), plan },
+            metadata = new Dictionary<string, string?> { ["kind"] = "membership", ["memberId"] = member.ToString(), ["plan"] = plan }.Where(kv => kv.Value is not null).ToDictionary(kv => kv.Key, kv => kv.Value),
             items = new { @object = "list", data = new[] { new { id = "si_1", @object = "subscription_item", current_period_end = 1_798_000_000L } } },
-        });
+        }, created);
 
     private async Task<List<PaymentEntity>> Payments()
     {
@@ -290,6 +290,74 @@ public class PaymentsTests(ApiFactory factory, PostgresFixture postgres) : IClas
         Assert.Equal("canceled", (await db.Subscriptions.AsNoTracking().SingleAsync(Ct)).Status);
     }
 
+    private static readonly long T0 = DateTimeOffset.UtcNow.AddMinutes(-1).ToUnixTimeSeconds();
+
+    [Fact]
+    public async Task An_older_update_arriving_late_leaves_the_newer_status()
+    {
+        await Hook(Subscription("evt_n1", "customer.subscription.created", "active", Ada, created: T0));
+        await Hook(Subscription("evt_n2", "customer.subscription.updated", "past_due", Ada, created: T0 + 20));
+        await Hook(Subscription("evt_n3", "customer.subscription.updated", "active", Ada, created: T0 + 10));
+
+        await using var db = NewDb();
+        Assert.Equal("past_due", (await db.Subscriptions.AsNoTracking().SingleAsync(Ct)).Status);
+    }
+
+    [Fact]
+    public async Task An_old_subscriptions_late_update_does_not_replace_a_newer_subscription()
+    {
+        await Hook(Subscription("evt_b1", "customer.subscription.created", "active", Ada, subId: "sub_A", created: T0));
+        await Hook(Subscription("evt_b2", "customer.subscription.created", "active", Ada, subId: "sub_B", created: T0 + 20));
+        await Hook(Subscription("evt_b3", "customer.subscription.updated", "past_due", Ada, subId: "sub_A", created: T0 + 10));
+
+        await using var db = NewDb();
+        var row = await db.Subscriptions.AsNoTracking().SingleAsync(Ct);
+        Assert.Equal(("sub_B", "active"), (row.StripeSubscriptionId, row.Status));
+    }
+
+    [Fact]
+    public async Task Created_and_updated_arriving_together_for_a_new_member_both_succeed_and_the_newer_wins()
+    {
+        var client = factory.CreateClient();
+        var results = await Task.WhenAll(
+            Hook(Subscription("evt_r1", "customer.subscription.created", "incomplete", Ada, created: T0), client: client),
+            Hook(Subscription("evt_r2", "customer.subscription.updated", "active", Ada, created: T0 + 5), client: client));
+
+        Assert.All(results, r => Assert.Equal(HttpStatusCode.OK, r.StatusCode));
+        await using var db = NewDb();
+        Assert.Equal("active", (await db.Subscriptions.AsNoTracking().SingleAsync(Ct)).Status);
+    }
+
+    [Fact]
+    public async Task A_new_subscription_without_a_plan_in_its_metadata_takes_the_members_plan_even_when_that_is_student()
+    {
+        await using (var db = NewDb())
+        {
+            (await db.Members.SingleAsync(m => m.Id == Ada, Ct)).Plan = MembershipId.Student;
+            await db.SaveChangesAsync(Ct);
+        }
+        await Hook(Subscription("evt_p1", "customer.subscription.created", "active", Ada, plan: null));
+
+        await using var check = NewDb();
+        Assert.Equal(MembershipId.Student, (await check.Subscriptions.AsNoTracking().SingleAsync(Ct)).Plan);
+
+        // An update with no plan keeps what the row has, even if the member has since changed plan.
+        await Hook(Subscription("evt_p2", "customer.subscription.updated", "past_due", Ada, plan: null));
+        await using var after = NewDb();
+        Assert.Equal(MembershipId.Student, (await after.Subscriptions.AsNoTracking().SingleAsync(Ct)).Plan);
+    }
+
+    [Fact]
+    public async Task A_correctly_signed_body_that_is_not_an_event_is_400()
+    {
+        foreach (var payload in new[] { "not json at all", "{\"id\":", "[]", "" })
+        {
+            var res = await Hook(payload);
+            Assert.Equal(HttpStatusCode.BadRequest, res.StatusCode);
+            Assert.False((await Body(res)).GetProperty("ok").GetBoolean());
+        }
+    }
+
     [Fact]
     public async Task Events_we_do_not_use_are_acknowledged_and_remembered()
     {
@@ -328,6 +396,7 @@ public class PaymentsTests(ApiFactory factory, PostgresFixture postgres) : IClas
         Assert.Equal($"{ApiFactory.AllowedOrigin}/?checkout=success&session_id={{CHECKOUT_SESSION_ID}}", req.SuccessUrl);
         Assert.Equal($"{ApiFactory.AllowedOrigin}/?checkout=cancelled", req.CancelUrl);
         Assert.Equal(new Dictionary<string, string> { ["kind"] = "advert", ["planId"] = "featured" }, req.Metadata);
+        Assert.Equal(["card"], req.PaymentMethodTypes);
 
         await factory.CreateClient().PostAsJsonAsync("/v1/checkout/advert", new { planId = "standard" }, Ct);
         Assert.Equal(9900, factory.Stripe.Requests[1].AmountCents);
@@ -387,6 +456,7 @@ public class PaymentsTests(ApiFactory factory, PostgresFixture postgres) : IClas
         Assert.Equal((1000L, true), (req.AmountCents, req.Monthly));
         Assert.Equal(new Dictionary<string, string> { ["kind"] = "membership", ["memberId"] = Ada.ToString(), ["plan"] = "standard" }, req.Metadata);
         Assert.Equal("ada@example.test", req.CustomerEmail);
+        Assert.Equal(["card"], req.PaymentMethodTypes);
     }
 
     [Theory]

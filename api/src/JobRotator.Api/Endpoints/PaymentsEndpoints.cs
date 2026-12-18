@@ -1,5 +1,4 @@
 using System.Text;
-using System.Text.Json;
 using FluentValidation;
 using JobRotator.Api.Auth;
 using JobRotator.Api.Config;
@@ -65,7 +64,7 @@ public static class PaymentsEndpoints
         var site = SiteUrl(options.Value);
         var url = await OpenAsync(stripe, log, new CheckoutRequest(
             $"Job Rotator: {plan.Name}", plan.Blurb, plan.Cents, PlanCatalog.AdvertTaxCode, Monthly: false, metadata, CustomerEmail: null,
-            $"{site}/?checkout=success&session_id={{CHECKOUT_SESSION_ID}}", $"{site}/?checkout=cancelled"), ct);
+            $"{site}/?checkout=success&session_id={{CHECKOUT_SESSION_ID}}", $"{site}/?checkout=cancelled", PlanCatalog.PaymentMethodTypes), ct);
         return Envelope.Ok(new { url });
     }
 
@@ -86,7 +85,7 @@ public static class PaymentsEndpoints
         var url = await OpenAsync(stripe, log, new CheckoutRequest(
             $"Job Rotator: {PlanCatalog.MembershipName(member.Plan)} membership", PlanCatalog.MembershipWho(member.Plan),
             PlanCatalog.MembershipCents(member.Plan), TaxCode: null, Monthly: true, metadata, member.Email,
-            $"{site}/?checkout=success&session_id={{CHECKOUT_SESSION_ID}}", $"{site}/?checkout=cancelled"), ct);
+            $"{site}/?checkout=success&session_id={{CHECKOUT_SESSION_ID}}", $"{site}/?checkout=cancelled", PlanCatalog.PaymentMethodTypes), ct);
         return Envelope.Ok(new { url });
     }
 
@@ -123,7 +122,8 @@ public static class PaymentsEndpoints
             // handlers only read fields that every recent version has.
             stripeEvent = EventUtility.ConstructEvent(body, request.Headers["Stripe-Signature"].ToString(), secret, SignatureToleranceSeconds, throwOnApiVersionMismatch: false);
         }
-        catch (Exception ex) when (ex is StripeException or JsonException)
+        // Stripe.net parses with Newtonsoft, so a signed body that is not JSON surfaces as a JsonReaderException, not a StripeException.
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             throw ApiException.BadRequest("That webhook could not be verified.");
         }

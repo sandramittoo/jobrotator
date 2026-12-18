@@ -14,7 +14,8 @@ namespace JobRotator.Api.Services;
 /// <summary>One Checkout session to open: what is being sold and where the buyer lands afterwards.</summary>
 public sealed record CheckoutRequest(
     string Name, string Description, long AmountCents, string? TaxCode, bool Monthly,
-    IReadOnlyDictionary<string, string> Metadata, string? CustomerEmail, string SuccessUrl, string CancelUrl);
+    IReadOnlyDictionary<string, string> Metadata, string? CustomerEmail, string SuccessUrl, string CancelUrl,
+    IReadOnlyList<string> PaymentMethodTypes);
 
 /// <summary>The one thing the API asks Stripe to create. Tests swap it for a fake so nothing calls Stripe.</summary>
 public interface IStripeGateway
@@ -31,6 +32,8 @@ public static class PlanCatalog
     public const string AdvertTaxCode = "txcd_10000000";
     public const string Featured = "featured";
     public const int FeaturedDays = 30;
+    /// <summary>Card only, so a completed session is always paid and never waits on a slow payment method.</summary>
+    public static readonly IReadOnlyList<string> PaymentMethodTypes = ["card"];
 
     public sealed record Advert(string Id, string Name, string Blurb, long Cents);
 
@@ -80,7 +83,7 @@ public sealed class StripeGateway(IOptions<AppOptions> options) : IStripeGateway
         _sessions ??= new SessionService(new StripeClient(key));
 
         var metadata = new Dictionary<string, string>(r.Metadata);
-        var session = await _sessions.CreateAsync(new SessionCreateOptions
+        var createOptions = new SessionCreateOptions
         {
             Mode = r.Monthly ? "subscription" : "payment",
             LineItems =
@@ -103,7 +106,10 @@ public sealed class StripeGateway(IOptions<AppOptions> options) : IStripeGateway
             CustomerEmail = r.CustomerEmail,
             SuccessUrl = r.SuccessUrl,
             CancelUrl = r.CancelUrl,
-        }, cancellationToken: ct);
+        };
+        // This SDK version has no typed field for it, but the API still takes it.
+        for (var i = 0; i < r.PaymentMethodTypes.Count; i++) createOptions.AddExtraParam($"payment_method_types[{i}]", r.PaymentMethodTypes[i]);
+        var session = await _sessions.CreateAsync(createOptions, cancellationToken: ct);
         return session.Url ?? throw new InvalidOperationException("Stripe returned a session with no URL.");
     }
 }
@@ -138,7 +144,7 @@ public sealed class StripeWebhookProcessor(AppDbContext db, TimeProvider time, I
                 await RecordPaymentAsync(session, ct);
                 break;
             case Subscription sub when stripeEvent.Type is EventTypes.CustomerSubscriptionCreated or EventTypes.CustomerSubscriptionUpdated or EventTypes.CustomerSubscriptionDeleted:
-                await RecordSubscriptionAsync(sub, deleted: stripeEvent.Type == EventTypes.CustomerSubscriptionDeleted, ct);
+                await RecordSubscriptionAsync(sub, deleted: stripeEvent.Type == EventTypes.CustomerSubscriptionDeleted, new DateTimeOffset(DateTime.SpecifyKind(stripeEvent.Created, DateTimeKind.Utc)), ct);
                 break;
         }
         await db.SaveChangesAsync(ct);
@@ -196,24 +202,36 @@ public sealed class StripeWebhookProcessor(AppDbContext db, TimeProvider time, I
         opening.FeaturedUntil = from.AddDays(PlanCatalog.FeaturedDays);
     }
 
-    private async Task RecordSubscriptionAsync(Subscription sub, bool deleted, CancellationToken ct)
+    private async Task RecordSubscriptionAsync(Subscription sub, bool deleted, DateTimeOffset at, CancellationToken ct)
     {
         var meta = sub.Metadata ?? [];
         if (!Guid.TryParse(meta.GetValueOrDefault("memberId"), out var memberId)) return;
         var memberPlan = await db.Members.Where(m => m.Id == memberId).Select(m => (MembershipId?)m.Plan).FirstOrDefaultAsync(ct);
         if (memberPlan is null) return;
 
-        var row = await db.Subscriptions.FirstOrDefaultAsync(s => s.MemberId == memberId, ct);
-        // Stripe does not promise event order. A cancelled subscription stays cancelled, and an old subscription ending
-        // must not cancel the one that replaced it.
-        if (row is not null && !deleted && row.StripeSubscriptionId == sub.Id && row.Status == Canceled) return;
-        if (row is not null && deleted && row.StripeSubscriptionId != sub.Id && row.Status != Canceled) return;
+        // One event per member at a time: two events for a member with no row yet would both try to insert it.
+        // The lock is released when this transaction ends, and the loser then reads the winner's committed row.
+        await db.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock(hashtextextended({memberId.ToString()}, 0))", ct);
 
+        var row = await db.Subscriptions.FirstOrDefaultAsync(s => s.MemberId == memberId, ct);
+        if (row is not null)
+        {
+            // Stripe does not promise event order: an event older than what the row already reflects is stale, whichever
+            // subscription it is about.
+            if (row.LastEventAt is { } last && at < last) return;
+            // A cancelled subscription stays cancelled, and an old subscription ending must not cancel the one that replaced it.
+            if (!deleted && row.StripeSubscriptionId == sub.Id && row.Status == Canceled) return;
+            if (deleted && row.StripeSubscriptionId != sub.Id && row.Status != Canceled) return;
+        }
+
+        var isNew = row is null;
         if (row is null) db.Subscriptions.Add(row = new SubscriptionEntity { MemberId = memberId });
-        row.Plan = Enum.TryParse<MembershipId>(meta.GetValueOrDefault("plan"), ignoreCase: true, out var plan) ? plan : row.Plan == default ? memberPlan.Value : row.Plan;
+        row.Plan = Enum.TryParse<MembershipId>(meta.GetValueOrDefault("plan"), ignoreCase: true, out var plan) ? plan
+            : isNew ? memberPlan.Value : row.Plan;
         row.StripeCustomerId = sub.CustomerId;
         row.StripeSubscriptionId = sub.Id;
         row.Status = deleted ? Canceled : sub.Status;
+        row.LastEventAt = at;
         row.CurrentPeriodEnd = sub.Items?.Data?.Select(i => (DateTime?)i.CurrentPeriodEnd).FirstOrDefault() is { } end
             ? new DateTimeOffset(DateTime.SpecifyKind(end, DateTimeKind.Utc))
             : row.CurrentPeriodEnd;

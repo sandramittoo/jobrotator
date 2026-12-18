@@ -155,6 +155,8 @@ public class SubscriptionEntity
     public string? StripeSubscriptionId { get; set; }
     public string Status { get; set; } = "";
     public DateTimeOffset? CurrentPeriodEnd { get; set; }
+    /// <summary>When Stripe created the newest event applied to this row; older events are ignored. Null for rows from before it was tracked.</summary>
+    public DateTimeOffset? LastEventAt { get; set; }
 }
 
 public class PaymentEntity

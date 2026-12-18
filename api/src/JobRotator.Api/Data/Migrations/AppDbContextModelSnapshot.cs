@@ -17,7 +17,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261218075606_LiveBuyoutPerPair";
+    public override string LastMigrationId => "20261218083255_SubscriptionLastEventAt";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -799,6 +799,10 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.Property<DateTimeOffset?>("CurrentPeriodEnd")
                     .HasColumnType("timestamp with time zone")
                     .HasColumnName("current_period_end");
+
+                b.Property<DateTimeOffset?>("LastEventAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("last_event_at");
 
                 b.Property<MembershipId>("Plan")
                     .HasColumnType("membership_plan")
