@@ -161,6 +161,8 @@ public static class FormsEndpoints
         if (errors.Count > 0) throw ApiException.Validation(errors);
 
         var job = await FindJobAsync(db, input.JobId!, ct) ?? throw new ApiException(404, JobGone);
+        // The job was found by parsing the id, so store the canonical form, not whatever spelling was typed.
+        var jobId = Guid.Parse(input.JobId!).ToString();
 
         var id = Guid.NewGuid();
         var name = input.Name!.Trim();
@@ -181,7 +183,7 @@ public static class FormsEndpoints
         db.Applications.Add(new ApplicationEntity
         {
             Id = id,
-            JobId = input.JobId!,
+            JobId = jobId,
             Name = name,
             Email = input.Email!,
             Phone = input.Phone!.Trim(),

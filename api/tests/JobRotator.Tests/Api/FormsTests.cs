@@ -297,6 +297,18 @@ public class FormsTests(ApiFactory factory, PostgresFixture postgres) : IClassFi
     // ---- applications ----
 
     [Fact]
+    public async Task Application_stores_the_canonical_job_id_whatever_spelling_was_sent()
+    {
+        var job = await SeedJobAsync();
+
+        var res = await factory.CreateClient().PostAsync("/v1/applications",
+            ApplyForm(job, Pdf, set: new() { ["jobId"] = job.ToString("B").ToUpperInvariant() }), Ct);
+
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        Assert.Equal(job.ToString(), Assert.Single(await Applications()).JobId);
+    }
+
+    [Fact]
     public async Task Application_with_a_cv_file_is_stored_and_emailed_with_the_attachment()
     {
         var job = await SeedJobAsync();

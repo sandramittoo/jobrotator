@@ -202,6 +202,12 @@ public sealed class StripeWebhookProcessor(AppDbContext db, TimeProvider time, I
         opening.FeaturedUntil = from.AddDays(PlanCatalog.FeaturedDays);
     }
 
+    /// <summary>
+    /// First half of the two-int advisory lock key for per-member subscription writes. The two-int form is a separate key space
+    /// from the single-bigint locks (4242 worker, 4243 engine, the startup migration lock), so a member id's hash can never collide with them.
+    /// </summary>
+    private const int SubscriptionLockNamespace = 4244;
+
     private async Task RecordSubscriptionAsync(Subscription sub, bool deleted, DateTimeOffset at, CancellationToken ct)
     {
         var meta = sub.Metadata ?? [];
@@ -211,7 +217,7 @@ public sealed class StripeWebhookProcessor(AppDbContext db, TimeProvider time, I
 
         // One event per member at a time: two events for a member with no row yet would both try to insert it.
         // The lock is released when this transaction ends, and the loser then reads the winner's committed row.
-        await db.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock(hashtextextended({memberId.ToString()}, 0))", ct);
+        await db.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock({SubscriptionLockNamespace}, hashtext({memberId.ToString()}))", ct);
 
         var row = await db.Subscriptions.FirstOrDefaultAsync(s => s.MemberId == memberId, ct);
         if (row is not null)

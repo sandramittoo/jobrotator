@@ -39,11 +39,15 @@ public sealed class MemoryMailer : IMailer
 /// <summary>
 /// Sends through Resend. A failed send throws, so each caller decides what a lost email means: the forms keep the
 /// submission and mark it unsent, the offer notifier logs and moves on.
+/// The mailer lives for the whole process but takes a fresh <see cref="IResend"/> (and so an HttpClient from the
+/// factory) for every send, so connection handlers rotate and DNS changes are picked up.
 /// </summary>
-public sealed class ResendMailer(IResend resend, IOptions<AppOptions> options) : IMailer
+public sealed class ResendMailer(IServiceScopeFactory scopes, IOptions<AppOptions> options) : IMailer
 {
     public async Task SendAsync(MailMessage m, CancellationToken ct)
     {
+        await using var scope = scopes.CreateAsyncScope();
+        var resend = scope.ServiceProvider.GetRequiredService<IResend>();
         var message = new EmailMessage
         {
             From = options.Value.EmailFrom,
