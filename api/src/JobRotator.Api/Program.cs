@@ -12,7 +12,7 @@ using Microsoft.Extensions.Options;
 using Npgsql;
 
 // Admin and cron commands share this binary; each arrives in its own task.
-if (args.Length > 0 && args[0] is "worker" or "seed")
+if (args.Length > 0 && args[0] is "seed")
 {
     Console.WriteLine($"{args[0]}: not implemented");
     return 0;
@@ -73,6 +73,16 @@ var app = builder.Build();
 
 if (args is ["grant-admin", ..])
     return await JobRotator.Api.Commands.GrantAdmin.RunAsync(app.Services, args, Console.Out, CancellationToken.None);
+
+if (args is ["worker", ..])
+{
+    // Railway stops a cron container with SIGTERM: cancel the pass instead of killing it mid-write.
+    using var stop = new CancellationTokenSource();
+    using var sigterm = System.Runtime.InteropServices.PosixSignalRegistration.Create(
+        System.Runtime.InteropServices.PosixSignal.SIGTERM, ctx => { ctx.Cancel = true; stop.Cancel(); });
+    Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
+    return await JobRotator.Api.Commands.Worker.RunAsync(app.Services, stop.Token);
+}
 
 // CORS first so every response, including error envelopes, is stamped before anything can replace it.
 app.UseCors();

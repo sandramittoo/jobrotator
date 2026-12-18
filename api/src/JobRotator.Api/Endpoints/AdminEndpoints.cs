@@ -135,8 +135,27 @@ public static class AdminEndpoints
     }
 
     /// <summary>Any status, including back to available from hired. It goes through the engine so offers are withdrawn or the lines re-run as needed.</summary>
+    /// <summary>
+    /// Writes the audit row for an engine change that has already committed. The mail has gone first, so a failed save is
+    /// logged instead of failing a request whose change is real; the row is lost only if the database is failing too.
+    /// </summary>
+    private static async Task RecordAfterCommitAsync(
+        AppDbContext db, TimeProvider time, ILogger log, string actor, string action, string target, CancellationToken ct)
+    {
+        try
+        {
+            db.Record(time, actor, action, target);
+            await db.SaveChangesAsync(ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            log.LogError(ex, "Could not write the audit row {Action} for {Target}", action, target);
+        }
+    }
+
     private static async Task<IResult> SetMemberStatusAsync(
-        Guid id, AdminMemberStatusInput input, CurrentUser user, AppDbContext db, RotationEngine engine, OfferNotifier notifier, TimeProvider time, CancellationToken ct)
+        Guid id, AdminMemberStatusInput input, CurrentUser user, AppDbContext db, RotationEngine engine, OfferNotifier notifier, TimeProvider time,
+        ILogger<RotationEngine> log, CancellationToken ct)
     {
         IReadOnlyList<OfferEvent> offers;
         try
@@ -148,10 +167,8 @@ public static class AdminEndpoints
             throw ApiException.NotFound();
         }
 
-        // Written once the change has committed: the engine owns its own transaction.
-        db.Record(time, user.ClerkId, "member.status", $"{id}:{Wire(input.Status)}");
-        await db.SaveChangesAsync(ct);
         await notifier.SendAsync(offers, ct);
+        await RecordAfterCommitAsync(db, time, log, user.ClerkId, "member.status", $"{id}:{Wire(input.Status)}", ct);
         return Envelope.Ok(new { member = await LoadMemberAsync(db, id, ct) });
     }
 
@@ -206,7 +223,8 @@ public static class AdminEndpoints
     }
 
     private static async Task<IResult> PostOpeningAsync(
-        AdminOpeningInput input, CurrentUser user, AppDbContext db, RotationEngine engine, OfferNotifier notifier, TimeProvider time, CancellationToken ct)
+        AdminOpeningInput input, CurrentUser user, AppDbContext db, RotationEngine engine, OfferNotifier notifier, TimeProvider time,
+        ILogger<RotationEngine> log, CancellationToken ct)
     {
         (Opening opening, IReadOnlyList<OfferEvent> offers) posted;
         try
@@ -222,9 +240,8 @@ public static class AdminEndpoints
             throw ApiException.NotFound();
         }
 
-        db.Record(time, user.ClerkId, "opening.post", posted.opening.Id.ToString());
-        await db.SaveChangesAsync(ct);
         await notifier.SendAsync(posted.offers, ct);
+        await RecordAfterCommitAsync(db, time, log, user.ClerkId, "opening.post", posted.opening.Id.ToString(), ct);
 
         var names = await db.Employers.AsNoTracking().Where(e => e.Id == posted.opening.EmployerId).ToDictionaryAsync(e => e.Id, e => e.Name, ct);
         var counts = Queue.Counts(posted.opening);
@@ -232,7 +249,8 @@ public static class AdminEndpoints
     }
 
     private static async Task<IResult> SetOpeningStatusAsync(
-        Guid id, OpeningStatusInput input, CurrentUser user, AppDbContext db, RotationEngine engine, OfferNotifier notifier, TimeProvider time, CancellationToken ct)
+        Guid id, OpeningStatusInput input, CurrentUser user, AppDbContext db, RotationEngine engine, OfferNotifier notifier, TimeProvider time,
+        ILogger<RotationEngine> log, CancellationToken ct)
     {
         var current = await db.Openings.AsNoTracking().Where(o => o.Id == id).Select(o => (OpeningStatus?)o.Status).FirstOrDefaultAsync(ct)
             ?? throw ApiException.NotFound();
@@ -249,9 +267,8 @@ public static class AdminEndpoints
             throw ApiException.NotFound();
         }
 
-        db.Record(time, user.ClerkId, "opening.status", $"{id}:{Wire(input.Status)}");
-        await db.SaveChangesAsync(ct);
         await notifier.SendAsync(offers, ct);
+        await RecordAfterCommitAsync(db, time, log, user.ClerkId, "opening.status", $"{id}:{Wire(input.Status)}", ct);
 
         var row = await db.Openings.AsNoTracking().Include(o => o.QueueEntries).AsSplitQuery().FirstAsync(o => o.Id == id, ct);
         var names = await db.Employers.AsNoTracking().Where(e => e.Id == row.EmployerId).ToDictionaryAsync(e => e.Id, e => e.Name, ct);
