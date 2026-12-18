@@ -92,6 +92,7 @@ app.UseAuthorization();
 
 var v1 = app.MapGroup("/v1");
 v1.MapHealth();
+v1.MapPublic();
 v1.MapMembers();
 v1.MapOffers();
 v1.MapBuyouts();

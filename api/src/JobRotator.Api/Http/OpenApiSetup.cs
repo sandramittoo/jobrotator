@@ -1,5 +1,6 @@
 using JobRotator.Api.Config;
 using JobRotator.Api.Domain;
+using JobRotator.Api.Endpoints;
 using Microsoft.AspNetCore.OpenApi;
 using Microsoft.OpenApi;
 
@@ -52,4 +53,5 @@ public record DomainCatalog(
     BuyoutStatus BuyoutStatus, MembershipId MembershipId, Origin Origin,
     Skill Skill, ProofMeta ProofMeta, Credential Credential, Placement Placement, Member Member,
     Employer Employer, Pay Pay, QueueEntry QueueEntry, Opening Opening, Buyout Buyout,
-    LineEntry LineEntry, PlacedPerson PlacedPerson);
+    LineEntry LineEntry, PlacedPerson PlacedPerson,
+    JobType JobType, JobListing JobListing);

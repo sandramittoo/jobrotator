@@ -1,0 +1,98 @@
+using JobRotator.Api.Data;
+using JobRotator.Api.Data.Entities;
+using JobRotator.Api.Domain;
+using JobRotator.Api.Http;
+using Microsoft.EntityFrameworkCore;
+
+namespace JobRotator.Api.Endpoints;
+
+/// <summary>What the job board shows for one opening. Mirrors <c>Job</c> in src/data/jobs.ts; nothing here identifies a member or the employer's contact.</summary>
+public record JobListing(
+    Guid Id,
+    string Title,
+    string Company,
+    Location Location,
+    Workplace Workplace,
+    JobType Type,
+    Category Category,
+    JobSalary? Salary,
+    DateOnly Posted,
+    string Summary,
+    IReadOnlyList<string> Responsibilities,
+    IReadOnlyList<string> Requirements);
+
+public record JobSalary(long Min, long Max, PayPeriod Period);
+
+/// <summary>Anonymous reads. Open posted openings only, as the board's own listings.</summary>
+public static class PublicEndpoints
+{
+    /// <summary>The board filters and searches in the browser, so it gets the whole board in one call, capped so the call stays cheap.</summary>
+    public const int MaxListings = 200;
+
+    private const string CacheControl = "public, max-age=60";
+
+    public static void MapPublic(this RouteGroupBuilder v1)
+    {
+        v1.MapGet("/jobs", ListAsync);
+        v1.MapGet("/jobs/{id:guid}", GetAsync);
+    }
+
+    /// <summary>Featured (until its date passes) first, then newest. One query: the employer name is joined, never fetched per row.</summary>
+    private static async Task<IResult> ListAsync(HttpContext http, AppDbContext db, TimeProvider time, CancellationToken ct)
+    {
+        var now = time.GetUtcNow();
+        var rows = await Board(db)
+            .OrderByDescending(x => x.Opening.FeaturedUntil > now)
+            .ThenByDescending(x => x.Opening.Posted)
+            .ThenBy(x => x.Opening.Id)
+            .Take(MaxListings)
+            .ToListAsync(ct);
+
+        http.Response.Headers.CacheControl = CacheControl;
+        return Envelope.Ok(new { jobs = rows.Select(x => ToListing(x.Opening, x.Company)).ToList() });
+    }
+
+    private static async Task<IResult> GetAsync(Guid id, HttpContext http, AppDbContext db, CancellationToken ct)
+    {
+        var row = await Board(db).Where(x => x.Opening.Id == id).FirstOrDefaultAsync(ct)
+            ?? throw ApiException.NotFound();
+
+        http.Response.Headers.CacheControl = CacheControl;
+        return Envelope.Ok(new { job = ToListing(row.Opening, row.Company) });
+    }
+
+    private sealed class BoardRow
+    {
+        public required OpeningEntity Opening { get; init; }
+        public required string Company { get; init; }
+    }
+
+    /// <summary>Open posted openings with their employer's name, and nothing of the employer but the name.</summary>
+    private static IQueryable<BoardRow> Board(AppDbContext db) =>
+        from o in db.Openings.AsNoTracking()
+        where o.Status == OpeningStatus.Open && o.Origin == Origin.Posted
+        join e in db.Employers.AsNoTracking() on o.EmployerId equals e.Id
+        select new BoardRow { Opening = o, Company = e.Name };
+
+    /// <summary>The port of <c>openingToJob</c> in src/lib/platform/postedJobs.ts.</summary>
+    private static JobListing ToListing(OpeningEntity o, string company) => new(
+        o.Id,
+        o.Title,
+        company,
+        o.Location,
+        o.Workplace,
+        TypeOf(o),
+        o.Field,
+        o.PayAmount is { } amount && o.PayPeriod is { } period ? new JobSalary(amount, amount, period) : null,
+        DateOnly.FromDateTime(o.Posted.UtcDateTime),
+        o.Summary,
+        [],
+        [.. o.RequiredCredentials.Select(c => $"{c} (required)"), .. o.Requirements]);
+
+    private static JobType TypeOf(OpeningEntity o) => o.Kind switch
+    {
+        WorkKind.Contract => JobType.Contract,
+        WorkKind.Permanent => o.Hours == OpeningHours.Full ? JobType.FullTime : JobType.PartTime,
+        _ => JobType.Rotational,
+    };
+}

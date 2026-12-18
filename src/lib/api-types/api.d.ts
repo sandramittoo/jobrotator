@@ -37,6 +37,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/jobs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/members": {
         parameters: {
             query?: never;
@@ -1183,6 +1251,31 @@ export interface components {
         Group: "student" | "senior" | "volunteer" | "fair-chance";
         /** @enum {string} */
         Hours: "full" | "part" | "either";
+        JobListing: {
+            /** Format: uuid */
+            id: string;
+            title: string;
+            company: string;
+            location: components["schemas"]["Location"];
+            workplace: components["schemas"]["Workplace"];
+            type: components["schemas"]["JobType"];
+            category: components["schemas"]["Category"];
+            salary: null | components["schemas"]["JobSalary"];
+            /** Format: date */
+            posted: string;
+            summary: string;
+            responsibilities: string[];
+            requirements: string[];
+        };
+        JobSalary: {
+            /** Format: int64 */
+            min: number;
+            /** Format: int64 */
+            max: number;
+            period: components["schemas"]["PayPeriod"];
+        };
+        /** @enum {string} */
+        JobType: "Full-time" | "Part-time" | "Contract" | "Rotational";
         LineEntry: {
             firstName: string;
             skills: components["schemas"]["Skill"][];

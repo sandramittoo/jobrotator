@@ -54,6 +54,15 @@ public enum WorkKind
     [JsonStringEnumMemberName("permanent"), PgName("permanent")] Permanent,
 }
 
+/// <summary>The job board's job type, as the site's <c>JobType</c> in src/data/jobs.ts.</summary>
+public enum JobType
+{
+    [JsonStringEnumMemberName("Full-time"), PgName("Full-time")] FullTime,
+    [JsonStringEnumMemberName("Part-time"), PgName("Part-time")] PartTime,
+    [JsonStringEnumMemberName("Contract"), PgName("Contract")] Contract,
+    [JsonStringEnumMemberName("Rotational"), PgName("Rotational")] Rotational,
+}
+
 public enum Group
 {
     [JsonStringEnumMemberName("student"), PgName("student")] Student,
