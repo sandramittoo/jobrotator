@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/JobRotator.Api/JobRotator.Api.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/JobRotator.Tests/JobRotator.Tests.csproj" />
+  </Folder>
+</Solution>
