@@ -4,7 +4,7 @@ import { ArrowUpRight, Check, Link2 } from "lucide-react";
 import Link from "next/link";
 import { useState, ViewTransition } from "react";
 import { Button } from "@/components/ui/Button";
-import { jobs, type Category, type Job } from "@/data/jobs";
+import { isSampleJob, jobs, type Category, type Job } from "@/data/jobs";
 import { formatDate, formatSalary } from "@/lib/format";
 import { CategoryIcon } from "./CategoryIcon";
 import { SaveButton } from "./SaveButton";
@@ -71,9 +71,11 @@ export function JobDetail({ job, saved, onToggleSave, onApply, hrefFor }: Props)
           <CategoryIcon category={job.category} className="size-3.5" />
           {job.category}
         </span>
-        <span className="rounded-full border border-line px-3 py-1 text-xs font-medium text-ink-soft">
-          Sample listing
-        </span>
+        {isSampleJob(job.id) && (
+          <span className="rounded-full border border-line px-3 py-1 text-xs font-medium text-ink-soft">
+            Sample listing
+          </span>
+        )}
       </div>
 
       <ViewTransition name={`job-title-${job.id}`} share="morph" default="none">

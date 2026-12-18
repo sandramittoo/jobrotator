@@ -29,7 +29,9 @@ export const clerkTheme: Appearance = {
   },
   elements: {
     rootBox: { width: "100%" },
-    cardBox: { width: "100%", maxWidth: "100%", boxShadow: "none", border: "none" },
+    // Clerk rounds and clips this box; with the frame dropped it would shave the
+    // outer corners off the social buttons and inputs, so it neither rounds nor clips.
+    cardBox: { width: "100%", maxWidth: "100%", boxShadow: "none", border: "none", "&&": { overflow: "visible", borderRadius: 0 } },
     card: { boxShadow: "none", padding: 0, background: "transparent" },
     footer: { background: "transparent" },
     // Flat royal blue like the site's Button, and inputs with the site's visible edge.
@@ -48,6 +50,7 @@ export const clerkTheme: Appearance = {
       "&&:hover": { borderColor: "#1b3a9a" },
       "&&:focus": { borderColor: "#1b3a9a", boxShadow: "inset 0 0 0 1px #1b3a9a" },
     },
+    dividerLine: { "&&": { backgroundColor: "#e6e8ec" } }, // --color-line; Clerk's default is nearly invisible
     socialButtonsBlockButton: { "&&": { border: "1px solid #cdd1d9", boxShadow: "none" }, "&&::after": { display: "none" } },
   },
 };

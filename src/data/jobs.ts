@@ -477,3 +477,8 @@ export const FEATURED_JOB_IDS = [
   "site-supervisor-rotational-keystone",
   "front-desk-agent-lumen-pine",
 ];
+
+/** Sample listings are the ones in this file; anything else was posted by an employer. */
+export function isSampleJob(id: string): boolean {
+  return jobs.some((j) => j.id === id);
+}
