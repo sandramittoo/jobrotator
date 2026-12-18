@@ -1,4 +1,5 @@
 using JobRotator.Api.Config;
+using JobRotator.Api.Data;
 using JobRotator.Api.Domain;
 using JobRotator.Api.Endpoints;
 using JobRotator.Api.Http;
@@ -33,7 +34,9 @@ if (builder.Environment.IsDevelopment() || builder.Environment.IsEnvironment("Te
     builder.Services.AddSingleton<IMailer>(sp => sp.GetRequiredService<MemoryMailer>());
 }
 
-builder.Services.AddSingleton(sp => NpgsqlDataSource.Create(sp.GetRequiredService<IOptions<AppOptions>>().Value.ConnectionString));
+builder.Services.AddSingleton(sp => DbSetup.CreateDataSource(sp.GetRequiredService<IOptions<AppOptions>>().Value.DatabaseUrl
+    ?? throw new InvalidOperationException("DATABASE_URL is not set.")));
+builder.Services.AddDbContext<AppDbContext>((sp, o) => DbSetup.Configure(o, sp.GetRequiredService<NpgsqlDataSource>()));
 
 // Envelope.Ok and the OpenAPI generator read these, so the host speaks the same JSON as Json.Options.
 builder.Services.ConfigureHttpJsonOptions(o => Json.Configure(o.SerializerOptions));
@@ -56,6 +59,10 @@ app.UseEnvelopeErrors();
 var v1 = app.MapGroup("/v1");
 v1.MapHealth();
 app.MapDomainCatalogForDocument();
+
+// The test fixture migrates its own database, and the OpenAPI generator has no database at all.
+if (!app.Environment.IsEnvironment("Testing") && !BuildContext.IsOpenApiGeneration)
+    await StartupMigrations.ApplyAsync(app.Services);
 
 app.Run();
 

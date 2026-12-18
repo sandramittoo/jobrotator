@@ -1,0 +1,214 @@
+using JobRotator.Api.Domain;
+
+namespace JobRotator.Api.Data.Entities;
+
+// Mutable classes for EF. The immutable records in Domain/ stay the shape the rotation rules and the API use;
+// mapping between the two belongs to the engine and endpoints.
+
+public class AccountEntity
+{
+    public string ClerkUserId { get; set; } = "";
+    public Role Role { get; set; }
+    public Guid? MemberId { get; set; }
+    public Guid? EmployerId { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+public class MemberEntity
+{
+    public Guid Id { get; set; }
+    public string Name { get; set; } = "";
+    public string Email { get; set; } = "";
+    public string Phone { get; set; } = "";
+    public Location Location { get; set; }
+    public bool AnyLocation { get; set; }
+    public string Headline { get; set; } = "";
+    public string About { get; set; } = "";
+    public WorkKind[] Kinds { get; set; } = [];
+    public Hours Hours { get; set; }
+    public DateOnly AvailableFrom { get; set; }
+    public Group[] Groups { get; set; } = [];
+    public string ReferredBy { get; set; } = "";
+    public MembershipId Plan { get; set; }
+    public MemberStatus Status { get; set; }
+    public DateTimeOffset Joined { get; set; }
+    public DateTimeOffset? LastPlaced { get; set; }
+
+    public List<MemberSkillEntity> Skills { get; set; } = [];
+    public List<CredentialEntity> Credentials { get; set; } = [];
+    public List<PlacementEntity> Placements { get; set; } = [];
+    public List<QueueEntryEntity> QueueEntries { get; set; } = [];
+}
+
+public class MemberSkillEntity
+{
+    public Guid MemberId { get; set; }
+    /// <summary>0 = primary skill, 1 = second, 2 = third.</summary>
+    public int Rank { get; set; }
+    public Category Field { get; set; }
+    public string Title { get; set; } = "";
+    public int Years { get; set; }
+}
+
+public class CredentialEntity
+{
+    public Guid Id { get; set; }
+    public Guid MemberId { get; set; }
+    public CredentialKind Kind { get; set; }
+    public string Name { get; set; } = "";
+    public string Issuer { get; set; } = "";
+    public string Year { get; set; } = "";
+    public DateOnly? Expires { get; set; }
+    public bool Verified { get; set; }
+    public string? ProofKey { get; set; }
+    public string? ProofName { get; set; }
+    public string? ProofType { get; set; }
+    public long? ProofSize { get; set; }
+    public DateTimeOffset? UploadedAt { get; set; }
+}
+
+public class PlacementEntity
+{
+    public Guid Id { get; set; }
+    public Guid MemberId { get; set; }
+    public Guid? OpeningId { get; set; }
+    public string Title { get; set; } = "";
+    public string EmployerName { get; set; } = "";
+    public DateOnly Start { get; set; }
+    public DateOnly? End { get; set; }
+    public bool Reference { get; set; }
+    public bool Hired { get; set; }
+}
+
+public class EmployerEntity
+{
+    public Guid Id { get; set; }
+    public string Name { get; set; } = "";
+    public string Contact { get; set; } = "";
+    public string Email { get; set; } = "";
+    public Location Location { get; set; }
+    public DateTimeOffset Joined { get; set; }
+}
+
+public class OpeningEntity
+{
+    public Guid Id { get; set; }
+    public Guid EmployerId { get; set; }
+    public string Title { get; set; } = "";
+    public Category Field { get; set; }
+    public WorkKind Kind { get; set; }
+    public CoverReason? CoverReason { get; set; }
+    public Location Location { get; set; }
+    public Workplace Workplace { get; set; }
+    public OpeningHours Hours { get; set; }
+    public DateOnly Start { get; set; }
+    public DateOnly? End { get; set; }
+    public long? PayAmount { get; set; }
+    public PayPeriod? PayPeriod { get; set; }
+    public string Summary { get; set; } = "";
+    public string[] Requirements { get; set; } = [];
+    public string[] RequiredCredentials { get; set; } = [];
+    public int Spots { get; set; } = 1;
+    public OpeningStatus Status { get; set; }
+    public DateTimeOffset Posted { get; set; }
+    public Origin Origin { get; set; }
+    public DateTimeOffset? FeaturedUntil { get; set; }
+
+    public List<QueueEntryEntity> QueueEntries { get; set; } = [];
+}
+
+public class QueueEntryEntity
+{
+    public Guid OpeningId { get; set; }
+    public Guid MemberId { get; set; }
+    public int Tier { get; set; }
+    public bool SameCity { get; set; }
+    public QueueState State { get; set; }
+    public DateTimeOffset? OfferedAt { get; set; }
+    public DateTimeOffset? RespondBy { get; set; }
+    public DateTimeOffset? RespondedAt { get; set; }
+    public DateTimeOffset? RemindedAt { get; set; }
+    /// <summary>Order in the line, 0 first.</summary>
+    public int Position { get; set; }
+}
+
+public class BuyoutEntity
+{
+    public Guid Id { get; set; }
+    public Guid MemberId { get; set; }
+    public Guid EmployerId { get; set; }
+    public Guid? OpeningId { get; set; }
+    public string Role { get; set; } = "";
+    public long AmountCents { get; set; }
+    public string Message { get; set; } = "";
+    public BuyoutStatus Status { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset? RespondedAt { get; set; }
+    public DateTimeOffset? PaidAt { get; set; }
+}
+
+public class SubscriptionEntity
+{
+    public Guid MemberId { get; set; }
+    public MembershipId Plan { get; set; }
+    public string? StripeCustomerId { get; set; }
+    public string? StripeSubscriptionId { get; set; }
+    public string Status { get; set; } = "";
+    public DateTimeOffset? CurrentPeriodEnd { get; set; }
+}
+
+public class PaymentEntity
+{
+    public Guid Id { get; set; }
+    /// <summary>"advert" or "membership".</summary>
+    public string Kind { get; set; } = "";
+    public string StripeSessionId { get; set; } = "";
+    public long AmountCents { get; set; }
+    public string Currency { get; set; } = "CAD";
+    public string Status { get; set; } = "";
+    public Guid? EmployerId { get; set; }
+    public Guid? MemberId { get; set; }
+    public string PlanId { get; set; } = "";
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+public class SubmissionEntity
+{
+    public Guid Id { get; set; }
+    /// <summary>"contact", "sponsor", "startup", "talent", "subscribe" or "apply".</summary>
+    public string Kind { get; set; } = "";
+    /// <summary>JSON text, stored as jsonb.</summary>
+    public string Payload { get; set; } = "{}";
+    public string? FileKey { get; set; }
+    public bool EmailSent { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+public class ApplicationEntity
+{
+    public Guid Id { get; set; }
+    public string JobId { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Email { get; set; } = "";
+    public string Phone { get; set; } = "";
+    public string CoverNote { get; set; } = "";
+    public string? CvKey { get; set; }
+    /// <summary>JSON text, stored as jsonb.</summary>
+    public string? BuiltCv { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+public class AuditLogEntity
+{
+    public Guid Id { get; set; }
+    public string ActorClerkId { get; set; } = "";
+    public string Action { get; set; } = "";
+    public string Target { get; set; } = "";
+    public DateTimeOffset At { get; set; }
+}
+
+public class StripeEventEntity
+{
+    public string Id { get; set; } = "";
+    public DateTimeOffset ReceivedAt { get; set; }
+}
