@@ -29,7 +29,7 @@ Set at the environment level so both services see them. Never commit values.
 | `CLERK_SECRET_KEY` | from the Clerk dashboard |
 | `CLERK_WEBHOOK_SECRET` | from the Clerk webhook endpoint (`whsec_...`) pointing at `/v1/webhooks/clerk`, events `user.updated`, `user.deleted` |
 | `RESEND_API_KEY` | a sending-only Resend key (staging: `jobrotator-staging`) |
-| `EMAIL_FROM` | optional; defaults to `Job Rotator <onboarding@resend.dev>`, which only delivers to the Resend account owner. Set it to an address on a verified domain before real users sign up. |
+| `EMAIL_FROM` | staging: `Job Rotator <jobrotator@joincite.com>` (joincite.com is the verified Resend domain for now; move to a jobrotator.com address once that domain is verified). Defaults to `onboarding@resend.dev`, which only delivers to the Resend account owner. |
 | `CONTACT_INBOX` | where form submissions go |
 | `STRIPE_SECRET_KEY` | test key on staging, live key on production |
 | `STRIPE_WEBHOOK_SECRET` | from the Stripe webhook endpoint pointing at `/v1/webhooks/stripe`, events `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted` |
