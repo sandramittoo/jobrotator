@@ -83,6 +83,7 @@ export function useAdminMembers(filter: AdminMemberFilter = {}) {
   return pick(useApi<{ members: ApiMember[] }>(`/v1/admin/members${query ? `?${query}` : ""}`), "members");
 }
 
+export const useAdminEmployers = () => pick(useApi<{ employers: ApiEmployer[] }>("/v1/admin/employers"), "employers");
 export const useAdminOpenings = () => pick(useApi<{ openings: AdminOpening[] }>("/v1/admin/openings"), "openings");
 export const useAdminBuyouts = () => pick(useApi<{ buyouts: BuyoutView[] }>("/v1/admin/buyouts"), "buyouts");
 

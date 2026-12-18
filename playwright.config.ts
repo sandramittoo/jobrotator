@@ -15,6 +15,8 @@ const CHROME =
  */
 export default defineConfig({
   testDir: "e2e",
+  // Clerk mode: fetch a Clerk testing token before the suite (skipped in demo mode).
+  globalSetup: "./e2e/global.setup.ts",
   timeout: 60_000,
   expect: { timeout: 15_000 },
   fullyParallel: false,

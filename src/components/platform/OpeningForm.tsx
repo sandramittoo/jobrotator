@@ -4,6 +4,8 @@ import { BadgeCheck, Check, Plus, Siren } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/Button";
 import { Input, Select, Textarea } from "@/components/ui/fields";
+import { FormMessage } from "@/components/ui/FormMessage";
+import { ApiFailure } from "@/lib/apiClient";
 import { CATEGORIES, LOCATIONS, PAY_PERIODS, PAY_PERIOD_LABELS, type Category, type Location, type PayPeriod } from "@/data/jobs";
 import { issues, openingSchema } from "@/lib/platform/schemas";
 import type { NewOpening } from "@/lib/platform/store";
@@ -73,21 +75,25 @@ export function OpeningForm({
   employer: Employer | null;
   /** Admin only: the employers to post for. */
   employers?: Employer[];
-  onSubmit: (opening: NewOpening) => void;
+  /** May return a promise: while it runs the button is disabled, and if it fails its message and field errors show. */
+  onSubmit: (opening: NewOpening) => void | Promise<unknown>;
   onCancel?: () => void;
 }) {
   const [d, setD] = useState<Draft>(() =>
     startAsCover ? { ...blank(employer), kind: "cover", coverReason: "Sick day", end: today() } : blank(employer),
   );
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [failure, setFailure] = useState("");
+  const [busy, setBusy] = useState(false);
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setD((prev) => ({ ...prev, [key]: value }));
 
   function coverToday() {
     setD((prev) => ({ ...prev, kind: "cover", coverReason: "Sick day", start: today(), end: today() }));
   }
 
-  function submit(e: FormEvent) {
+  async function submit(e: FormEvent) {
     e.preventDefault();
+    if (busy) return;
     const candidate = {
       employerId: d.employerId,
       title: d.title,
@@ -114,7 +120,16 @@ export function OpeningForm({
       return;
     }
     setErrors({});
-    onSubmit(parsed.data as NewOpening);
+    setFailure("");
+    setBusy(true);
+    try {
+      await onSubmit(parsed.data as NewOpening);
+    } catch (err) {
+      if (err instanceof ApiFailure && err.errors) setErrors(err.errors);
+      setFailure(err instanceof Error ? err.message : "Something went wrong. Please try again.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -273,13 +288,15 @@ export function OpeningForm({
         rows={3}
       />
 
+      {failure && <FormMessage status="error" message={failure} />}
+
       <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
         {onCancel && (
           <Button variant="outline" size="lg" onClick={onCancel}>
             Cancel
           </Button>
         )}
-        <Button type="submit" size="lg">
+        <Button type="submit" size="lg" disabled={busy}>
           Post and start the rotation
         </Button>
       </div>

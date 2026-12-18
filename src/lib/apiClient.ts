@@ -26,6 +26,8 @@ export class ApiFailure extends Error {
 export type ApiInit = Omit<RequestInit, "body"> & {
   /** Sent as the JSON body. */
   json?: unknown;
+  /** Sent as a multipart body (file uploads). The browser sets the content type and boundary. */
+  form?: FormData;
   /** Overrides the registered getter for this call. */
   getToken?: GetToken;
   /** False for public routes: no token is fetched or sent. */
@@ -47,7 +49,7 @@ function apiBase() {
 type Body = { ok?: boolean; message?: string; errors?: Record<string, string> };
 
 export async function apiFetch<T = { ok: true }>(path: string, init: ApiInit = {}): Promise<T> {
-  const { json, getToken, auth = true, headers, ...rest } = init;
+  const { json, form, getToken, auth = true, headers, ...rest } = init;
   const base = apiBase();
   // Without a base URL the request would hit this site and get its 404 page, which must not read as an API answer.
   if (!base) throw new ApiFailure(0, "Job Rotator is not connected to its API yet. Please try again later.");
@@ -62,7 +64,8 @@ export async function apiFetch<T = { ok: true }>(path: string, init: ApiInit = {
 
   let res: Response;
   try {
-    res = await fetch(`${base}${path}`, { ...rest, headers: out, body: json === undefined ? undefined : JSON.stringify(json) });
+    const body = form ?? (json === undefined ? undefined : JSON.stringify(json));
+    res = await fetch(`${base}${path}`, { ...rest, headers: out, body });
   } catch {
     throw new ApiFailure(0, "We could not reach Job Rotator. Check your connection and try again.");
   }

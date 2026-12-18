@@ -33,6 +33,11 @@ type SectionProps = {
   value: MemberDraft;
   onChange: (patch: Partial<MemberDraft>) => void;
   errors: Record<string, string>;
+  /**
+   * Called with the file itself when proof is picked (or null when removed),
+   * for screens that upload it. The draft keeps only the file's details.
+   */
+  onProofFile?: (credentialId: string, file: File | null) => void;
 };
 
 export function emptyDraft(): MemberDraft {
@@ -56,7 +61,7 @@ export function emptyDraft(): MemberDraft {
   };
 }
 
-export function draftFromMember(m: Member): MemberDraft {
+export function draftFromMember(m: Omit<Member, "placements">): MemberDraft {
   return { ...m, skills: m.skills.map((s) => ({ ...s, years: String(s.years) })) };
 }
 
@@ -381,7 +386,7 @@ function newCredential(kind: CredentialKind, name = ""): Credential {
  * certificate, such as Food Handler or Working at Heights, so the common
  * ones are one tap to add and use the same names employers pick.
  */
-export function CredentialsSection({ value, onChange, errors }: SectionProps) {
+export function CredentialsSection({ value, onChange, errors, onProofFile }: SectionProps) {
   const list = value.credentials;
   const set = (id: string, patch: Partial<Credential>) =>
     onChange({ credentials: list.map((c) => (c.id === id ? { ...c, ...patch, verified: false } : c)) });
@@ -472,7 +477,13 @@ export function CredentialsSection({ value, onChange, errors }: SectionProps) {
                 )}
               </div>
             </div>
-            <ProofUpload credential={c} onChange={(proof) => set(c.id, { proof })} />
+            <ProofUpload
+              credential={c}
+              onChange={(proof, file) => {
+                set(c.id, { proof });
+                onProofFile?.(c.id, file);
+              }}
+            />
           </fieldset>
         );
       })}
@@ -543,7 +554,7 @@ function ProofUpload({
   onChange,
 }: {
   credential: Credential;
-  onChange: (proof: Credential["proof"]) => void;
+  onChange: (proof: Credential["proof"], file: File | null) => void;
 }) {
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
@@ -555,7 +566,7 @@ function ProofUpload({
     if (!PROOF_TYPES.includes(file.type)) return setError("Upload a PDF, JPG or PNG.");
     if (file.size > PROOF_MAX) return setError("That file is over 5 MB. Try a smaller scan or photo.");
     setError("");
-    onChange({ name: file.name, size: file.size, type: file.type, uploadedAt: new Date().toISOString() });
+    onChange({ name: file.name, size: file.size, type: file.type, uploadedAt: new Date().toISOString() }, file);
   }
 
   return (
@@ -586,7 +597,7 @@ function ProofUpload({
             <button type="button" onClick={() => input.current?.click()} className="rounded-lg px-2.5 py-1.5 text-sm font-medium text-ink hover:bg-paper">
               Replace
             </button>
-            <button type="button" onClick={() => onChange(null)} className="rounded-lg px-2.5 py-1.5 text-sm font-medium text-ink-soft hover:bg-paper">
+            <button type="button" onClick={() => onChange(null, null)} className="rounded-lg px-2.5 py-1.5 text-sm font-medium text-ink-soft hover:bg-paper">
               Remove
             </button>
           </span>

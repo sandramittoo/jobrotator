@@ -7,7 +7,7 @@
 import { mutate } from "swr";
 import { apiFetch, type GetToken } from "@/lib/apiClient";
 import type { components } from "@/lib/api-types/api";
-import type { AdminOpeningBody, MemberPatchBody, NewBuyoutBody, NewOpeningBody } from "./remoteTypes";
+import type { AdminOpeningBody, CredentialBody, MemberPatchBody, NewBuyoutBody, NewOpeningBody } from "./remoteTypes";
 
 type S = components["schemas"];
 type Opts = { getToken?: GetToken };
@@ -17,7 +17,7 @@ export function revalidate(...prefixes: string[]) {
   return mutate((key) => typeof key === "string" && prefixes.some((p) => key.startsWith(p)));
 }
 
-async function send(method: "POST" | "PATCH", path: string, json: unknown, opts: Opts | undefined, ...affected: string[]) {
+async function send(method: "POST" | "PATCH" | "DELETE", path: string, json: unknown, opts: Opts | undefined, ...affected: string[]) {
   const res = await apiFetch<Record<string, unknown>>(path, { method, json, getToken: opts?.getToken });
   await revalidate(...affected);
   return res;
@@ -81,4 +81,31 @@ export function markBuyoutPaid(id: string, opts?: Opts) {
 /** Admin: mark a member's degree or certificate as checked (or not). */
 export function verifyCredential(credentialId: string, verified: boolean, opts?: Opts) {
   return send("POST", `/v1/admin/credentials/${credentialId}/verify`, { verified }, opts, "/v1/admin/members", "/v1/me/member");
+}
+
+const CREDENTIALS = ["/v1/me/member", "/v1/me/offers", "/v1/admin/members"];
+
+/** Member: add a degree, diploma, certificate or licence. It starts unchecked. */
+export async function addCredential(input: CredentialBody, opts?: Opts) {
+  return send("POST", "/v1/me/credentials", input, opts, ...CREDENTIALS) as Promise<{ credential: { id: string } }>;
+}
+
+/** Member: remove a credential and its proof file. */
+export function deleteCredential(id: string, opts?: Opts) {
+  return send("DELETE", `/v1/me/credentials/${id}`, undefined, opts, ...CREDENTIALS);
+}
+
+/** Member: upload (or replace) the proof file for a credential: a PDF, JPEG or PNG up to 5 MB. */
+export async function uploadProof(id: string, file: File, opts?: Opts) {
+  const form = new FormData();
+  form.set("file", file, file.name);
+  const res = await apiFetch<Record<string, unknown>>(`/v1/me/credentials/${id}/proof`, { method: "POST", form, getToken: opts?.getToken });
+  await revalidate(...CREDENTIALS);
+  return res;
+}
+
+/** Admin: a link to a member's proof file, valid for five minutes. Each read is recorded. */
+export async function proofUrl(credentialId: string, opts?: Opts) {
+  const res = await apiFetch<{ url: string }>(`/v1/admin/credentials/${credentialId}/proof`, { getToken: opts?.getToken });
+  return res.url;
 }

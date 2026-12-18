@@ -16,8 +16,10 @@ export type ApiCredential = S["Credential"];
 
 export type NewOpeningBody = S["NewOpeningInput"];
 export type AdminOpeningBody = S["AdminOpeningInput"];
-export type MemberPatchBody = S["MemberPatchInput"];
+/** Every field is optional: what is left out stays as it is. */
+export type MemberPatchBody = Partial<S["MemberPatchInput"]>;
 export type NewBuyoutBody = S["NewBuyoutInput"];
+export type CredentialBody = S["CredentialInput"];
 
 export type MemberLine = { openingId: string; title: string; employer: string; place: number; state: S["QueueState"] };
 export type MyMember = { member: ApiMember; lines: MemberLine[] };
@@ -37,7 +39,8 @@ export type Offer = {
 export type BuyoutView = ApiBuyout & { memberName: string; employerName: string };
 
 export type QueueCounts = { waiting: number; offered: number; accepted: number; passed: number };
-export type OpeningSummary = Omit<ApiOpening, "queue">;
+/** An opening without its line. The API leaves out the employer id here too. */
+export type OpeningSummary = Omit<ApiOpening, "queue" | "employerId">;
 export type OpeningWithCounts = { opening: OpeningSummary; counts: QueueCounts };
 export type AdminOpening = OpeningWithCounts & { employerName: string };
 

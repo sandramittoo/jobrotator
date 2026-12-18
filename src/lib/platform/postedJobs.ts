@@ -2,6 +2,9 @@
 
 import { useMemo } from "react";
 import type { Job, JobType } from "@/data/jobs";
+import { remoteEnabled } from "./index";
+import { useJobs } from "./remote";
+import { jobFromApi } from "./remoteViews";
 import { usePlatform } from "./store";
 import type { Opening, PlatformState } from "./types";
 
@@ -28,11 +31,8 @@ export function openingToJob(o: Opening, state: PlatformState): Job {
   };
 }
 
-/**
- * Openings posted through the employer or admin dashboards, as job board
- * listings. They appear the moment they are posted.
- */
-export function usePostedJobs(): Job[] {
+/** Demo: openings posted through the dashboards, from the browser store. */
+function useDemoPostedJobs(): Job[] {
   const state = usePlatform();
   return useMemo(
     () =>
@@ -44,3 +44,16 @@ export function usePostedJobs(): Job[] {
     [state],
   );
 }
+
+/** API: the open posted openings the API lists, salary in dollars. */
+function useApiPostedJobs(): Job[] {
+  const { data } = useJobs();
+  return useMemo(() => (data ?? []).map(jobFromApi), [data]);
+}
+
+/**
+ * Openings posted through the employer or admin dashboards, as job board
+ * listings. They appear the moment they are posted. Picked once per build:
+ * the API when it is on, the demo store otherwise.
+ */
+export const usePostedJobs: () => Job[] = remoteEnabled ? useApiPostedJobs : useDemoPostedJobs;

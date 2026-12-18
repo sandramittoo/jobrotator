@@ -5,7 +5,8 @@ import { cn } from "@/lib/format";
 import { timeAgo } from "@/lib/platform/format";
 import type { Opening, PlatformState } from "@/lib/platform/types";
 
-type Event = { at: string; icon: LucideIcon; tone: string; text: string; detail: string };
+export type ActivityEvent = { at: string; icon: LucideIcon; tone: string; text: string; detail: string };
+type Event = ActivityEvent;
 
 /**
  * What the rotation has been doing: posts, offers, yeses and passes, newest
@@ -51,7 +52,12 @@ export function ActivityFeed({
     });
   }
 
-  const recent = events.sort((a, b) => b.at.localeCompare(a.at)).slice(0, limit);
+  return <ActivityList events={events} limit={limit} />;
+}
+
+/** The feed markup: newest first, `limit` at most. */
+export function ActivityList({ events, limit = 8 }: { events: ActivityEvent[]; limit?: number }) {
+  const recent = [...events].sort((a, b) => b.at.localeCompare(a.at)).slice(0, limit);
 
   if (recent.length === 0) return <p className="text-ink-soft">Nothing yet. Activity shows here as the rotation runs.</p>;
 
@@ -66,7 +72,7 @@ export function ActivityFeed({
           <div className="min-w-0 pt-0.5">
             <p className="text-sm leading-snug font-medium text-fg">{e.text}</p>
             <p className="mt-0.5 truncate text-sm text-mute">
-              {e.detail} · {timeAgo(e.at)}
+              {e.detail ? `${e.detail} · ${timeAgo(e.at)}` : timeAgo(e.at)}
             </p>
           </div>
         </li>

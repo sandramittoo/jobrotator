@@ -76,3 +76,17 @@ describe("apiFetch", () => {
     expect(new Headers(init.headers).get("Authorization")).toBeNull();
   });
 });
+
+describe("apiFetch with a form", () => {
+  it("sends FormData as is, with no JSON content type", async () => {
+    const fetchMock = reply(200, { ok: true });
+    vi.stubGlobal("fetch", fetchMock);
+    const form = new FormData();
+    form.set("file", new Blob(["%PDF-1.4"], { type: "application/pdf" }), "proof.pdf");
+    await apiFetch("/v1/me/credentials/c1/proof", { method: "POST", form, getToken: token });
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(init.body).toBe(form);
+    expect(new Headers(init.headers).get("Content-Type")).toBeNull();
+    expect(new Headers(init.headers).get("Authorization")).toBe("Bearer tok");
+  });
+});

@@ -1,0 +1,137 @@
+/**
+ * Plain conversions between what the API sends and what the screens show.
+ * The API counts money in cents; the screens and forms count dollars, as
+ * the demo store does. Nothing here calls the API.
+ */
+import type { Job } from "@/data/jobs";
+import type { NewOpening } from "./store";
+import type {
+  AdminOpeningBody,
+  ApiCredential,
+  ApiJob,
+  CredentialBody,
+  MemberPatchBody,
+  NewOpeningBody,
+  OpeningSummary,
+  PlacedPerson,
+} from "./remoteTypes";
+import type { Credential, Member, Opening } from "./types";
+
+export const toCents = (dollars: number) => Math.round(dollars * 100);
+export const toDollars = (cents: number) => cents / 100;
+
+type ApiPay = { amount: number; period: NonNullable<Opening["pay"]>["period"] } | null;
+
+export function payFromApi(pay: ApiPay): Opening["pay"] {
+  return pay ? { amount: toDollars(pay.amount), period: pay.period } : null;
+}
+
+function payToApi(pay: Opening["pay"]): ApiPay {
+  return pay ? { amount: toCents(pay.amount), period: pay.period } : null;
+}
+
+/** An opening from the form, as an employer posts it (the API knows whose it is). */
+export function openingToApi(input: NewOpening): NewOpeningBody {
+  const { employerId: _employerId, ...rest } = input;
+  void _employerId;
+  return { ...rest, pay: payToApi(input.pay) };
+}
+
+/** An opening from the form, as the admin posts it for an employer. */
+export function adminOpeningToApi(input: NewOpening): AdminOpeningBody {
+  return { ...input, pay: payToApi(input.pay) };
+}
+
+/** What an opening card shows: the opening without its line, pay in dollars. */
+export type CardOpening = Omit<Opening, "queue" | "employerId">;
+
+export function summaryToCard(s: OpeningSummary): CardOpening {
+  return { ...s, pay: payFromApi(s.pay) };
+}
+
+/** A job board listing from the API, salary in dollars. */
+export function jobFromApi(j: ApiJob): Job {
+  const { salary, ...rest } = j;
+  return {
+    ...rest,
+    salary: salary ? { min: toDollars(salary.minCents), max: toDollars(salary.maxCents), period: salary.period } : undefined,
+  };
+}
+
+/** Someone who has worked for an employer, as the employer may see them: first name only. */
+export type PlacedMember = { memberId: string; firstName: string; roles: string[]; since: string };
+
+/** The employer's placements grouped by person, latest start first. */
+export function peopleFromPlaced(placed: PlacedPerson[]): PlacedMember[] {
+  const byId = new Map<string, PlacedMember>();
+  for (const p of [...placed].sort((a, b) => b.start.localeCompare(a.start))) {
+    const existing = byId.get(p.memberId);
+    if (!existing) byId.set(p.memberId, { memberId: p.memberId, firstName: p.firstName, roles: [p.title], since: p.start });
+    else if (!existing.roles.includes(p.title)) existing.roles.push(p.title);
+  }
+  return [...byId.values()];
+}
+
+type MemberInput = Omit<Member, "id" | "status" | "joined" | "lastPlaced" | "placements">;
+
+/**
+ * The profile editor's fields as a PATCH. Email is the sign-in's and the
+ * plan has its own tab; credentials have their own routes.
+ */
+export function memberPatchFromInput(input: MemberInput): MemberPatchBody {
+  return {
+    name: input.name,
+    phone: input.phone,
+    location: input.location,
+    anyLocation: input.anyLocation,
+    headline: input.headline,
+    about: input.about,
+    skills: input.skills,
+    kinds: input.kinds,
+    hours: input.hours,
+    availableFrom: input.availableFrom,
+    groups: input.groups,
+    referredBy: input.referredBy,
+  };
+}
+
+function credentialBody(c: Credential): CredentialBody {
+  return { kind: c.kind, name: c.name.trim(), issuer: c.issuer.trim(), year: c.year.trim(), expires: c.expires };
+}
+
+function sameDetails(a: ApiCredential, b: Credential) {
+  const x = credentialBody(a);
+  const y = credentialBody(b);
+  return x.kind === y.kind && x.name === y.name && x.issuer === y.issuer && x.year === y.year && x.expires === y.expires;
+}
+
+export type CredentialPlan = {
+  /** Saved credentials to delete. */
+  remove: string[];
+  /** New credentials to add, each with the proof file picked for it, if any. */
+  add: { body: CredentialBody; file: File | undefined }[];
+  /** Proof files for saved credentials that are otherwise unchanged. */
+  upload: { id: string; file: File }[];
+};
+
+/**
+ * What to send to make the saved credentials match the edited list. The API
+ * cannot edit a credential in place, so a changed one is replaced (and, as
+ * any edit does, it goes back to unchecked). `files` holds the proof files
+ * picked in the editor, keyed by credential id.
+ */
+export function credentialPlan(saved: ApiCredential[], draft: Credential[], files: Map<string, File>): CredentialPlan {
+  const plan: CredentialPlan = { remove: [], add: [], upload: [] };
+  const draftIds = new Set(draft.map((c) => c.id));
+  for (const s of saved) if (!draftIds.has(s.id)) plan.remove.push(s.id);
+  for (const c of draft) {
+    const before = saved.find((s) => s.id === c.id);
+    const file = files.get(c.id);
+    if (!before) plan.add.push({ body: credentialBody(c), file });
+    else if (!sameDetails(before, c)) {
+      plan.remove.push(before.id);
+      plan.add.push({ body: credentialBody(c), file });
+    } else if (file) plan.upload.push({ id: c.id, file });
+  }
+  return plan;
+}

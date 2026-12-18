@@ -1,28 +1,57 @@
 "use client";
 
-import { BadgeCheck, Building2, CircleCheck, DollarSign, LogOut, Plus, RefreshCw, Search, Users } from "lucide-react";
-import { useMemo, useState } from "react";
+import { BadgeCheck, Building2, CircleCheck, DollarSign, Megaphone, Plus, RefreshCw, Search, Users } from "lucide-react";
+import { useMemo, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/Button";
+import { FormMessage } from "@/components/ui/FormMessage";
 import { cn } from "@/lib/format";
+import { remoteEnabled } from "@/lib/platform";
 import { shortDate, timeLeft } from "@/lib/platform/format";
 import { getMembership } from "@/lib/platform/membership";
+import {
+  markBuyoutPaid,
+  postOpeningAsAdmin,
+  proofUrl,
+  setOpeningStatusAsAdmin,
+  useAdminBuyouts,
+  useAdminEmployers,
+  useAdminMembers,
+  useAdminOpenings,
+  useAdminOverview,
+  verifyCredential,
+} from "@/lib/platform/remote";
+import { adminOpeningToApi, summaryToCard, toDollars } from "@/lib/platform/remoteViews";
 import { queueCounts } from "@/lib/platform/rotation";
 import { platform } from "@/lib/platform/store";
-import { GROUP_LABELS, type Member, type OpeningStatus, type PlatformState } from "@/lib/platform/types";
-import { ActivityFeed } from "./ActivityFeed";
-import { OpeningCard } from "./OpeningCard";
+import {
+  GROUP_LABELS,
+  type BuyoutStatus,
+  type Employer,
+  type Member,
+  type OpeningStatus,
+  type PlatformState,
+} from "@/lib/platform/types";
+import { ActivityFeed, ActivityList } from "./ActivityFeed";
+import { OpeningCard, OpeningCardView } from "./OpeningCard";
 import { OpeningForm } from "./OpeningForm";
-import { PlatformShell } from "./PlatformShell";
+import { DashboardSkeleton, PlatformShell, RemoteShell, SignOutButton } from "./PlatformShell";
 import { Chip, DashboardHero, EmptyPanel, Panel, PanelTitle, StatTile, Tabs, type HeroFocus } from "./ui";
 
 type Tab = "overview" | "openings" | "members" | "employers" | "buyouts" | "post";
 
 export function AdminDashboard() {
+  // Decided at build time: the API when Clerk is on, the demo store otherwise.
+  if (remoteEnabled)
+    return (
+      <RemoteShell role="admin">
+        <RemoteAdminDashboard />
+      </RemoteShell>
+    );
   return <PlatformShell role="admin">{(state) => <Dashboard state={state} />}</PlatformShell>;
 }
 
+/** Demo: everything comes from the browser store. */
 function Dashboard({ state }: { state: PlatformState }) {
-  const [tab, setTab] = useState<Tab>("overview");
   const members = useMemo(() => new Map(state.members.map((m) => [m.id, m])), [state.members]);
   const employerNames = useMemo(() => new Map(state.employers.map((e) => [e.id, e.name])), [state.employers]);
 
@@ -32,32 +61,157 @@ function Dashboard({ state }: { state: PlatformState }) {
     .filter((m) => m.status !== "paused")
     .reduce((sum, m) => sum + getMembership(m.plan).price, 0);
 
-  function adminFocus(): HeroFocus {
+  function adminFocus(setTab: (tab: Tab) => void): HeroFocus {
     const toPay = state.buyouts.filter((b) => b.status === "accepted");
-    if (toPay.length)
-      return {
-        label: "Needs you",
-        icon: DollarSign,
-        title: `${toPay.length} ${toPay.length === 1 ? "buyout" : "buyouts"} to pay out`,
-        meta: `$${toPay.reduce((n, b) => n + b.amount, 0).toLocaleString("en-CA")} of startup money owed to members`,
-        action: { label: "Open buyouts", onClick: () => setTab("buyouts") },
-      };
+    if (toPay.length) return payOutFocus(toPay.length, toPay.reduce((n, b) => n + b.amount, 0), setTab);
     const empty = open.filter((o) => o.queue.every((e) => e.state !== "waiting" && e.state !== "offered"));
-    if (empty.length)
-      return {
-        label: "Needs you",
-        icon: Users,
-        title: `${empty.length} ${empty.length === 1 ? "opening has" : "openings have"} nobody in line`,
-        meta: "Find members with these skills, or check the requirements.",
-        action: { label: "See openings", onClick: () => setTab("openings") },
-      };
-    return {
-      label: "All moving",
-      icon: CircleCheck,
-      title: `${offers} offers out across ${open.length} openings`,
-      meta: "Nothing needs you right now.",
-    };
+    if (empty.length) return emptyLinesFocus(empty.length, setTab);
+    return allMovingFocus(offers, open.length);
   }
+
+  return (
+    <AdminView
+      stats={{
+        revenue: `$${revenue}`,
+        revenueHint: "sample",
+        members: state.members.length,
+        available: state.members.filter((m) => m.status === "available").length,
+        employers: state.employers.length,
+        rotating: open.length,
+        offers,
+        filled: state.openings.filter((o) => o.status === "filled").length,
+        hired: state.buyouts.filter((b) => b.status === "accepted" || b.status === "paid").length,
+        openings: state.openings.length,
+        toPay: state.buyouts.filter((b) => b.status === "accepted").length,
+      }}
+      focus={adminFocus}
+      rotating={open.map((o) => {
+        const c = queueCounts(o);
+        const offer = o.queue.find((e) => e.state === "offered");
+        return {
+          id: o.id,
+          title: o.title,
+          employer: employerNames.get(o.employerId) ?? "",
+          inLine: c.waiting + c.offered,
+          chip: offer?.respondBy ? (
+            <Chip tone="accent">Answer due {timeLeft(offer.respondBy)}</Chip>
+          ) : (
+            <Chip tone="danger">Line is empty</Chip>
+          ),
+        };
+      })}
+      members={state.members}
+      activity={<ActivityFeed state={state} openings={state.openings} view="admin" limit={11} />}
+      openings={state.openings.map((o) => ({
+        id: o.id,
+        status: o.status,
+        card: <OpeningCard key={o.id} opening={o} members={members} employer={employerNames.get(o.employerId)} view="admin" />,
+      }))}
+      membersTable={
+        <MembersTable members={state.members} onVerify={(m, c, verified) => platform.verifyCredential(m, c, verified)} />
+      }
+      buyouts={
+        <BuyoutsTable
+          rows={state.buyouts.map((b) => ({
+            id: b.id,
+            member: members.get(b.memberId)?.name ?? "Member",
+            employer: employerNames.get(b.employerId) ?? "",
+            role: b.role,
+            amount: b.amount,
+            status: b.status,
+            paidAt: b.paidAt,
+          }))}
+          onPaid={(id) => platform.markBuyoutPaid(id)}
+        />
+      }
+      employers={state.employers.map((e) => ({ ...e, openings: state.openings.filter((o) => o.employerId === e.id).length }))}
+      formEmployers={state.employers}
+      onPost={(input) => {
+        platform.postOpening(input);
+      }}
+    />
+  );
+}
+
+function payOutFocus(count: number, dollars: number, setTab: (tab: Tab) => void): HeroFocus {
+  return {
+    label: "Needs you",
+    icon: DollarSign,
+    title: `${count} ${count === 1 ? "buyout" : "buyouts"} to pay out`,
+    meta: `$${dollars.toLocaleString("en-CA")} of startup money owed to members`,
+    action: { label: "Open buyouts", onClick: () => setTab("buyouts") },
+  };
+}
+
+function emptyLinesFocus(count: number, setTab: (tab: Tab) => void): HeroFocus {
+  return {
+    label: "Needs you",
+    icon: Users,
+    title: `${count} ${count === 1 ? "opening has" : "openings have"} nobody in line`,
+    meta: "Find members with these skills, or check the requirements.",
+    action: { label: "See openings", onClick: () => setTab("openings") },
+  };
+}
+
+function allMovingFocus(offers: number, openings: number): HeroFocus {
+  return {
+    label: "All moving",
+    icon: CircleCheck,
+    title: `${offers} offers out across ${openings} openings`,
+    meta: "Nothing needs you right now.",
+  };
+}
+
+/** Only what the overview reads about each member, so both stores fit. */
+type MemberSummary = Pick<Member, "plan" | "skills">;
+
+type AdminStats = {
+  revenue: string;
+  revenueHint?: string;
+  members: number;
+  available: number;
+  employers: number;
+  rotating: number;
+  offers: number;
+  filled: number;
+  hired: number;
+  openings: number;
+  /** Accepted buyouts waiting to be paid out. */
+  toPay: number;
+};
+
+type EmployerRow = Pick<Employer, "id" | "name" | "contact" | "email" | "location" | "joined"> & { openings: number };
+
+/**
+ * The admin dashboard's layout, whichever store feeds it. The caller works
+ * out the numbers and renders the opening cards and tables.
+ */
+function AdminView({
+  stats,
+  focus,
+  rotating,
+  members,
+  activity,
+  openings,
+  membersTable,
+  buyouts,
+  employers,
+  formEmployers,
+  onPost,
+}: {
+  stats: AdminStats;
+  focus: (setTab: (tab: Tab) => void) => HeroFocus;
+  rotating: { id: string; title: string; employer: string; inLine: number; chip: ReactNode }[];
+  members: MemberSummary[];
+  activity: ReactNode;
+  openings: { id: string; status: OpeningStatus; card: ReactNode }[];
+  membersTable: ReactNode;
+  buyouts: ReactNode;
+  employers: EmployerRow[];
+  formEmployers: Employer[];
+  onPost: (input: Parameters<typeof platform.postOpening>[0]) => void | Promise<unknown>;
+}) {
+  const [tab, setTab] = useState<Tab>("overview");
 
   return (
     <div className="mt-5">
@@ -72,19 +226,16 @@ function Dashboard({ state }: { state: PlatformState }) {
               <Plus aria-hidden className="size-4" />
               Add an opening
             </Button>
-            <Button variant="outline-light" size="sm" onClick={() => platform.signOut()}>
-              <LogOut aria-hidden className="size-4" />
-              Sign out
-            </Button>
+            <SignOutButton />
           </>
         }
-        focus={adminFocus()}
+        focus={focus(setTab)}
         stats={[
-          { label: "Memberships / mo", value: `$${revenue}`, hint: "sample", icon: DollarSign },
-          { label: "Members", value: state.members.length, hint: `${state.members.filter((m) => m.status === "available").length} available`, icon: Users },
-          { label: "Employers", value: state.employers.length, icon: Building2 },
-          { label: "Rotating", value: open.length, hint: `${offers} offers out`, icon: RefreshCw },
-          { label: "Filled", value: state.openings.filter((o) => o.status === "filled").length, hint: `${state.buyouts.filter((b) => b.status === "accepted" || b.status === "paid").length} hired`, icon: CircleCheck },
+          { label: "Memberships / mo", value: stats.revenue, hint: stats.revenueHint, icon: DollarSign },
+          { label: "Members", value: stats.members, hint: `${stats.available} available`, icon: Users },
+          { label: "Employers", value: stats.employers, icon: Building2 },
+          { label: "Rotating", value: stats.rotating, hint: `${stats.offers} offers out`, icon: RefreshCw },
+          { label: "Filled", value: stats.filled, hint: `${stats.hired} hired`, icon: CircleCheck },
         ]}
       />
 
@@ -95,10 +246,10 @@ function Dashboard({ state }: { state: PlatformState }) {
           onChange={setTab}
           tabs={[
             { id: "overview", label: "Overview" },
-            { id: "openings", label: "Openings", count: state.openings.length },
-            { id: "members", label: "Members", count: state.members.length },
-            { id: "employers", label: "Employers", count: state.employers.length },
-            { id: "buyouts", label: "Buyouts", count: state.buyouts.filter((b) => b.status === "accepted").length || undefined },
+            { id: "openings", label: "Openings", count: stats.openings },
+            { id: "members", label: "Members", count: stats.members },
+            { id: "employers", label: "Employers", count: stats.employers },
+            { id: "buyouts", label: "Buyouts", count: stats.toPay || undefined },
             { id: "post", label: "Add an opening" },
           ]}
         />
@@ -120,24 +271,16 @@ function Dashboard({ state }: { state: PlatformState }) {
                     Rotating now
                   </PanelTitle>
                   <ul className="flex flex-col divide-y divide-line">
-                    {open.map((o) => {
-                      const c = queueCounts(o);
-                      const offer = o.queue.find((e) => e.state === "offered");
-                      return (
-                        <li key={o.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-3.5 first:pt-0 last:pb-0">
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate font-medium text-fg">{o.title}</p>
-                            <p className="text-sm text-mute">{employerNames.get(o.employerId)}</p>
-                          </div>
-                          <span className="text-sm text-ink-soft tabular-nums">{c.waiting + c.offered} in line</span>
-                          {offer?.respondBy ? (
-                            <Chip tone="accent">Answer due {timeLeft(offer.respondBy)}</Chip>
-                          ) : (
-                            <Chip tone="danger">Line is empty</Chip>
-                          )}
-                        </li>
-                      );
-                    })}
+                    {rotating.map((o) => (
+                      <li key={o.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-3.5 first:pt-0 last:pb-0">
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate font-medium text-fg">{o.title}</p>
+                          <p className="text-sm text-mute">{o.employer}</p>
+                        </div>
+                        <span className="text-sm text-ink-soft tabular-nums">{o.inLine} in line</span>
+                        {o.chip}
+                      </li>
+                    ))}
                   </ul>
                 </Panel>
                 <Panel>
@@ -148,7 +291,7 @@ function Dashboard({ state }: { state: PlatformState }) {
                       <Bars
                         rows={(["standard", "student", "senior", "volunteer"] as const).map((p) => ({
                           label: getMembership(p).name,
-                          value: state.members.filter((m) => m.plan === p).length,
+                          value: members.filter((m) => m.plan === p).length,
                         }))}
                       />
                     </div>
@@ -156,7 +299,7 @@ function Dashboard({ state }: { state: PlatformState }) {
                       <h3 className="mb-3 text-xs font-semibold tracking-[0.06em] text-mute uppercase">By primary field</h3>
                       <Bars
                         rows={Object.entries(
-                          state.members.reduce<Record<string, number>>((acc, m) => {
+                          members.reduce<Record<string, number>>((acc, m) => {
                             const f = m.skills[0]?.field;
                             if (f) acc[f] = (acc[f] ?? 0) + 1;
                             return acc;
@@ -171,15 +314,15 @@ function Dashboard({ state }: { state: PlatformState }) {
               </div>
               <Panel className="p-5 sm:p-6 lg:sticky lg:top-24">
                 <h2 className="mb-5 font-display text-lg font-bold tracking-[-0.02em]">Recent activity</h2>
-                <ActivityFeed state={state} openings={state.openings} view="admin" limit={11} />
+                {activity}
               </Panel>
             </div>
           </div>
         )}
 
-        {tab === "openings" && <OpeningsList state={state} members={members} employerNames={employerNames} />}
-        {tab === "members" && <MembersTable members={state.members} />}
-        {tab === "buyouts" && <BuyoutsTable state={state} />}
+        {tab === "openings" && <OpeningsList items={openings} />}
+        {tab === "members" && membersTable}
+        {tab === "buyouts" && buyouts}
         {tab === "employers" && (
           <Panel className="overflow-x-auto p-0 sm:p-0">
             <table className="w-full min-w-[40rem] text-left text-sm">
@@ -193,7 +336,7 @@ function Dashboard({ state }: { state: PlatformState }) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
-                {state.employers.map((e) => (
+                {employers.map((e) => (
                   <tr key={e.id}>
                     <th scope="row" className="px-5 py-3.5 font-medium text-fg">
                       {e.name}
@@ -203,9 +346,7 @@ function Dashboard({ state }: { state: PlatformState }) {
                       <span className="block text-xs text-mute">{e.email}</span>
                     </td>
                     <td className="px-5 py-3.5 text-ink-soft">{e.location}</td>
-                    <td className="px-5 py-3.5 text-ink-soft tabular-nums">
-                      {state.openings.filter((o) => o.employerId === e.id).length}
-                    </td>
+                    <td className="px-5 py-3.5 text-ink-soft tabular-nums">{e.openings}</td>
                     <td className="px-5 py-3.5 text-ink-soft">{shortDate(e.joined, true)}</td>
                   </tr>
                 ))}
@@ -221,10 +362,10 @@ function Dashboard({ state }: { state: PlatformState }) {
             </p>
             <OpeningForm
               employer={null}
-              employers={state.employers}
+              employers={formEmployers}
               onCancel={() => setTab("openings")}
-              onSubmit={(input) => {
-                platform.postOpening(input);
+              onSubmit={async (input) => {
+                await onPost(input);
                 setTab("openings");
               }}
             />
@@ -263,17 +404,9 @@ const STATUS_FILTERS: { id: OpeningStatus | "all"; label: string }[] = [
   { id: "closed", label: "Closed" },
 ];
 
-function OpeningsList({
-  state,
-  members,
-  employerNames,
-}: {
-  state: PlatformState;
-  members: Map<string, Member>;
-  employerNames: Map<string, string>;
-}) {
+function OpeningsList({ items }: { items: { id: string; status: OpeningStatus; card: ReactNode }[] }) {
   const [filter, setFilter] = useState<OpeningStatus | "all">("all");
-  const list = state.openings.filter((o) => filter === "all" || o.status === filter);
+  const list = items.filter((o) => filter === "all" || o.status === filter);
   return (
     <div className="flex flex-col gap-3">
       <div role="group" aria-label="Filter by status" className="flex flex-wrap gap-1.5">
@@ -292,19 +425,29 @@ function OpeningsList({
           </button>
         ))}
       </div>
-      {list.length === 0 ? (
-        <EmptyPanel icon={RefreshCw} title="Nothing here" />
-      ) : (
-        list.map((o) => (
-          <OpeningCard key={o.id} opening={o} members={members} employer={employerNames.get(o.employerId)} view="admin" />
-        ))
-      )}
+      {list.length === 0 ? <EmptyPanel icon={RefreshCw} title="Nothing here" /> : list.map((o) => o.card)}
     </div>
   );
 }
 
-function MembersTable({ members }: { members: Member[] }) {
+/** What the members table reads, so both stores fit. */
+type MemberRow = Pick<
+  Member,
+  "id" | "name" | "location" | "anyLocation" | "referredBy" | "skills" | "credentials" | "plan" | "status" | "groups"
+> & { placements: unknown[] };
+
+function MembersTable({
+  members,
+  onVerify,
+  onViewProof,
+}: {
+  members: MemberRow[];
+  onVerify: (memberId: string, credentialId: string, verified: boolean) => void | Promise<unknown>;
+  /** API only: open the stored proof file. */
+  onViewProof?: (credentialId: string) => Promise<void>;
+}) {
   const [q, setQ] = useState("");
+  const [failure, setFailure] = useState("");
   const needle = q.trim().toLowerCase();
   const today = new Date().toLocaleDateString("en-CA");
   const list = members.filter(
@@ -312,6 +455,16 @@ function MembersTable({ members }: { members: Member[] }) {
       !needle ||
       [m.name, m.location, ...m.skills.flatMap((s) => [s.field, s.title]), ...m.credentials.map((c) => c.name)].join(" ").toLowerCase().includes(needle),
   );
+
+  async function run(action: () => void | Promise<unknown>) {
+    setFailure("");
+    try {
+      await action();
+    } catch (e) {
+      setFailure(e instanceof Error ? e.message : "Something went wrong. Please try again.");
+    }
+  }
+
   return (
     <div className="flex flex-col gap-3">
       <label className="flex h-12 items-center gap-3 rounded-xl border border-line bg-paper px-4 focus-within:border-ink">
@@ -325,6 +478,7 @@ function MembersTable({ members }: { members: Member[] }) {
           className="w-full bg-transparent text-base text-fg placeholder:text-mute focus:outline-none"
         />
       </label>
+      {failure && <FormMessage status="error" message={failure} />}
       <Panel className="overflow-x-auto p-0 sm:p-0">
         <table className="w-full min-w-[68rem] text-left text-sm">
           <thead className="border-b border-line text-xs text-mute">
@@ -371,6 +525,18 @@ function MembersTable({ members }: { members: Member[] }) {
                             {c.proof && (
                               <span className="block text-xs text-mute">
                                 Proof: {c.proof.name}
+                                {onViewProof && (
+                                  <>
+                                    {" · "}
+                                    <button
+                                      type="button"
+                                      onClick={() => run(() => onViewProof(c.id))}
+                                      className="font-medium text-ink underline-offset-4 hover:underline"
+                                    >
+                                      View proof
+                                    </button>
+                                  </>
+                                )}
                               </span>
                             )}
                           </span>
@@ -383,7 +549,7 @@ function MembersTable({ members }: { members: Member[] }) {
                               type="button"
                               aria-pressed={c.verified}
                               aria-label={`${c.verified ? "Checked" : "Mark as checked"}: ${c.name} for ${m.name}`}
-                              onClick={() => platform.verifyCredential(m.id, c.id, !c.verified)}
+                              onClick={() => run(() => onVerify(m.id, c.id, !c.verified))}
                               className={cn(
                                 "inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs font-medium transition-colors",
                                 c.verified
@@ -419,11 +585,23 @@ function MembersTable({ members }: { members: Member[] }) {
   );
 }
 
-function BuyoutsTable({ state }: { state: PlatformState }) {
-  const names = new Map(state.members.map((m) => [m.id, m.name]));
-  const employers = new Map(state.employers.map((e) => [e.id, e.name]));
-  const paid = state.buyouts.filter((b) => b.status === "paid").reduce((n, b) => n + b.amount, 0);
-  const owed = state.buyouts.filter((b) => b.status === "accepted").reduce((n, b) => n + b.amount, 0);
+/** A buyout row, amount in dollars. */
+type BuyoutRow = { id: string; member: string; employer: string; role: string; amount: number; status: BuyoutStatus; paidAt: string | null };
+
+function BuyoutsTable({ rows, onPaid }: { rows: BuyoutRow[]; onPaid: (id: string) => void | Promise<unknown> }) {
+  const [failure, setFailure] = useState("");
+  const paid = rows.filter((b) => b.status === "paid").reduce((n, b) => n + b.amount, 0);
+  const owed = rows.filter((b) => b.status === "accepted").reduce((n, b) => n + b.amount, 0);
+
+  async function pay(id: string) {
+    setFailure("");
+    try {
+      await onPaid(id);
+    } catch (e) {
+      setFailure(e instanceof Error ? e.message : "Something went wrong. Please try again.");
+    }
+  }
+
   return (
     <div className="flex flex-col gap-4">
       <div className="grid gap-3 sm:grid-cols-2">
@@ -434,7 +612,8 @@ function BuyoutsTable({ state }: { state: PlatformState }) {
         When an employer buys out a member&apos;s contract to hire them permanently, the buyout is paid to the member as
         startup money for their new job.
       </p>
-      {state.buyouts.length === 0 ? (
+      {failure && <FormMessage status="error" message={failure} />}
+      {rows.length === 0 ? (
         <EmptyPanel icon={DollarSign} title="No buyouts yet" />
       ) : (
         <Panel className="overflow-x-auto p-0 sm:p-0">
@@ -449,13 +628,13 @@ function BuyoutsTable({ state }: { state: PlatformState }) {
               </tr>
             </thead>
             <tbody className="divide-y divide-line">
-              {state.buyouts.map((b) => (
+              {rows.map((b) => (
                 <tr key={b.id}>
                   <th scope="row" className="px-5 py-3.5 font-medium text-fg">
-                    {names.get(b.memberId) ?? "Member"}
+                    {b.member}
                   </th>
                   <td className="px-5 py-3.5 text-ink-soft">
-                    {employers.get(b.employerId)}
+                    {b.employer}
                     <span className="block text-xs text-mute">{b.role}</span>
                   </td>
                   <td className="px-5 py-3.5 font-medium text-fg tabular-nums">${b.amount.toLocaleString("en-CA")}</td>
@@ -467,7 +646,7 @@ function BuyoutsTable({ state }: { state: PlatformState }) {
                   </td>
                   <td className="px-5 py-3.5 text-right">
                     {b.status === "accepted" && (
-                      <Button size="sm" onClick={() => platform.markBuyoutPaid(b.id)}>
+                      <Button size="sm" onClick={() => pay(b.id)}>
                         Mark paid to member
                       </Button>
                     )}
@@ -480,4 +659,141 @@ function BuyoutsTable({ state }: { state: PlatformState }) {
       )}
     </div>
   );
+}
+
+/* ---------- on the API ---------- */
+
+/**
+ * API: every member, employer, opening and buyout, for staff. Admins see
+ * full member details here; each proof file opened is recorded by the API.
+ */
+function RemoteAdminDashboard() {
+  const overview = useAdminOverview();
+  const members = useAdminMembers();
+  const openings = useAdminOpenings();
+  const buyouts = useAdminBuyouts();
+  const employers = useAdminEmployers();
+  const failed = overview.error ?? members.error ?? openings.error ?? buyouts.error ?? employers.error;
+
+  if (!overview.data || !members.data || !openings.data || !buyouts.data || !employers.data) {
+    return failed ? (
+      <div className="mt-8">
+        <FormMessage status="error" message={errorText(failed)} />
+      </div>
+    ) : (
+      <DashboardSkeleton role="admin" />
+    );
+  }
+
+  const all = members.data;
+  const list = openings.data;
+  const sent = buyouts.data;
+  const open = list.filter((o) => o.opening.status === "open");
+  const revenue = all.filter((m) => m.status !== "paused").reduce((sum, m) => sum + getMembership(m.plan).price, 0);
+  const toPay = sent.filter((b) => b.status === "accepted");
+
+  function adminFocus(setTab: (tab: Tab) => void): HeroFocus {
+    if (toPay.length) return payOutFocus(toPay.length, toPay.reduce((n, b) => n + toDollars(b.amount), 0), setTab);
+    const empty = open.filter((o) => o.counts.waiting + o.counts.offered === 0);
+    if (empty.length) return emptyLinesFocus(empty.length, setTab);
+    return allMovingFocus(overview.data!.offersOut, overview.data!.openOpenings);
+  }
+
+  async function viewProof(credentialId: string) {
+    // Opened before the request so the browser does not block it as a pop-up.
+    const tab = window.open("", "_blank");
+    try {
+      const url = await proofUrl(credentialId);
+      if (tab) {
+        tab.opener = null;
+        tab.location.href = url;
+      } else window.location.href = url;
+    } catch (e) {
+      tab?.close();
+      throw e;
+    }
+  }
+
+  return (
+    <>
+      {failed && (
+        <div className="mt-5">
+          <FormMessage status="error" message={errorText(failed)} />
+        </div>
+      )}
+      <AdminView
+        stats={{
+          revenue: `$${revenue}`,
+          revenueHint: "from plan prices",
+          members: all.length,
+          available: overview.data.members.available,
+          employers: employers.data.length,
+          rotating: overview.data.openOpenings,
+          offers: overview.data.offersOut,
+          filled: list.filter((o) => o.opening.status === "filled").length,
+          hired: overview.data.buyouts.accepted + overview.data.buyouts.paid,
+          openings: list.length,
+          toPay: toPay.length,
+        }}
+        focus={adminFocus}
+        rotating={open.map((o) => ({
+          id: o.opening.id,
+          title: o.opening.title,
+          employer: o.employerName,
+          inLine: o.counts.waiting + o.counts.offered,
+          chip:
+            o.counts.offered > 0 ? <Chip tone="accent">Offer out</Chip> : <Chip tone="danger">Line is empty</Chip>,
+        }))}
+        members={all}
+        activity={
+          <ActivityList
+            limit={11}
+            events={overview.data.activity.map((a) => ({ at: a.at, icon: Megaphone, tone: "bg-surface text-ink", text: a.text, detail: "" }))}
+          />
+        }
+        openings={list.map((o) => ({
+          id: o.opening.id,
+          status: o.opening.status,
+          card: (
+            <OpeningCardView
+              key={o.opening.id}
+              opening={summaryToCard(o.opening)}
+              counts={o.counts}
+              employer={o.employerName}
+              line={
+                <p className="rounded-xl bg-surface px-4 py-5 text-ink-soft">
+                  {o.counts.waiting + o.counts.offered} in line, {o.counts.offered} with an offer out, {o.counts.accepted} said yes.
+                </p>
+              }
+              onSetStatus={(status) => setOpeningStatusAsAdmin(o.opening.id, status)}
+            />
+          ),
+        }))}
+        membersTable={
+          <MembersTable members={all} onVerify={(_m, c, verified) => verifyCredential(c, verified)} onViewProof={viewProof} />
+        }
+        buyouts={
+          <BuyoutsTable
+            rows={sent.map((b) => ({
+              id: b.id,
+              member: b.memberName,
+              employer: b.employerName,
+              role: b.role,
+              amount: toDollars(b.amount),
+              status: b.status,
+              paidAt: b.paidAt,
+            }))}
+            onPaid={(id) => markBuyoutPaid(id)}
+          />
+        }
+        employers={employers.data.map((e) => ({ ...e, openings: list.filter((o) => o.employerName === e.name).length }))}
+        formEmployers={employers.data}
+        onPost={(input) => postOpeningAsAdmin(adminOpeningToApi(input))}
+      />
+    </>
+  );
+}
+
+function errorText(e: unknown) {
+  return e instanceof Error && e.message ? e.message : "Something went wrong. Please try again.";
 }

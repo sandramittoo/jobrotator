@@ -10,20 +10,22 @@ import {
   CircleCheck,
   Clock,
   Hourglass,
-  LogOut,
   MapPin,
   PartyPopper,
   Pause,
-
   Sparkles,
   Users,
 } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { Button } from "@/components/ui/Button";
+import { FormMessage } from "@/components/ui/FormMessage";
 import { CategoryIcon } from "@/components/jobs/CategoryIcon";
+import type { Category } from "@/data/jobs";
+import { ApiFailure, apiFetch } from "@/lib/apiClient";
 import { cn } from "@/lib/format";
+import { remoteEnabled } from "@/lib/platform";
 import { dateRange, duration, formatPay, ordinal, shortDate, TIER_LABELS, timeLeft } from "@/lib/platform/format";
 import { getMembership } from "@/lib/platform/membership";
 import { eligibleButForCredentials, matchTier, missingCredentials, placeInLine } from "@/lib/platform/rotation";
@@ -35,8 +37,23 @@ import {
   memberPlanSchema,
   memberSkillsSchema,
 } from "@/lib/platform/schemas";
+import {
+  addCredential,
+  deleteCredential,
+  respondToBuyout,
+  respondToOffer,
+  setMemberStatus,
+  updateMember,
+  uploadProof,
+  useJobs,
+  useMyBuyouts,
+  useMyMember,
+  useMyOffers,
+  type MyMember,
+} from "@/lib/platform/remote";
+import { credentialPlan, memberPatchFromInput, payFromApi, toDollars } from "@/lib/platform/remoteViews";
 import { currentMember, employerName, platform } from "@/lib/platform/store";
-import type { Buyout, Member, Opening, PlatformState } from "@/lib/platform/types";
+import type { BuyoutStatus, Member, MembershipId, MemberStatus, Opening, PlatformState } from "@/lib/platform/types";
 import {
   AvailabilitySection,
   BasicsSection,
@@ -47,19 +64,23 @@ import {
   SkillsSection,
   type MemberDraft,
 } from "./MemberFields";
-import { PlatformShell } from "./PlatformShell";
+import { DashboardSkeleton, PlatformShell, RemoteShell, SignOutButton } from "./PlatformShell";
 import { Chip, DashboardHero, EmptyPanel, initialsOf, type HeroFocus, KindChip, Panel, PanelTitle, StatTile, Tabs } from "./ui";
 
-type Tab = "overview" | "profile" | "record" | "membership";
-
 export function MemberDashboard() {
+  // Decided at build time: the API when Clerk is on, the demo store otherwise.
+  if (remoteEnabled)
+    return (
+      <RemoteShell role="member">
+        <RemoteMemberDashboard />
+      </RemoteShell>
+    );
   return <PlatformShell role="member">{(state) => <Dashboard state={state} />}</PlatformShell>;
 }
 
+/** Demo: everything comes from the browser store. */
 function Dashboard({ state }: { state: PlatformState }) {
   const member = currentMember(state);
-  const params = useSearchParams();
-  const [tab, setTab] = useState<Tab>("overview");
   if (!member) return null;
 
   const open = state.openings.filter((o) => o.status === "open");
@@ -68,7 +89,6 @@ function Dashboard({ state }: { state: PlatformState }) {
     .map((o) => ({ opening: o, place: placeInLine(o, member.id) }))
     .filter((x): x is { opening: Opening; place: number } => x.place !== null && !offers.includes(x.opening))
     .sort((a, b) => a.place - b.place);
-  const references = member.placements.filter((p) => p.reference).length;
   // Buyout offers waiting for an answer, and the latest accepted or paid one.
   const myBuyouts = state.buyouts.filter(
     (b) => b.memberId === member.id && (b.status === "offered" || ((b.status === "accepted" || b.status === "paid") && member.status === "hired")),
@@ -80,13 +100,8 @@ function Dashboard({ state }: { state: PlatformState }) {
         .map((o) => ({ opening: o, missing: missingCredentials(member, o) }))
     : [];
 
-  function jump(id: string, toTab: Tab = "overview") {
-    setTab(toTab);
-    setTimeout(() => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
-  }
-
   // The one thing most worth doing next, shown in the header.
-  function memberFocus(): HeroFocus | null {
+  function memberFocus({ jump, setTab }: FocusTools): HeroFocus | null {
     const buyout = state.buyouts.find((b) => b.memberId === member!.id && b.status === "offered");
     if (buyout)
       return {
@@ -118,14 +133,141 @@ function Dashboard({ state }: { state: PlatformState }) {
         meta: employerName(state, inLine[0].opening.employerId),
         action: { label: "See your lines", onClick: () => jump("line-title") },
       };
-    if (member!.skills.length < 3)
-      return {
-        label: "Open more doors",
-        icon: Sparkles,
-        title: "Add another skill to join more lines",
-        action: { label: "Edit profile", onClick: () => setTab("profile") },
-      };
-    return null;
+    return skillsFocus(member!, setTab);
+  }
+
+  return (
+    <MemberView
+      member={member}
+      offerCount={offers.length}
+      lineCount={inLine.length}
+      focus={memberFocus}
+      availability={
+        <AvailabilitySwitch
+          status={member.status}
+          onSet={(status) => platform.setMemberStatus(member.id, status)}
+          onReturn={() => platform.setMemberStatus(member.id, "available")}
+        />
+      }
+      buyouts={myBuyouts.map((b) => (
+        <BuyoutCard
+          key={b.id}
+          employer={employerName(state, b.employerId)}
+          amount={b.amount}
+          role={b.role}
+          message={b.message}
+          status={b.status}
+          onRespond={(accept) => platform.respondToBuyout(b.id, accept)}
+        />
+      ))}
+      offers={offers.map((o) => (
+        <OfferCard key={o.id} opening={o} member={member} state={state} />
+      ))}
+      lines={inLine.map(({ opening, place }) => (
+        <LineRow key={opening.id} opening={opening} place={place} member={member} state={state} />
+      ))}
+      unlock={(setTab) =>
+        unlock.length > 0 && (
+          <Panel>
+            <PanelTitle>Open more doors</PanelTitle>
+            <ul className="flex flex-col gap-3">
+              {unlock.map(({ opening, missing }) => {
+                const renew = member.credentials.some((c) => missing.some((m) => m.toLowerCase() === c.name.toLowerCase()));
+                return (
+                  <li key={opening.id} className="flex flex-wrap items-center gap-4 rounded-xl bg-surface p-4">
+                    <span className="grid size-10 shrink-0 place-items-center rounded-full bg-accent text-fg">
+                      <KeyRound aria-hidden className="size-4" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="font-medium text-fg">
+                        {renew ? "Renew" : "Get"} {missing.join(" and ")} to join the line for {opening.title}
+                      </p>
+                      <p className="text-sm text-ink-soft">
+                        {employerName(state, opening.employerId)} · {opening.location} · {dateRange(opening.start, opening.end)}
+                      </p>
+                    </div>
+                    <Button size="sm" variant="outline" onClick={() => setTab("profile")}>
+                      {renew ? "Update certificate" : "Add certificate"}
+                    </Button>
+                  </li>
+                );
+              })}
+            </ul>
+          </Panel>
+        )
+      }
+      profile={
+        <ProfileEditor
+          member={member}
+          onSave={(input) => {
+            const { plan: _plan, ...rest } = input as unknown as Member;
+            void _plan;
+            platform.updateMember(member.id, rest);
+          }}
+        />
+      }
+      membership={<Membership member={member} onSave={(plan) => platform.updateMember(member.id, { plan })} />}
+    />
+  );
+}
+
+type Tab = "overview" | "profile" | "record" | "membership";
+
+type FocusTools = { jump: (id: string, toTab?: Tab) => void; setTab: (tab: Tab) => void };
+
+/** The fallback nudge when nothing else needs doing. */
+function skillsFocus(member: { skills: unknown[] }, setTab: (tab: Tab) => void): HeroFocus | null {
+  if (member.skills.length < 3)
+    return {
+      label: "Open more doors",
+      icon: Sparkles,
+      title: "Add another skill to join more lines",
+      action: { label: "Edit profile", onClick: () => setTab("profile") },
+    };
+  return null;
+}
+
+/** What every member screen shows about the member, from either store. */
+type MemberLike = Omit<Member, "id" | "placements" | "email" | "phone" | "lastPlaced"> & {
+  placements: { id: string; title: string; employer: string; start: string; end: string | null; reference: boolean; hired?: boolean }[];
+};
+
+/**
+ * The member dashboard's layout, whichever store feeds it. The caller
+ * renders the offers, lines and buyouts and works out the header focus.
+ */
+function MemberView({
+  member,
+  offerCount,
+  lineCount,
+  focus,
+  availability,
+  buyouts,
+  offers,
+  lines,
+  unlock,
+  profile,
+  membership,
+}: {
+  member: MemberLike;
+  offerCount: number;
+  lineCount: number;
+  focus: (tools: FocusTools) => HeroFocus | null;
+  availability: ReactNode;
+  buyouts: ReactNode[];
+  offers: ReactNode[];
+  lines: ReactNode[];
+  unlock?: (setTab: (tab: Tab) => void) => ReactNode;
+  profile: ReactNode;
+  membership: ReactNode;
+}) {
+  const params = useSearchParams();
+  const [tab, setTab] = useState<Tab>("overview");
+  const references = member.placements.filter((p) => p.reference).length;
+
+  function jump(id: string, toTab: Tab = "overview") {
+    setTab(toTab);
+    setTimeout(() => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
   }
 
   return (
@@ -147,27 +289,22 @@ function Dashboard({ state }: { state: PlatformState }) {
         title={member.name.split(" ")[0]}
         subtitle={
           member.status === "available"
-            ? `You are in line for ${inLine.length} ${inLine.length === 1 ? "opening" : "openings"}${offers.length ? ` and have ${offers.length} ${offers.length === 1 ? "offer" : "offers"} to answer` : ""}. We tell you the moment one is yours.`
+            ? `You are in line for ${lineCount} ${lineCount === 1 ? "opening" : "openings"}${offerCount ? ` and have ${offerCount} ${offerCount === 1 ? "offer" : "offers"} to answer` : ""}. We tell you the moment one is yours.`
             : member.status === "placed"
               ? "You are on a placement, so you are out of the lines until it ends."
               : member.status === "hired"
                 ? "You were hired permanently. You are out of the lines, and welcome back any time."
                 : "You are paused, so nothing is offered to you until you switch back on."
         }
-        actions={
-          <Button variant="outline-light" size="sm" onClick={() => platform.signOut()}>
-            <LogOut aria-hidden className="size-4" />
-            Sign out
-          </Button>
-        }
-        focus={memberFocus()}
+        actions={<SignOutButton />}
+        focus={focus({ jump, setTab })}
         stats={[
-          { label: "Offers to answer", value: offers.length, hint: offers.length ? "answer soon" : undefined, icon: BellRing },
-          { label: "In line for", value: inLine.length, hint: inLine.length === 1 ? "opening" : "openings", icon: Users },
+          { label: "Offers to answer", value: offerCount, hint: offerCount ? "answer soon" : undefined, icon: BellRing },
+          { label: "In line for", value: lineCount, hint: lineCount === 1 ? "opening" : "openings", icon: Users },
           { label: "Placements", value: member.placements.length, hint: `${references} ${references === 1 ? "reference" : "references"}`, icon: Award },
         ]}
       >
-        <AvailabilitySwitch member={member} />
+        {availability}
       </DashboardHero>
 
       <div className="mt-6">
@@ -176,7 +313,7 @@ function Dashboard({ state }: { state: PlatformState }) {
           value={tab}
           onChange={setTab}
           tabs={[
-            { id: "overview", label: "Overview", count: offers.length || undefined },
+            { id: "overview", label: "Overview", count: offerCount || undefined },
             { id: "profile", label: "Profile and skills" },
             { id: "record", label: "My record", count: member.placements.length },
             { id: "membership", label: "Membership" },
@@ -189,70 +326,33 @@ function Dashboard({ state }: { state: PlatformState }) {
           <div className="flex flex-col gap-6">
             <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_21rem]">
             <div className="flex min-w-0 flex-col gap-6">
-            {myBuyouts.map((b) => (
-              <BuyoutCard key={b.id} buyout={b} state={state} />
-            ))}
+            {buyouts}
             {offers.length > 0 && (
               <section aria-labelledby="offers-title">
                 <h2 id="offers-title" className="mb-3 scroll-mt-24 font-display text-2xl font-bold tracking-[-0.03em]">
                   {offers.length === 1 ? "This one is yours to accept" : "These are yours to accept"}
                 </h2>
-                <div className="flex flex-col gap-3">
-                  {offers.map((o) => (
-                    <OfferCard key={o.id} opening={o} member={member} state={state} />
-                  ))}
-                </div>
+                <div className="flex flex-col gap-3">{offers}</div>
               </section>
             )}
 
             <Panel>
               <PanelTitle id="line-title">Your place in line</PanelTitle>
-              {inLine.length === 0 ? (
+              {lines.length === 0 ? (
                 <EmptyPanel icon={Hourglass} title="Nothing in line right now">
                   {member.status === "available"
                     ? "When an opening matches one of your three skills, you join its line automatically."
                     : "You are not available, so you are not in any lines. Switch to available above when you are ready."}
                 </EmptyPanel>
               ) : (
-                <ul className="flex flex-col divide-y divide-line">
-                  {inLine.map(({ opening, place }) => (
-                    <LineRow key={opening.id} opening={opening} place={place} member={member} state={state} />
-                  ))}
-                </ul>
+                <ul className="flex flex-col divide-y divide-line">{lines}</ul>
               )}
               <p className="mt-5 text-sm text-mute">
                 Places are set by skill match, then city, then who has waited longest. Nobody can be moved
                 ahead by hand, and your plan never changes your place.
               </p>
             </Panel>
-            {unlock.length > 0 && (
-              <Panel>
-                <PanelTitle>Open more doors</PanelTitle>
-                <ul className="flex flex-col gap-3">
-                  {unlock.map(({ opening, missing }) => {
-                    const renew = member.credentials.some((c) => missing.some((m) => m.toLowerCase() === c.name.toLowerCase()));
-                    return (
-                      <li key={opening.id} className="flex flex-wrap items-center gap-4 rounded-xl bg-surface p-4">
-                        <span className="grid size-10 shrink-0 place-items-center rounded-full bg-accent text-fg">
-                          <KeyRound aria-hidden className="size-4" />
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <p className="font-medium text-fg">
-                            {renew ? "Renew" : "Get"} {missing.join(" and ")} to join the line for {opening.title}
-                          </p>
-                          <p className="text-sm text-ink-soft">
-                            {employerName(state, opening.employerId)} · {opening.location} · {dateRange(opening.start, opening.end)}
-                          </p>
-                        </div>
-                        <Button size="sm" variant="outline" onClick={() => setTab("profile")}>
-                          {renew ? "Update certificate" : "Add certificate"}
-                        </Button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </Panel>
-            )}
+            {unlock?.(setTab)}
             </div>
             <aside aria-label="Your profile at a glance" className="flex flex-col gap-4 lg:sticky lg:top-24">
               <ProfileCard member={member} onEdit={() => setTab("profile")} />
@@ -261,9 +361,9 @@ function Dashboard({ state }: { state: PlatformState }) {
             </div>
           </div>
         )}
-        {tab === "profile" && <ProfileEditor member={member} />}
+        {tab === "profile" && profile}
         {tab === "record" && <Record member={member} />}
-        {tab === "membership" && <Membership member={member} />}
+        {tab === "membership" && membership}
       </div>
     </div>
   );
@@ -278,7 +378,7 @@ function initials(name: string) {
     .toUpperCase();
 }
 
-function ProfileCard({ member, onEdit }: { member: Member; onEdit: () => void }) {
+function ProfileCard({ member, onEdit }: { member: MemberLike; onEdit: () => void }) {
   const plan = getMembership(member.plan);
   return (
     <div className="overflow-hidden rounded-[1rem] border border-line bg-paper">
@@ -400,20 +500,38 @@ function greeting() {
   return h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
 }
 
-/** Available or paused, right in the header. Placed and hired members see their state instead. */
-function AvailabilitySwitch({ member }: { member: Member }) {
-  if (member.status === "placed" || member.status === "hired") {
+/**
+ * Available or paused, right in the header. Placed and hired members see
+ * their state instead, with a way back when the store allows it (`onReturn`).
+ */
+function AvailabilitySwitch({
+  status,
+  onSet,
+  onReturn,
+}: {
+  status: MemberStatus;
+  onSet: (status: "available" | "paused") => void | Promise<unknown>;
+  onReturn?: () => void;
+}) {
+  const [error, setError] = useState("");
+  async function set(next: "available" | "paused") {
+    setError("");
+    try {
+      await onSet(next);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Something went wrong. Please try again.");
+    }
+  }
+  if (status === "placed" || status === "hired") {
     return (
       <span className="inline-flex items-center gap-2 rounded-full bg-white/15 px-3 py-1.5 text-sm font-medium">
-        {member.status === "placed" ? <Briefcase aria-hidden className="size-4" /> : <PartyPopper aria-hidden className="size-4" />}
-        {member.status === "placed" ? "On a placement" : "Hired permanently"}
-        <button
-          type="button"
-          onClick={() => platform.setMemberStatus(member.id, "available")}
-          className="ml-1 underline underline-offset-4 hover:text-white"
-        >
-          {member.status === "hired" ? "I am looking again" : "I am available again"}
-        </button>
+        {status === "placed" ? <Briefcase aria-hidden className="size-4" /> : <PartyPopper aria-hidden className="size-4" />}
+        {status === "placed" ? "On a placement" : "Hired permanently"}
+        {onReturn && (
+          <button type="button" onClick={onReturn} className="ml-1 underline underline-offset-4 hover:text-white">
+            {status === "hired" ? "I am looking again" : "I am available again"}
+          </button>
+        )}
       </span>
     );
   }
@@ -422,69 +540,146 @@ function AvailabilitySwitch({ member }: { member: Member }) {
     { id: "paused", label: "Paused", icon: Pause },
   ] as const;
   return (
-    <div role="radiogroup" aria-label="Your availability" className="inline-flex rounded-full bg-white/10 p-1 ring-1 ring-white/15">
-      {options.map((o) => {
-        const on = member.status === o.id;
-        return (
-          <button
-            key={o.id}
-            type="button"
-            role="radio"
-            aria-checked={on}
-            onClick={() => platform.setMemberStatus(member.id, o.id)}
-            className={cn(
-              "inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium transition-colors",
-              on ? "bg-paper text-ink" : "text-white/80 hover:text-white",
-            )}
-          >
-            <o.icon aria-hidden className="size-4" />
-            {o.label}
-          </button>
-        );
-      })}
-    </div>
+    <>
+      <div role="radiogroup" aria-label="Your availability" className="inline-flex rounded-full bg-white/10 p-1 ring-1 ring-white/15">
+        {options.map((o) => {
+          const on = status === o.id;
+          return (
+            <button
+              key={o.id}
+              type="button"
+              role="radio"
+              aria-checked={on}
+              onClick={() => set(o.id)}
+              className={cn(
+                "inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium transition-colors",
+                on ? "bg-paper text-ink" : "text-white/80 hover:text-white",
+              )}
+            >
+              <o.icon aria-hidden className="size-4" />
+              {o.label}
+            </button>
+          );
+        })}
+      </div>
+      {error && (
+        <div className="mt-3 max-w-md">
+          <FormMessage status="error" message={error} tone="dark" />
+        </div>
+      )}
+    </>
   );
 }
 
 function OfferCard({ opening, member, state }: { opening: Opening; member: Member; state: PlatformState }) {
   const entry = opening.queue.find((e) => e.memberId === member.id)!;
+  return (
+    <OfferCardView
+      title={opening.title}
+      employer={employerName(state, opening.employerId)}
+      field={opening.field}
+      respondBy={entry.respondBy}
+      tier={entry.tier}
+      when={dateRange(opening.start, opening.end)}
+      howLong={duration(opening.start, opening.end)}
+      where={`${opening.location}, ${opening.workplace.toLowerCase()}`}
+      pay={formatPay(opening.pay)}
+      summary={opening.summary}
+      coverReason={opening.coverReason}
+      requiredCredentials={opening.requiredCredentials}
+      requirements={opening.requirements}
+      onRespond={(accept) => platform.respondToOffer(opening.id, member.id, accept)}
+    />
+  );
+}
+
+/**
+ * An offer to answer, whichever store it came from. Details the store does
+ * not know (field, tier, summary) are simply left out.
+ */
+function OfferCardView({
+  title,
+  employer,
+  field,
+  respondBy,
+  tier,
+  when,
+  howLong,
+  where,
+  pay,
+  summary,
+  coverReason,
+  requiredCredentials,
+  requirements,
+  onRespond,
+}: {
+  title: string;
+  employer: string;
+  field?: Category;
+  respondBy: string | null;
+  tier?: number;
+  when: string;
+  howLong: string;
+  where: string;
+  pay: string;
+  summary?: string;
+  coverReason?: string | null;
+  requiredCredentials: string[];
+  requirements: string[];
+  onRespond: (accept: boolean) => void | Promise<unknown>;
+}) {
   const [confirmPass, setConfirmPass] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function respond(accept: boolean) {
+    setBusy(true);
+    setError("");
+    try {
+      await onRespond(accept);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Something went wrong. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <article className="overflow-hidden rounded-[1rem] border-2 border-accent bg-paper">
       <div className="flex flex-wrap items-center justify-between gap-2 bg-accent-soft px-5 py-3 sm:px-6">
         <p className="flex items-center gap-2 font-medium text-fg">
           <Clock aria-hidden className="size-4 text-accent-deep" />
-          Answer {entry.respondBy ? timeLeft(entry.respondBy) : "soon"}
+          Answer {respondBy ? timeLeft(respondBy) : "soon"}
         </p>
-        <Chip tone="ink">Matched on your {TIER_LABELS[entry.tier].toLowerCase()}</Chip>
+        {tier !== undefined && TIER_LABELS[tier] && <Chip tone="ink">Matched on your {TIER_LABELS[tier].toLowerCase()}</Chip>}
       </div>
       <div className="p-5 sm:p-6">
         <div className="flex items-start gap-4">
           <span className="grid size-12 shrink-0 place-items-center rounded-xl bg-ink text-paper">
-            <CategoryIcon category={opening.field} className="size-5" />
+            {field ? <CategoryIcon category={field} className="size-5" /> : <Briefcase aria-hidden className="size-5" />}
           </span>
           <div className="min-w-0">
-            <h3 className="font-display text-2xl leading-tight font-bold tracking-[-0.03em]">{opening.title}</h3>
-            <p className="mt-1 text-ink-soft">{employerName(state, opening.employerId)}</p>
+            <h3 className="font-display text-2xl leading-tight font-bold tracking-[-0.03em]">{title}</h3>
+            <p className="mt-1 text-ink-soft">{employer}</p>
           </div>
         </div>
         <dl className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <Fact icon={CalendarDays} label="When" value={dateRange(opening.start, opening.end)} />
-          <Fact icon={Hourglass} label="How long" value={duration(opening.start, opening.end)} />
-          <Fact icon={MapPin} label="Where" value={`${opening.location}, ${opening.workplace.toLowerCase()}`} />
-          <Fact icon={Sparkles} label="Pay" value={formatPay(opening.pay)} />
+          <Fact icon={CalendarDays} label="When" value={when} />
+          <Fact icon={Hourglass} label="How long" value={howLong} />
+          <Fact icon={MapPin} label="Where" value={where} />
+          <Fact icon={Sparkles} label="Pay" value={pay} />
         </dl>
-        <p className="mt-5 leading-relaxed text-ink-soft">{opening.summary}</p>
-        {opening.coverReason && (
+        {summary && <p className="mt-5 leading-relaxed text-ink-soft">{summary}</p>}
+        {coverReason && (
           <p className="mt-3 text-sm text-ink-soft">
-            <strong className="font-medium text-fg">Cover for:</strong> {opening.coverReason.toLowerCase()}. The
+            <strong className="font-medium text-fg">Cover for:</strong> {coverReason.toLowerCase()}. The
             regular person keeps their job and returns when this ends.
           </p>
         )}
-        {opening.requiredCredentials.length > 0 && (
+        {requiredCredentials.length > 0 && (
           <p className="mt-4 flex flex-wrap items-center gap-2 text-sm text-ink-soft">
             <span className="font-medium text-fg">Required:</span>
-            {opening.requiredCredentials.map((c) => (
+            {requiredCredentials.map((c) => (
               <Chip key={c} tone="success">
                 <BadgeCheck aria-hidden className="size-3.5" />
                 {c}, you hold it
@@ -492,9 +687,9 @@ function OfferCard({ opening, member, state }: { opening: Opening; member: Membe
             ))}
           </p>
         )}
-        {opening.requirements.length > 0 && (
+        {requirements.length > 0 && (
           <ul className="mt-4 flex flex-wrap gap-2">
-            {opening.requirements.map((r) => (
+            {requirements.map((r) => (
               <li key={r}>
                 <Chip>{r}</Chip>
               </li>
@@ -502,7 +697,7 @@ function OfferCard({ opening, member, state }: { opening: Opening; member: Membe
           </ul>
         )}
         <div className="mt-6 flex flex-col gap-2 sm:flex-row">
-          <Button size="lg" onClick={() => platform.respondToOffer(opening.id, member.id, true)}>
+          <Button size="lg" disabled={busy} onClick={() => respond(true)}>
             <CircleCheck aria-hidden className="size-4" />
             Yes, I will take it
           </Button>
@@ -510,7 +705,7 @@ function OfferCard({ opening, member, state }: { opening: Opening; member: Membe
             <div className="flex flex-col gap-2 rounded-xl bg-surface p-3 sm:flex-row sm:items-center">
               <p className="text-sm text-fg">Pass this to the next person in line?</p>
               <div className="flex gap-2">
-                <Button size="sm" variant="primary" onClick={() => platform.respondToOffer(opening.id, member.id, false)}>
+                <Button size="sm" variant="primary" disabled={busy} onClick={() => respond(false)}>
                   Yes, pass
                 </Button>
                 <Button size="sm" variant="ghost" onClick={() => setConfirmPass(false)}>
@@ -524,6 +719,11 @@ function OfferCard({ opening, member, state }: { opening: Opening; member: Membe
             </Button>
           )}
         </div>
+        {error && (
+          <div className="mt-3">
+            <FormMessage status="error" message={error} />
+          </div>
+        )}
         <p className="mt-3 text-sm text-mute">
           Passing never counts against you. You keep your place for everything else.
         </p>
@@ -546,6 +746,23 @@ function Fact({ icon: Icon, label, value }: { icon: typeof Clock; label: string;
 
 function LineRow({ opening, place, member, state }: { opening: Opening; place: number; member: Member; state: PlatformState }) {
   const tier = matchTier(member, opening) ?? 0;
+  return (
+    <LineRowView
+      place={place}
+      title={opening.title}
+      meta={`${employerName(state, opening.employerId)} · ${opening.location} · ${dateRange(opening.start, opening.end)}`}
+      chips={
+        <>
+          <KindChip kind={opening.kind} />
+          <Chip>{TIER_LABELS[tier]}</Chip>
+          <Chip>{formatPay(opening.pay)}</Chip>
+        </>
+      }
+    />
+  );
+}
+
+function LineRowView({ place, title, meta, chips }: { place: number; title: string; meta: string; chips?: ReactNode }) {
   const ahead = place - 1;
   return (
     <li className="flex flex-wrap items-center gap-4 py-4 first:pt-0 last:pb-0">
@@ -554,15 +771,9 @@ function LineRow({ opening, place, member, state }: { opening: Opening; place: n
         <span className="mt-1 text-xs text-mute">in line</span>
       </div>
       <div className="min-w-0 flex-1">
-        <p className="font-medium text-fg">{opening.title}</p>
-        <p className="mt-0.5 text-sm text-ink-soft">
-          {employerName(state, opening.employerId)} · {opening.location} · {dateRange(opening.start, opening.end)}
-        </p>
-        <p className="mt-1.5 flex flex-wrap gap-1.5">
-          <KindChip kind={opening.kind} />
-          <Chip>{TIER_LABELS[tier]}</Chip>
-          <Chip>{formatPay(opening.pay)}</Chip>
-        </p>
+        <p className="font-medium text-fg">{title}</p>
+        <p className="mt-0.5 text-sm text-ink-soft">{meta}</p>
+        {chips && <p className="mt-1.5 flex flex-wrap gap-1.5">{chips}</p>}
       </div>
       <p className="w-full text-sm text-ink-soft sm:w-auto sm:max-w-[12rem] sm:text-right">
         {ahead === 0 ? "You are next." : `${ahead} ${ahead === 1 ? "person" : "people"} ahead of you`}
@@ -571,10 +782,30 @@ function LineRow({ opening, place, member, state }: { opening: Opening; place: n
   );
 }
 
-function ProfileEditor({ member }: { member: Member }) {
+type ProfileInput = ReturnType<typeof draftToInput>;
+
+/**
+ * The profile form. `onSave` gets the checked input and the proof files
+ * picked in this edit (keyed by credential id). It may return a promise: a
+ * refusal shows its message (and field errors), and when it resolves to the
+ * saved profile the form starts again from it.
+ */
+function ProfileEditor({
+  member,
+  onSave,
+  api = false,
+}: {
+  member: Omit<Member, "placements">;
+  onSave: (input: ProfileInput, draft: MemberDraft, files: Map<string, File>) => void | Promise<Omit<Member, "placements"> | void>;
+  /** On the API: the email is the sign-in's and a phone number is required. */
+  api?: boolean;
+}) {
   const [draft, setDraft] = useState<MemberDraft>(() => draftFromMember(member));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saved, setSaved] = useState(false);
+  const [failure, setFailure] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [files] = useState(() => new Map<string, File>());
   const props = {
     value: draft,
     onChange: (p: Partial<MemberDraft>) => {
@@ -582,10 +813,15 @@ function ProfileEditor({ member }: { member: Member }) {
       setDraft((d) => ({ ...d, ...p }));
     },
     errors,
+    onProofFile: (id: string, file: File | null) => {
+      if (file) files.set(id, file);
+      else files.delete(id);
+    },
   };
 
-  function save(e: FormEvent) {
+  async function save(e: FormEvent) {
     e.preventDefault();
+    if (busy) return;
     const input = draftToInput(draft);
     const found: Record<string, string> = {};
     for (const schema of [memberBasicsSchema, memberSkillsSchema, memberCredentialsSchema, memberAvailabilitySchema]) {
@@ -598,17 +834,28 @@ function ProfileEditor({ member }: { member: Member }) {
       document.querySelector<HTMLElement>(`[data-field="${first}"] input, [data-field="${first}"] select, [data-field="${first}"] button`)?.focus();
       return;
     }
-    const { plan: _plan, ...rest } = input as unknown as Member;
-    void _plan;
-    platform.updateMember(member.id, rest);
-    setSaved(true);
+    setFailure("");
+    setBusy(true);
+    try {
+      const fresh = await onSave(input, draft, files);
+      if (fresh) {
+        files.clear();
+        setDraft(draftFromMember(fresh));
+      }
+      setSaved(true);
+    } catch (err) {
+      if (err instanceof ApiFailure && err.errors) setErrors(err.errors);
+      setFailure(err instanceof Error ? err.message : "Something went wrong. Please try again.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
     <form noValidate onSubmit={save} className="flex flex-col gap-4">
       <Panel>
         <PanelTitle>About you</PanelTitle>
-        <BasicsSection {...props} />
+        <BasicsSection {...props} lockEmail={api} phoneRequired={api} />
       </Panel>
       <Panel>
         <PanelTitle>Your three skills</PanelTitle>
@@ -622,17 +869,20 @@ function ProfileEditor({ member }: { member: Member }) {
         <PanelTitle>When you can work</PanelTitle>
         <AvailabilitySection {...props} />
       </Panel>
+      {failure && <FormMessage status="error" message={failure} />}
       <div className="sticky bottom-4 z-10 flex items-center justify-end gap-3 rounded-full border border-line bg-paper/95 p-2 pl-5 shadow-pop backdrop-blur">
         <p role="status" className="mr-auto text-sm text-ink-soft">
           {saved ? "Saved. Your lines are updated." : "Changes update your place in every line."}
         </p>
-        <Button type="submit">Save profile</Button>
+        <Button type="submit" disabled={busy}>
+          Save profile
+        </Button>
       </div>
     </form>
   );
 }
 
-function Record({ member }: { member: Member }) {
+function Record({ member }: { member: MemberLike }) {
   const months = member.placements.reduce((sum, p) => {
     if (!p.end) return sum;
     return sum + Math.max(0, (Date.parse(p.end) - Date.parse(p.start)) / (30 * 86_400_000));
@@ -672,9 +922,16 @@ function Record({ member }: { member: Member }) {
   );
 }
 
-function Membership({ member }: { member: Member }) {
+function Membership({
+  member,
+  onSave,
+}: {
+  member: Omit<Member, "placements">;
+  onSave: (plan: MembershipId) => void | Promise<unknown>;
+}) {
   const [draft, setDraft] = useState<MemberDraft>(() => draftFromMember(member));
   const [saved, setSaved] = useState(false);
+  const [failure, setFailure] = useState("");
   const plan = getMembership(member.plan);
   return (
     <div className="flex flex-col gap-4">
@@ -701,16 +958,25 @@ function Membership({ member }: { member: Member }) {
           </p>
           <Button
             disabled={draft.plan === member.plan}
-            onClick={() => {
-              if (memberPlanSchema.safeParse(draft).success) {
-                platform.updateMember(member.id, { plan: draft.plan });
+            onClick={async () => {
+              if (!memberPlanSchema.safeParse(draft).success) return;
+              setFailure("");
+              try {
+                await onSave(draft.plan);
                 setSaved(true);
+              } catch (e) {
+                setFailure(e instanceof Error ? e.message : "Something went wrong. Please try again.");
               }
             }}
           >
             Switch to {getMembership(draft.plan).name}
           </Button>
         </div>
+        {failure && (
+          <div className="mt-4">
+            <FormMessage status="error" message={failure} />
+          </div>
+        )}
         <p className="mt-4 text-sm text-mute">
           Billing, receipts and cancelling through Stripe arrive with the backend.{" "}
           <Link href="/#contact" className="underline underline-offset-4">
@@ -722,10 +988,39 @@ function Membership({ member }: { member: Member }) {
   );
 }
 
-function BuyoutCard({ buyout, state }: { buyout: Buyout; state: PlatformState }) {
-  const employer = employerName(state, buyout.employerId);
-  const amount = `$${buyout.amount.toLocaleString("en-CA")}`;
-  if (buyout.status !== "offered") {
+/** A buyout offer to answer, or the news that it was accepted. `amount` is in dollars. */
+function BuyoutCard({
+  employer,
+  amount: dollars,
+  role,
+  message,
+  status,
+  onRespond,
+}: {
+  employer: string;
+  amount: number;
+  role: string;
+  message: string;
+  status: BuyoutStatus;
+  onRespond: (accept: boolean) => void | Promise<unknown>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const amount = `$${dollars.toLocaleString("en-CA")}`;
+
+  async function respond(accept: boolean) {
+    setBusy(true);
+    setError("");
+    try {
+      await onRespond(accept);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Something went wrong. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (status !== "offered") {
     return (
       <div className="on-ink flex items-start gap-4 rounded-[1rem] bg-ink p-6 text-paper">
         <span className="grid size-12 shrink-0 place-items-center rounded-xl bg-white/15">
@@ -736,7 +1031,7 @@ function BuyoutCard({ buyout, state }: { buyout: Buyout; state: PlatformState })
             You were hired permanently by {employer}.
           </p>
           <p className="mt-1 text-white/80">
-            {buyout.status === "paid"
+            {status === "paid"
               ? `Your ${amount} startup money has been paid to you. Go and get set for your new job.`
               : `Your ${amount} startup money is on its way, for your outfit, travel and lunches in your first weeks.`}
           </p>
@@ -757,8 +1052,8 @@ function BuyoutCard({ buyout, state }: { buyout: Buyout; state: PlatformState })
         <h3 className="font-display text-2xl leading-tight font-bold tracking-[-0.03em]">
           {employer} wants to hire you permanently
         </h3>
-        <p className="mt-1 text-ink-soft">As {buyout.role}</p>
-        {buyout.message && <p className="mt-4 rounded-xl bg-surface px-4 py-3 text-fg">&ldquo;{buyout.message}&rdquo;</p>}
+        <p className="mt-1 text-ink-soft">As {role}</p>
+        {message && <p className="mt-4 rounded-xl bg-surface px-4 py-3 text-fg">&ldquo;{message}&rdquo;</p>}
         <div className="mt-5 flex flex-wrap items-center gap-4 rounded-xl border border-line p-4">
           <span className="font-display text-3xl font-bold tracking-[-0.04em] text-ink tabular-nums">{amount}</span>
           <span className="max-w-sm text-sm text-ink-soft">
@@ -767,16 +1062,183 @@ function BuyoutCard({ buyout, state }: { buyout: Buyout; state: PlatformState })
           </span>
         </div>
         <div className="mt-6 flex flex-col gap-2 sm:flex-row">
-          <Button size="lg" onClick={() => platform.respondToBuyout(buyout.id, true)}>
+          <Button size="lg" disabled={busy} onClick={() => respond(true)}>
             <CircleCheck aria-hidden className="size-4" />
             Accept the permanent job
           </Button>
-          <Button size="lg" variant="outline" onClick={() => platform.respondToBuyout(buyout.id, false)}>
+          <Button size="lg" variant="outline" disabled={busy} onClick={() => respond(false)}>
             Stay in the rotation
           </Button>
         </div>
+        {error && (
+          <div className="mt-3">
+            <FormMessage status="error" message={error} />
+          </div>
+        )}
         <p className="mt-3 text-sm text-mute">Saying no keeps your place in every line.</p>
       </div>
     </article>
   );
+}
+
+/* ---------- on the API ---------- */
+
+/** The " (required)" the job board adds to required certificates. */
+const REQUIRED = " (required)";
+
+/**
+ * API: the signed-in member's profile, lines, offers and buyouts. An offer
+ * says what the opening is; the job board listing (for posted openings)
+ * fills in the field, workplace and summary when it is there.
+ */
+function RemoteMemberDashboard() {
+  const mine = useMyMember();
+  const offers = useMyOffers();
+  const buyouts = useMyBuyouts();
+  const jobs = useJobs();
+  const failed = mine.error ?? offers.error ?? buyouts.error;
+
+  if (!mine.data) {
+    return failed ? (
+      <div className="mt-8">
+        <FormMessage status="error" message={errorText(failed)} />
+      </div>
+    ) : (
+      <DashboardSkeleton role="member" />
+    );
+  }
+
+  const { member, lines } = mine.data;
+  const myOffers = offers.data ?? [];
+  const allBuyouts = buyouts.data ?? [];
+  const jobById = new Map((jobs.data ?? []).map((j) => [j.id, j]));
+  // Lines come nearest first; offers show on their own.
+  const inLine = lines.filter((l) => l.state === "waiting");
+  const shownBuyouts = allBuyouts.filter(
+    (b) => b.status === "offered" || ((b.status === "accepted" || b.status === "paid") && member.status === "hired"),
+  );
+  const tierFor = (category: Category | undefined) => {
+    const i = category ? member.skills.findIndex((s) => s.field === category) : -1;
+    return i >= 0 ? i : undefined;
+  };
+
+  function focus({ jump, setTab }: FocusTools): HeroFocus | null {
+    const buyout = allBuyouts.find((b) => b.status === "offered");
+    if (buyout)
+      return {
+        label: "Next step",
+        icon: PartyPopper,
+        title: `${buyout.employerName} wants to hire you permanently`,
+        meta: `$${toDollars(buyout.amount).toLocaleString("en-CA")} startup money if you say yes`,
+        action: { label: "Review the offer", onClick: () => jump("buyout-offer") },
+      };
+    // The API sends offers soonest deadline first.
+    const soonest = myOffers[0];
+    if (soonest)
+      return {
+        label: "Next step",
+        icon: BellRing,
+        title: `Answer the ${soonest.title} offer`,
+        meta: `${soonest.employer} · answer ${timeLeft(soonest.respondBy)}`,
+        action: { label: "Answer now", onClick: () => jump("offers-title") },
+      };
+    if (inLine[0])
+      return {
+        label: "Closest to your turn",
+        icon: Users,
+        title: `You are ${ordinal(inLine[0].place)} in line for ${inLine[0].title}`,
+        meta: inLine[0].employer,
+        action: { label: "See your lines", onClick: () => jump("line-title") },
+      };
+    return skillsFocus(member, setTab);
+  }
+
+  async function saveProfile(input: ProfileInput, draft: MemberDraft, files: Map<string, File>) {
+    await updateMember(memberPatchFromInput(input as Parameters<typeof memberPatchFromInput>[0]));
+    const plan = credentialPlan(member.credentials, draft.credentials, files);
+    for (const id of plan.remove) await deleteCredential(id);
+    for (const { body, file } of plan.add) {
+      const added = await addCredential(body);
+      if (file) await uploadProof(added.credential.id, file);
+    }
+    for (const { id, file } of plan.upload) await uploadProof(id, file);
+    // Start the form again from what the API saved, so new credentials carry their real ids.
+    return (await apiFetch<MyMember>("/v1/me/member")).member;
+  }
+
+  return (
+    <>
+      {failed && (
+        <div className="mt-5">
+          <FormMessage status="error" message={errorText(failed)} />
+        </div>
+      )}
+      <MemberView
+        member={member}
+        offerCount={myOffers.length}
+        lineCount={inLine.length}
+        focus={focus}
+        availability={<AvailabilitySwitch status={member.status} onSet={(status) => setMemberStatus(status)} />}
+        buyouts={shownBuyouts.map((b) => (
+          <BuyoutCard
+            key={b.id}
+            employer={b.employerName}
+            amount={toDollars(b.amount)}
+            role={b.role}
+            message={b.message}
+            status={b.status}
+            onRespond={(accept) => respondToBuyout(b.id, accept)}
+          />
+        ))}
+        offers={myOffers.map((o) => {
+          const job = jobById.get(o.openingId);
+          const required = job?.requirements.filter((r) => r.endsWith(REQUIRED)) ?? [];
+          return (
+            <OfferCardView
+              key={o.openingId}
+              title={o.title}
+              employer={o.employer}
+              field={job?.category}
+              respondBy={o.respondBy}
+              tier={tierFor(job?.category)}
+              when={dateRange(o.start, o.end)}
+              howLong={duration(o.start, o.end)}
+              where={job ? `${o.location}, ${job.workplace.toLowerCase()}` : o.location}
+              pay={formatPay(payFromApi(o.pay))}
+              summary={job?.summary}
+              requiredCredentials={required.map((r) => r.slice(0, -REQUIRED.length))}
+              requirements={job?.requirements.filter((r) => !r.endsWith(REQUIRED)) ?? []}
+              onRespond={(accept) => respondToOffer(o.openingId, accept)}
+            />
+          );
+        })}
+        lines={inLine.map((l) => {
+          const job = jobById.get(l.openingId);
+          const tier = tierFor(job?.category);
+          return (
+            <LineRowView
+              key={l.openingId}
+              place={l.place}
+              title={l.title}
+              meta={job ? `${l.employer} · ${job.location}` : l.employer}
+              chips={
+                job && (
+                  <>
+                    {tier !== undefined && <Chip>{TIER_LABELS[tier]}</Chip>}
+                    {job.salary && <Chip>{formatPay(payFromApi({ amount: job.salary.minCents, period: job.salary.period }))}</Chip>}
+                  </>
+                )
+              }
+            />
+          );
+        })}
+        profile={<ProfileEditor member={member} onSave={saveProfile} api />}
+        membership={<Membership member={member} onSave={(plan) => updateMember({ plan })} />}
+      />
+    </>
+  );
+}
+
+function errorText(e: unknown) {
+  return e instanceof Error && e.message ? e.message : "Something went wrong. Please try again.";
 }

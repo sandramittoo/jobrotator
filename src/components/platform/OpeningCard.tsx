@@ -1,18 +1,20 @@
 "use client";
 
 import { BadgeCheck, ChevronDown, Pause, Play, X } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { CategoryIcon } from "@/components/jobs/CategoryIcon";
 import { Button } from "@/components/ui/Button";
+import { FormMessage } from "@/components/ui/FormMessage";
 import { cn } from "@/lib/format";
 import { dateRange, duration, formatPay, timeAgo } from "@/lib/platform/format";
 import { queueCounts } from "@/lib/platform/rotation";
+import type { CardOpening } from "@/lib/platform/remoteViews";
 import { platform } from "@/lib/platform/store";
-import type { Member, Opening } from "@/lib/platform/types";
+import type { Member, Opening, OpeningStatus } from "@/lib/platform/types";
 import { RotationLine } from "./RotationLine";
 import { Chip, KindChip, OpeningStatusChip } from "./ui";
 
-/** One opening with its rotation line, for the employer and admin dashboards. */
+/** One opening with its rotation line, for the employer and admin dashboards (demo store). */
 export function OpeningCard({
   opening,
   members,
@@ -26,9 +28,54 @@ export function OpeningCard({
   view: "employer" | "admin";
   defaultOpen?: boolean;
 }) {
+  return (
+    <OpeningCardView
+      opening={opening}
+      counts={queueCounts(opening)}
+      employer={employer}
+      defaultOpen={defaultOpen}
+      line={<RotationLine opening={opening} members={members} view={view} />}
+      onSetStatus={(status) => platform.setOpeningStatus(opening.id, status)}
+    />
+  );
+}
+
+/**
+ * The card itself, whichever store the opening came from: its details, the
+ * line (rendered by the caller, only once the card is opened) and the pause,
+ * resume and close buttons. A failed change shows its message under them.
+ */
+export function OpeningCardView({
+  opening,
+  counts,
+  employer,
+  defaultOpen = false,
+  line,
+  onSetStatus,
+}: {
+  opening: CardOpening;
+  counts: { waiting: number; offered: number; accepted: number };
+  employer?: string;
+  defaultOpen?: boolean;
+  line: ReactNode;
+  onSetStatus: (status: OpeningStatus) => void | Promise<unknown>;
+}) {
   const [open, setOpen] = useState(defaultOpen);
-  const counts = queueCounts(opening);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
   const panelId = `opening-${opening.id}`;
+
+  async function change(status: OpeningStatus) {
+    setBusy(true);
+    setError("");
+    try {
+      await onSetStatus(status);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Something went wrong. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   return (
     <article className={cn("rounded-[1rem] border bg-paper transition-colors", open ? "border-line-strong" : "border-line")}>
@@ -84,16 +131,16 @@ export function OpeningCard({
         <div id={panelId} className="animate-rise border-t border-line px-5 pt-5 pb-6 sm:px-6">
           <p className="mb-5 leading-relaxed text-ink-soft">{opening.summary}</p>
           <h3 className="mb-3 font-medium text-fg">The rotation</h3>
-          <RotationLine opening={opening} members={members} view={view} />
+          {line}
           <div className="mt-6 flex flex-wrap gap-2 border-t border-line pt-5">
             {opening.status === "open" && (
-              <Button size="sm" variant="outline" onClick={() => platform.setOpeningStatus(opening.id, "paused")}>
+              <Button size="sm" variant="outline" disabled={busy} onClick={() => change("paused")}>
                 <Pause aria-hidden className="size-3.5" />
                 Pause offers
               </Button>
             )}
             {opening.status === "paused" && (
-              <Button size="sm" onClick={() => platform.setOpeningStatus(opening.id, "open")}>
+              <Button size="sm" disabled={busy} onClick={() => change("open")}>
                 <Play aria-hidden className="size-3.5" />
                 Resume offers
               </Button>
@@ -102,9 +149,9 @@ export function OpeningCard({
               <Button
                 size="sm"
                 variant="ghost"
+                disabled={busy}
                 onClick={() => {
-                  if (window.confirm(`Close "${opening.title}"? Anyone in line is released.`))
-                    platform.setOpeningStatus(opening.id, "closed");
+                  if (window.confirm(`Close "${opening.title}"? Anyone in line is released.`)) change("closed");
                 }}
               >
                 <X aria-hidden className="size-3.5" />
@@ -112,6 +159,11 @@ export function OpeningCard({
               </Button>
             )}
           </div>
+          {error && (
+            <div className="mt-3">
+              <FormMessage status="error" message={error} />
+            </div>
+          )}
         </div>
       )}
     </article>

@@ -1,23 +1,46 @@
 "use client";
 
-import { BellRing, Briefcase, CircleCheck, Handshake, LogOut, Mail, Plus, RefreshCw, Siren, Users } from "lucide-react";
+import { BellRing, Briefcase, CircleCheck, Handshake, Mail, Megaphone, Plus, RefreshCw, Siren, Users } from "lucide-react";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/Button";
+import { FormMessage } from "@/components/ui/FormMessage";
+import { Skeleton } from "@/components/ui/Skeleton";
+import { remoteEnabled } from "@/lib/platform";
+import {
+  offerBuyout,
+  postOpening,
+  setOpeningStatus,
+  useMyBuyouts,
+  useMyEmployer,
+  useMyOpenings,
+  useOpeningLine,
+  usePlaced,
+  type OpeningWithCounts,
+} from "@/lib/platform/remote";
+import { openingToApi, peopleFromPlaced, summaryToCard, toCents, toDollars } from "@/lib/platform/remoteViews";
 import { queueCounts } from "@/lib/platform/rotation";
-import { currentEmployer, platform } from "@/lib/platform/store";
-import type { Member, Opening, PlatformState } from "@/lib/platform/types";
+import { currentEmployer, platform, type NewOpening } from "@/lib/platform/store";
+import type { BuyoutStatus, Employer, Member, OpeningStatus, PlatformState } from "@/lib/platform/types";
 import { shortDate, timeLeft } from "@/lib/platform/format";
-import { ActivityFeed } from "./ActivityFeed";
-import { BuyoutControl } from "./BuyoutControl";
-import { OpeningCard } from "./OpeningCard";
+import { ActivityFeed, ActivityList, type ActivityEvent } from "./ActivityFeed";
+import { BuyoutControl, BuyoutControlView, cleanRole } from "./BuyoutControl";
+import { OpeningCard, OpeningCardView } from "./OpeningCard";
 import { OpeningForm } from "./OpeningForm";
-import { PlatformShell } from "./PlatformShell";
+import { DashboardSkeleton, PlatformShell, RemoteShell, SignOutButton } from "./PlatformShell";
+import { RotationLineView, type LineRow } from "./RotationLine";
 import { Chip, DashboardHero, EmptyPanel, initialsOf, Panel, PanelTitle, Tabs, type HeroFocus } from "./ui";
 
 type Tab = "openings" | "people" | "post";
 
 export function EmployerDashboard() {
+  // Decided at build time: the API when Clerk is on, the demo store otherwise.
+  if (remoteEnabled)
+    return (
+      <RemoteShell role="employer">
+        <RemoteEmployerDashboard />
+      </RemoteShell>
+    );
   return (
     <PlatformShell role="employer">
       {(state) => <Dashboard state={state} />}
@@ -25,11 +48,9 @@ export function EmployerDashboard() {
   );
 }
 
+/** Demo: everything comes from the browser store. */
 function Dashboard({ state }: { state: PlatformState }) {
   const employer = currentEmployer(state);
-  const [tab, setTab] = useState<Tab>("openings");
-  const [justPosted, setJustPosted] = useState<string | null>(null);
-  const [coverToday, setCoverToday] = useState(false);
   const members = useMemo(() => new Map(state.members.map((m) => [m.id, m])), [state.members]);
   if (!employer) return null;
 
@@ -47,18 +68,86 @@ function Dashboard({ state }: { state: PlatformState }) {
     { line: 0, offers: 0 },
   );
 
+  // The offer closest to its deadline.
+  const waiting = live
+    .flatMap((o) => o.queue.map((e, i) => ({ o, e, n: i + 1 })))
+    .filter((x) => x.e.state === "offered" && x.e.respondBy)
+    .sort((a, b) => a.e.respondBy!.localeCompare(b.e.respondBy!))[0];
+
+  return (
+    <EmployerView
+      employer={employer}
+      stats={{
+        rotating: live.filter((o) => o.status === "open").length,
+        line: totals.line,
+        offers: totals.offers,
+        filled: past.filter((o) => o.status === "filled").length,
+        hired: hiredCount,
+        openings: mine.length,
+        people: people.length,
+      }}
+      waiting={
+        waiting
+          ? {
+              title: `${waiting.o.title}: offer out to candidate ${waiting.n}`,
+              meta: `If they pass or do not answer ${timeLeft(waiting.e.respondBy!)}, it moves to the next person.`,
+            }
+          : null
+      }
+      openings={(justPosted) => ({
+        live: live.map((o) => (
+          <OpeningCard key={o.id} opening={o} members={members} view="employer" defaultOpen={o.id === justPosted} />
+        )),
+        past: past.map((o) => <OpeningCard key={o.id} opening={o} members={members} view="employer" />),
+      })}
+      people={<PeopleList employerId={employer.id} employerName={employer.name} people={people} />}
+      buyouts={myBuyouts.map((b) => ({ id: b.id, name: members.get(b.memberId)?.name ?? "Member", role: b.role, amount: b.amount, status: b.status }))}
+      activity={<ActivityFeed state={state} openings={mine} view="employer" limit={7} />}
+      onPost={(input) => platform.postOpening(input).id}
+    />
+  );
+}
+
+type EmployerStats = { rotating: number; line: number; offers: number; filled: number; hired: number; openings: number; people: number };
+
+/**
+ * The hiring dashboard's layout, whichever store feeds it. The caller works
+ * out the numbers and renders the opening cards, people and activity;
+ * `onPost` saves a new opening and gives back its id (or throws).
+ */
+function EmployerView({
+  employer,
+  stats,
+  waiting,
+  openings,
+  people,
+  buyouts,
+  activity,
+  onPost,
+}: {
+  employer: Employer;
+  stats: EmployerStats;
+  waiting: { title: string; meta: string } | null;
+  openings: (justPosted: string | null) => { live: ReactNode[]; past: ReactNode[] };
+  people: ReactNode;
+  /** Amounts in dollars. */
+  buyouts: { id: string; name: string; role: string; amount: number; status: BuyoutStatus }[];
+  activity: ReactNode;
+  onPost: (input: NewOpening) => string | Promise<string>;
+}) {
+  const [tab, setTab] = useState<Tab>("openings");
+  const [justPosted, setJustPosted] = useState<string | null>(null);
+  const [coverToday, setCoverToday] = useState(false);
+  const cards = openings(justPosted);
+
   // The offer closest to its deadline, or the same-day cover shortcut.
   function employerFocus(): HeroFocus {
-    const waiting = live
-      .flatMap((o) => o.queue.map((e, i) => ({ o, e, n: i + 1 })))
-      .filter((x) => x.e.state === "offered" && x.e.respondBy)
-      .sort((a, b) => a.e.respondBy!.localeCompare(b.e.respondBy!))[0];
     if (waiting)
       return {
         label: "Waiting on an answer",
         icon: BellRing,
-        title: `${waiting.o.title}: offer out to candidate ${waiting.n}`,
-        meta: `If they pass or do not answer ${timeLeft(waiting.e.respondBy!)}, it moves to the next person.`,
+        title: waiting.title,
+        meta: waiting.meta,
         action: { label: "See your openings", onClick: () => setTab("openings") },
       };
     return {
@@ -70,9 +159,10 @@ function Dashboard({ state }: { state: PlatformState }) {
     };
   }
 
-  function posted(o: Opening) {
+  async function post(input: NewOpening) {
+    const id = await onPost(input);
     setCoverToday(false);
-    setJustPosted(o.id);
+    setJustPosted(id);
     setTab("openings");
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -97,18 +187,15 @@ function Dashboard({ state }: { state: PlatformState }) {
               <Plus aria-hidden className="size-4" />
               Post an opening
             </Button>
-            <Button variant="outline-light" size="sm" onClick={() => platform.signOut()}>
-              <LogOut aria-hidden className="size-4" />
-              Sign out
-            </Button>
+            <SignOutButton />
           </>
         }
         focus={employerFocus()}
         stats={[
-          { label: "Rotating now", value: live.filter((o) => o.status === "open").length, icon: RefreshCw },
-          { label: "People in line", value: totals.line, icon: Users },
-          { label: "Offers out", value: totals.offers, hint: totals.offers ? "waiting" : undefined, icon: BellRing },
-          { label: "Filled", value: past.filter((o) => o.status === "filled").length, hint: hiredCount ? `${hiredCount} hired` : undefined, icon: CircleCheck },
+          { label: "Rotating now", value: stats.rotating, icon: RefreshCw },
+          { label: "People in line", value: stats.line, icon: Users },
+          { label: "Offers out", value: stats.offers, hint: stats.offers ? "waiting" : undefined, icon: BellRing },
+          { label: "Filled", value: stats.filled, hint: stats.hired ? `${stats.hired} hired` : undefined, icon: CircleCheck },
         ]}
       />
 
@@ -118,8 +205,8 @@ function Dashboard({ state }: { state: PlatformState }) {
           value={tab}
           onChange={setTab}
           tabs={[
-            { id: "openings", label: "Openings", count: mine.length },
-            { id: "people", label: "Your people", count: people.length },
+            { id: "openings", label: "Openings", count: stats.openings },
+            { id: "people", label: "Your people", count: stats.people },
             { id: "post", label: "Post an opening" },
           ]}
         />
@@ -128,7 +215,7 @@ function Dashboard({ state }: { state: PlatformState }) {
       <div className="mt-6 grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
         <div key={tab} className="content-in min-w-0">
         {tab === "people" ? (
-          <PeopleList employerId={employer.id} employerName={employer.name} people={people} />
+          people
         ) : tab === "openings" ? (
           <div className="flex flex-col gap-3">
             {justPosted && (
@@ -143,21 +230,17 @@ function Dashboard({ state }: { state: PlatformState }) {
                 </span>
               </p>
             )}
-            {mine.length === 0 ? (
+            {stats.openings === 0 ? (
               <EmptyPanel icon={Briefcase} title="No openings yet">
                 Post your first opening and it is offered to the best-matched person straight away.
               </EmptyPanel>
             ) : (
               <>
-                {live.map((o) => (
-                  <OpeningCard key={o.id} opening={o} members={members} view="employer" defaultOpen={o.id === justPosted} />
-                ))}
-                {past.length > 0 && (
+                {cards.live}
+                {cards.past.length > 0 && (
                   <>
                     <h2 className="mt-6 mb-1 font-display text-xl font-bold tracking-[-0.03em]">Filled and closed</h2>
-                    {past.map((o) => (
-                      <OpeningCard key={o.id} opening={o} members={members} view="employer" />
-                    ))}
+                    {cards.past}
                   </>
                 )}
               </>
@@ -171,7 +254,7 @@ function Dashboard({ state }: { state: PlatformState }) {
               employer={employer}
               coverToday={coverToday}
               onCancel={() => setTab("openings")}
-              onSubmit={(input) => posted(platform.postOpening(input))}
+              onSubmit={post}
             />
           </Panel>
         )}
@@ -207,12 +290,12 @@ function Dashboard({ state }: { state: PlatformState }) {
               <Handshake aria-hidden className="size-4" />
               Request a buyout
             </Button>
-            {myBuyouts.length > 0 && (
+            {buyouts.length > 0 && (
               <ul className="mt-4 flex flex-col gap-2">
-                {myBuyouts.map((b) => (
+                {buyouts.map((b) => (
                   <li key={b.id} className="flex items-center justify-between gap-3 rounded-xl bg-surface px-3 py-2.5 text-sm">
                     <span className="min-w-0">
-                      <span className="block truncate font-medium text-fg">{members.get(b.memberId)?.name ?? "Member"}</span>
+                      <span className="block truncate font-medium text-fg">{b.name}</span>
                       <span className="block text-mute">
                         {b.role} · ${b.amount.toLocaleString("en-CA")}
                       </span>
@@ -227,7 +310,7 @@ function Dashboard({ state }: { state: PlatformState }) {
           </Panel>
           <Panel className="p-5 sm:p-6">
             <h2 className="mb-5 font-display text-lg font-bold tracking-[-0.02em]">Recent activity</h2>
-            <ActivityFeed state={state} openings={mine} view="employer" limit={7} />
+            {activity}
           </Panel>
         </aside>
       </div>
@@ -272,6 +355,24 @@ function PeopleList({
   employerName: string;
   people: Person[];
 }) {
+  return (
+    <PeopleListView
+      employerName={employerName}
+      people={people.map(({ member, roles, openingId, since }) => ({
+        key: member.id,
+        name: member.name,
+        roles,
+        since,
+        email: member.email,
+        control: <BuyoutControl member={member} employerId={employerId} openingId={openingId} role={roles[0]} label="Request buyout" />,
+      }))}
+    />
+  );
+}
+
+type PersonRow = { key: string; name: string; roles: string[]; since: string; email?: string; control: ReactNode };
+
+function PeopleListView({ employerName, people }: { employerName: string; people: PersonRow[] }) {
   if (people.length === 0)
     return (
       <EmptyPanel icon={Users} title="Nobody has worked for you yet">
@@ -285,32 +386,167 @@ function PeopleList({
         Rotator; every dollar goes to them as startup money.
       </p>
       <ul className="flex flex-col gap-3">
-        {people.map(({ member, roles, openingId, since }) => (
-          <li key={member.id} className="rounded-[1rem] border border-line bg-paper p-5 shadow-soft">
+        {people.map(({ key, name, roles, since, email, control }) => (
+          <li key={key} className="rounded-[1rem] border border-line bg-paper p-5 shadow-soft">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div className="flex min-w-0 items-start gap-3.5">
                 <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-surface font-display text-sm font-bold text-ink">
-                  {member.name.split(" ").map((p) => p[0]).slice(0, 2).join("")}
+                  {name.split(" ").map((p) => p[0]).slice(0, 2).join("")}
                 </span>
                 <div className="min-w-0">
-                  <p className="font-medium text-fg">{member.name}</p>
+                  <p className="font-medium text-fg">{name}</p>
                   <p className="text-sm text-ink-soft">
                     {roles.join(", ")} · since {shortDate(since, true)}
                   </p>
-                  <a
-                    href={`mailto:${member.email}`}
-                    className="mt-1 inline-flex items-center gap-1.5 text-sm text-ink underline-offset-4 hover:underline"
-                  >
-                    <Mail aria-hidden className="size-3.5" />
-                    {member.email}
-                  </a>
+                  {email && (
+                    <a
+                      href={`mailto:${email}`}
+                      className="mt-1 inline-flex items-center gap-1.5 text-sm text-ink underline-offset-4 hover:underline"
+                    >
+                      <Mail aria-hidden className="size-3.5" />
+                      {email}
+                    </a>
+                  )}
                 </div>
               </div>
-              <BuyoutControl member={member} employerId={employerId} openingId={openingId} role={roles[0]} label="Request buyout" />
+              {control}
             </div>
           </li>
         ))}
       </ul>
     </div>
   );
+}
+
+/* ---------- on the API ---------- */
+
+/**
+ * API: the signed-in employer's company, openings, placed people and
+ * buyouts. Employers only ever get a first name for the people in their
+ * lines, and no contact details.
+ */
+function RemoteEmployerDashboard() {
+  const employer = useMyEmployer();
+  const openings = useMyOpenings();
+  const placed = usePlaced();
+  const buyouts = useMyBuyouts();
+  const failed = employer.error ?? openings.error ?? placed.error ?? buyouts.error;
+
+  if (!employer.data || !openings.data) {
+    return failed ? (
+      <div className="mt-8">
+        <FormMessage status="error" message={errorText(failed)} />
+      </div>
+    ) : (
+      <DashboardSkeleton role="employer" />
+    );
+  }
+
+  const me = employer.data;
+  const mine = openings.data;
+  const sent = buyouts.data ?? [];
+  const live = mine.filter((o) => o.opening.status === "open" || o.opening.status === "paused");
+  const past = mine.filter((o) => o.opening.status === "filled" || o.opening.status === "closed");
+  const people = peopleFromPlaced(placed.data ?? []);
+  const waiting = live.find((o) => o.opening.status === "open" && o.counts.offered > 0);
+
+  const card = (o: OpeningWithCounts, justPosted: string | null) => (
+    <OpeningCardView
+      key={o.opening.id}
+      opening={summaryToCard(o.opening)}
+      counts={o.counts}
+      defaultOpen={o.opening.id === justPosted}
+      line={<RemoteLine id={o.opening.id} status={o.opening.status} requiredCredentials={o.opening.requiredCredentials} />}
+      onSetStatus={(status) => setOpeningStatus(o.opening.id, status)}
+    />
+  );
+
+  const activity: ActivityEvent[] = mine.map((o) => ({
+    at: o.opening.posted,
+    icon: Megaphone,
+    tone: "bg-surface text-ink",
+    text: `You posted ${o.opening.title}`,
+    detail: `${o.counts.waiting + o.counts.offered + o.counts.accepted + o.counts.passed} matched in line`,
+  }));
+
+  return (
+    <>
+      {failed && (
+        <div className="mt-5">
+          <FormMessage status="error" message={errorText(failed)} />
+        </div>
+      )}
+      <EmployerView
+        employer={me}
+        stats={{
+          rotating: live.filter((o) => o.opening.status === "open").length,
+          line: live.reduce((n, o) => n + o.counts.waiting + o.counts.offered, 0),
+          offers: live.reduce((n, o) => n + o.counts.offered, 0),
+          filled: past.filter((o) => o.opening.status === "filled").length,
+          hired: sent.filter((b) => b.status === "accepted" || b.status === "paid").length,
+          openings: mine.length,
+          people: people.length,
+        }}
+        waiting={
+          waiting
+            ? {
+                title: `${waiting.opening.title}: offer out`,
+                meta: "If they pass or do not answer in time, it moves to the next person.",
+              }
+            : null
+        }
+        openings={(justPosted) => ({ live: live.map((o) => card(o, justPosted)), past: past.map((o) => card(o, null)) })}
+        people={
+          <PeopleListView
+            employerName={me.name}
+            people={people.map((p) => {
+              const existing = sent.find((b) => b.memberId === p.memberId && b.status !== "declined");
+              return {
+                key: p.memberId,
+                name: p.firstName,
+                roles: p.roles,
+                since: p.since,
+                control: (
+                  <BuyoutControlView
+                    firstName={p.firstName}
+                    status={existing?.status ?? null}
+                    hired={false}
+                    label="Request buyout"
+                    onOffer={(amount, message) =>
+                      offerBuyout({ memberId: p.memberId, openingId: null, role: cleanRole(p.roles[0]), amount: toCents(amount), message })
+                    }
+                  />
+                ),
+              };
+            })}
+          />
+        }
+        buyouts={sent.map((b) => ({ id: b.id, name: b.memberName, role: b.role, amount: toDollars(b.amount), status: b.status }))}
+        activity={<ActivityList events={activity} limit={7} />}
+        onPost={async (input) => {
+          const res = (await postOpening(openingToApi(input))) as unknown as OpeningWithCounts;
+          return res.opening.id;
+        }}
+      />
+    </>
+  );
+}
+
+/** One opening's line from the API, fetched when its card is opened. */
+function RemoteLine({ id, status, requiredCredentials }: { id: string; status: OpeningStatus; requiredCredentials: string[] }) {
+  const { data, error } = useOpeningLine(id);
+  if (!data) return error ? <FormMessage status="error" message={errorText(error)} /> : <Skeleton className="h-28" />;
+  const rows: LineRow[] = data.map((e, i) => ({
+    key: `${i}`,
+    name: e.state === "accepted" ? e.firstName : `Candidate ${i + 1}`,
+    tier: e.tier,
+    sameCity: e.sameCity,
+    state: e.state,
+    respondBy: e.respondBy,
+  }));
+  return <RotationLineView rows={rows} status={status} requiredCredentials={requiredCredentials} view="employer" />;
+}
+
+function errorText(e: unknown) {
+  return e instanceof Error && e.message ? e.message : "Something went wrong. Please try again.";
 }

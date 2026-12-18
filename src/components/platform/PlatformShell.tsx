@@ -1,10 +1,14 @@
 "use client";
 
-import { FlaskConical, LogIn, RotateCcw } from "lucide-react";
+import { useClerk } from "@clerk/nextjs";
+import { FlaskConical, LogIn, LogOut, RotateCcw } from "lucide-react";
 import { useEffect, type ReactNode } from "react";
+import { AccountError } from "@/components/auth/AccountError";
+import { useAccount } from "@/components/auth/useAccount";
 import { Button } from "@/components/ui/Button";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { Container } from "@/components/ui/SectionHeading";
+import { clerkEnabled } from "@/lib/authMode";
 import { platform, usePlatform } from "@/lib/platform/store";
 import type { PlatformState, Role } from "@/lib/platform/types";
 
@@ -26,6 +30,29 @@ const ROLE_COPY: Record<Role, { title: string; body: string; signup?: { href: st
 };
 
 const ROLE_PATH: Record<Role, string> = { member: "/account", employer: "/hire", admin: "/admin" };
+
+function useDemoSignOut() {
+  return () => platform.signOut();
+}
+
+function useClerkSignOut() {
+  const { signOut } = useClerk();
+  return () => void signOut({ redirectUrl: "/" });
+}
+
+/** Signs out of whichever sign-in the site is using. Picked once per build, like useAccount. */
+export const useSignOut: () => () => void = clerkEnabled ? useClerkSignOut : useDemoSignOut;
+
+/** The dashboards' sign-out button, on the dark header. */
+export function SignOutButton() {
+  const signOut = useSignOut();
+  return (
+    <Button variant="outline-light" size="sm" onClick={signOut}>
+      <LogOut aria-hidden className="size-4" />
+      Sign out
+    </Button>
+  );
+}
 
 /** Keeps offers moving while a dashboard is open: expired offers pass to the next person. */
 export function useRotationClock() {
@@ -68,7 +95,31 @@ export function PlatformShell({
   );
 }
 
-export function SignInCard({ role }: { role: Role }) {
+/**
+ * The signed-in area when the site runs on the API (Clerk on). Shows a
+ * skeleton until Clerk and the role are known, then the dashboard for the
+ * right role, or a sign-in card. There is no demo note here: this is real data.
+ */
+export function RemoteShell({ role, children }: { role: Role; children: ReactNode }) {
+  const account = useAccount();
+  return (
+    <Container className="pt-6 pb-12 sm:pt-10">
+      {account.error ? (
+        <div className="mx-auto mt-10 max-w-lg">
+          <AccountError message={account.error} onRetry={account.retry} />
+        </div>
+      ) : !account.ready ? (
+        <DashboardSkeleton role={role} />
+      ) : account.signedIn && account.role === role ? (
+        <div className="content-in">{children}</div>
+      ) : (
+        <SignInCard role={role} signedInElsewhere={account.signedIn} />
+      )}
+    </Container>
+  );
+}
+
+export function SignInCard({ role, signedInElsewhere = false }: { role: Role; signedInElsewhere?: boolean }) {
   const copy = ROLE_COPY[role];
   return (
     <div className="mx-auto mt-10 max-w-lg animate-rise rounded-[1.125rem] border border-line bg-paper p-7 text-center sm:p-10">
@@ -77,10 +128,17 @@ export function SignInCard({ role }: { role: Role }) {
       </span>
       <h1 className="mt-6 font-display text-3xl font-bold tracking-[-0.04em]">{copy.title}</h1>
       <p className="mt-3 text-ink-soft">{copy.body}</p>
+      {signedInElsewhere && (
+        <p className="mt-3 text-sm text-mute">You are signed in with an account that cannot open this page.</p>
+      )}
       <div className="mt-7 flex flex-col gap-2">
-        <Button size="lg" href={`/signin?next=${ROLE_PATH[role]}`} className="w-full">
-          Sign in
-        </Button>
+        {signedInElsewhere ? (
+          <SignOutAndSwitch />
+        ) : (
+          <Button size="lg" href={`/signin?next=${ROLE_PATH[role]}`} className="w-full">
+            Sign in
+          </Button>
+        )}
         {copy.signup && (
           <Button size="lg" variant="outline" href={copy.signup.href} className="w-full">
             {copy.signup.label}
@@ -88,6 +146,17 @@ export function SignInCard({ role }: { role: Role }) {
         )}
       </div>
     </div>
+  );
+}
+
+/** Signed in with the wrong account: sign out, then sign in again with the right one. */
+function SignOutAndSwitch() {
+  const signOut = useSignOut();
+  return (
+    <Button size="lg" onClick={signOut} className="w-full">
+      <LogOut aria-hidden className="size-4" />
+      Sign out
+    </Button>
   );
 }
 
