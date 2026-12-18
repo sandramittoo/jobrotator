@@ -16,7 +16,13 @@ The API service uses the Dockerfile in `api/`, listens on 8080 (`PORT=8080`), he
 
 ## Variables
 
-Set at the environment level so both services see them. Never commit values.
+Keep the values as shared variables, then add each one to **both** the `api` and `worker` services as a reference: `NAME=${{shared.NAME}}`. Railway does not pass shared variables to a service on its own, and a service that is missing them fails its healthcheck with "required but missing". Never commit values.
+
+References to another resource go straight on the service, not through a shared variable: a shared variable that is itself a reference does not resolve. Set these on each service:
+
+- `DATABASE_URL=${{Postgres.DATABASE_URL}}`
+- `S3_BUCKET=${{uploads.BUCKET}}`, `S3_ENDPOINT=${{uploads.ENDPOINT}}`, `S3_REGION=${{uploads.REGION}}`
+- `S3_ACCESS_KEY_ID=${{uploads.ACCESS_KEY_ID}}`, `S3_SECRET_ACCESS_KEY=${{uploads.SECRET_ACCESS_KEY}}`
 
 | Name | Value |
 | --- | --- |
