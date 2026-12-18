@@ -58,6 +58,8 @@ builder.Services.AddScoped<RotationEngine>();
 builder.Services.AddSingleton<IClerkClient, ClerkHttpClient>();
 builder.Services.AddScoped<OfferNotifier>();
 builder.Services.AddScoped<FormSubmitter>();
+builder.Services.AddSingleton<IStripeGateway, StripeGateway>();
+builder.Services.AddScoped<StripeWebhookProcessor>();
 builder.Services.AddValidators();
 
 // Envelope.Ok and the OpenAPI generator read these, so the host speaks the same JSON as Json.Options.
@@ -120,6 +122,7 @@ v1.MapEmployers();
 v1.MapCredentials();
 v1.MapAdmin();
 v1.MapForms();
+v1.MapPayments();
 app.MapDomainCatalogForDocument();
 
 // The test fixture migrates its own database, and the OpenAPI generator has no database at all.

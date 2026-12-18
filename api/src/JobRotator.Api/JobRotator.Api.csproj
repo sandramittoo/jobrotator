@@ -25,5 +25,6 @@
     <PackageReference Include="Npgsql" Version="11.0.0" />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="11.0.0" />
     <PackageReference Include="Resend" Version="0.32.0" />
+    <PackageReference Include="Stripe.net" Version="53.3.0" />
   </ItemGroup>
 </Project>

@@ -19,6 +19,8 @@ public class ApiFactory(PostgresFixture postgres) : WebApplicationFactory<Progra
 
     public MemoryStorage Storage => Services.GetRequiredService<MemoryStorage>();
     public MemoryMailer Mailer => Services.GetRequiredService<MemoryMailer>();
+    public FakeStripeGateway Stripe => Services.GetRequiredService<FakeStripeGateway>();
+    public const string StripeWebhookSecret = "whsec_test_secret";
     public FakeClerkClient Clerk => Services.GetRequiredService<FakeClerkClient>();
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -31,6 +33,8 @@ public class ApiFactory(PostgresFixture postgres) : WebApplicationFactory<Progra
             services.AddSingleton<IStartupFilter, ThrowingRoutes>();
             services.AddSingleton<FakeClerkClient>();
             services.AddSingleton<IClerkClient>(sp => sp.GetRequiredService<FakeClerkClient>());
+            services.AddSingleton<FakeStripeGateway>();
+            services.AddSingleton<IStripeGateway>(sp => sp.GetRequiredService<FakeStripeGateway>());
             // Only where the signing keys come from changes: tokens are checked against the test key
             // instead of Clerk's JWKS. Issuer, algorithm, lifetime and azp rules are the production ones.
             services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, o =>
@@ -50,6 +54,7 @@ public class ApiFactory(PostgresFixture postgres) : WebApplicationFactory<Progra
         ["CLERK_ISSUER"] = "https://clerk.test",
         ["CLERK_AUTHORIZED_PARTIES"] = AllowedOrigin,
         ["CONTACT_INBOX"] = ContactInbox,
+        ["STRIPE_WEBHOOK_SECRET"] = StripeWebhookSecret,
         // High enough that no test trips the limiter by accident; the rate limit test lowers it.
         ["FORMS_PER_MINUTE"] = "1000",
     };
