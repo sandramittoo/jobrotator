@@ -8,7 +8,19 @@ public sealed class FakeStripeGateway : IStripeGateway
 {
     private readonly ConcurrentQueue<CheckoutRequest> _requests = new();
 
+    private readonly ConcurrentQueue<string> _cancelled = new();
+
     public IReadOnlyList<CheckoutRequest> Requests => _requests.ToArray();
+
+    /// <summary>The subscription ids the API asked to cancel.</summary>
+    public IReadOnlyList<string> CancelledSubscriptions => _cancelled.ToArray();
+
+    public Task CancelSubscriptionAsync(string subscriptionId, CancellationToken ct)
+    {
+        if (Down) throw new HttpRequestException("Stripe is down.");
+        _cancelled.Enqueue(subscriptionId);
+        return Task.CompletedTask;
+    }
 
     /// <summary>When set, creating a session throws, as if Stripe were down.</summary>
     public bool Down { get; set; }
@@ -16,6 +28,7 @@ public sealed class FakeStripeGateway : IStripeGateway
     public void Clear()
     {
         _requests.Clear();
+        _cancelled.Clear();
         Down = false;
     }
 

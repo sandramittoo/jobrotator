@@ -22,6 +22,9 @@ public interface IStripeGateway
 {
     /// <summary>Opens a Checkout session and returns its hosted page URL.</summary>
     Task<string> CreateCheckoutAsync(CheckoutRequest request, CancellationToken ct);
+
+    /// <summary>Cancels a subscription at once. One that is already cancelled, or that Stripe does not know, counts as done.</summary>
+    Task CancelSubscriptionAsync(string subscriptionId, CancellationToken ct);
 }
 
 /// <summary>The packages employers can buy and the prices members pay, ported from <c>src/lib/plans.ts</c> and <c>src/lib/platform/membership.ts</c>.</summary>
@@ -75,6 +78,22 @@ public static class PlanCatalog
 public sealed class StripeGateway(IOptions<AppOptions> options) : IStripeGateway
 {
     private SessionService? _sessions;
+    private SubscriptionService? _subscriptions;
+
+    public async Task CancelSubscriptionAsync(string subscriptionId, CancellationToken ct)
+    {
+        var key = options.Value.StripeSecretKey;
+        if (string.IsNullOrWhiteSpace(key)) throw new ApiException(503, "Stripe is not configured on this deployment.");
+        _subscriptions ??= new SubscriptionService(new StripeClient(key));
+        try
+        {
+            await _subscriptions.CancelAsync(subscriptionId, cancellationToken: ct);
+        }
+        catch (StripeException ex) when (ex.StripeError?.Code == "resource_missing" || ex.HttpStatusCode == System.Net.HttpStatusCode.NotFound)
+        {
+            // Already gone at Stripe: what we wanted.
+        }
+    }
 
     public async Task<string> CreateCheckoutAsync(CheckoutRequest r, CancellationToken ct)
     {

@@ -96,7 +96,7 @@ public sealed class ClerkWebhookTests : IClassFixture<ApiFactory>, IAsyncLifetim
         return "v1," + Convert.ToBase64String(HMACSHA256.HashData(key, Encoding.UTF8.GetBytes($"{id}.{timestamp}.{body}")));
     }
 
-    private Task<HttpResponseMessage> PostAsync(string body, string? secret = null, long? timestamp = null, bool withHeaders = true)
+    private Task<HttpResponseMessage> PostAsync(string body, string? secret = null, long? timestamp = null, bool withHeaders = true, WebApplicationFactory<Program>? app = null)
     {
         var ts = timestamp ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var id = "msg_" + Guid.NewGuid().ToString("N");
@@ -107,7 +107,7 @@ public sealed class ClerkWebhookTests : IClassFixture<ApiFactory>, IAsyncLifetim
             request.Headers.Add("svix-timestamp", ts.ToString());
             request.Headers.Add("svix-signature", Sign(secret ?? Secret, id, ts, body));
         }
-        return _app.CreateClient().SendAsync(request, Ct);
+        return (app ?? _app).CreateClient().SendAsync(request, Ct);
     }
 
     private static string Deleted(string clerkId) => JsonSerializer.Serialize(new { type = "user.deleted", data = new { id = clerkId, deleted = true, @object = "user" } });
@@ -342,6 +342,194 @@ public sealed class ClerkWebhookTests : IClassFixture<ApiFactory>, IAsyncLifetim
         Assert.Equal(OpeningStatus.Closed, await db.Openings.Where(o => o.Id == opening).Select(o => o.Status).SingleAsync(Ct));
         Assert.Equal(1, await db.Buyouts.CountAsync(Ct));
         Assert.DoesNotContain(await db.QueueEntries.AsNoTracking().ToListAsync(Ct), q => q.State == QueueState.Offered);
+    }
+
+    // ---------- personal data kept elsewhere ----------
+
+    private async Task<(string Cv, string Upload)> AddApplicationAndSubmissionAsync(string email, string otherEmail)
+    {
+        var cv = $"cv/{Guid.NewGuid()}.pdf";
+        var upload = $"forms/{Guid.NewGuid()}.pdf";
+        foreach (var key in new[] { cv, upload, "cv/someone-else.pdf" })
+            await Storage.PutAsync(key, new MemoryStream("%PDF-1.4 x"u8.ToArray()), "application/pdf", Ct);
+        await using var db = Db();
+        db.Applications.Add(new ApplicationEntity { Id = Guid.NewGuid(), JobId = "j1", Name = "Member1", Email = email.ToUpperInvariant(), Phone = "1", CoverNote = "hi", CvKey = cv, BuiltCv = """{"name":"x"}""", CreatedAt = Fixtures.Now });
+        db.Applications.Add(new ApplicationEntity { Id = Guid.NewGuid(), JobId = "j1", Name = "Other", Email = otherEmail, Phone = "2", CoverNote = "yo", CvKey = "cv/someone-else.pdf", CreatedAt = Fixtures.Now });
+        db.Submissions.Add(new SubmissionEntity { Id = Guid.NewGuid(), Kind = "talent", Payload = JsonSerializer.Serialize(new { email = email, name = "M" }), FileKey = upload, CreatedAt = Fixtures.Now });
+        db.Submissions.Add(new SubmissionEntity { Id = Guid.NewGuid(), Kind = "contact", Payload = JsonSerializer.Serialize(new { email = otherEmail }), CreatedAt = Fixtures.Now });
+        await db.SaveChangesAsync(Ct);
+        return (cv, upload);
+    }
+
+    [Fact]
+    public async Task A_deleted_member_takes_their_applications_and_form_submissions_and_files_with_them()
+    {
+        var (cv, upload) = await AddApplicationAndSubmissionAsync("m1@example.test", "m2@example.test");
+
+        Assert.Equal(HttpStatusCode.OK, (await PostAsync(Deleted("user_m1"))).StatusCode);
+
+        await using var db = Db();
+        Assert.Equal("m2@example.test", (await db.Applications.SingleAsync(Ct)).Email);
+        Assert.Equal("contact", (await db.Submissions.SingleAsync(Ct)).Kind);
+        Assert.Null(Storage.Get(cv));
+        Assert.Null(Storage.Get(upload));
+        Assert.NotNull(Storage.Get("cv/someone-else.pdf"));
+    }
+
+    [Fact]
+    public async Task An_anonymised_member_and_a_deleted_employer_lose_theirs_too()
+    {
+        var (cv, upload) = await AddApplicationAndSubmissionAsync("m1@example.test", "boss@example.test");
+        await AddBuyoutAsync(Ada);
+
+        Assert.Equal(HttpStatusCode.OK, (await PostAsync(Deleted("user_m1"))).StatusCode);
+
+        await using (var db = Db())
+        {
+            Assert.Equal("boss@example.test", (await db.Applications.SingleAsync(Ct)).Email);
+            Assert.Equal("contact", (await db.Submissions.SingleAsync(Ct)).Kind);
+        }
+        Assert.Null(Storage.Get(cv));
+        Assert.Null(Storage.Get(upload));
+
+        Assert.Equal(HttpStatusCode.OK, (await PostAsync(Deleted("user_boss"))).StatusCode);
+        await using var after = Db();
+        Assert.False(await after.Applications.AnyAsync(Ct));
+        Assert.False(await after.Submissions.AnyAsync(Ct));
+        Assert.Null(Storage.Get("cv/someone-else.pdf"));
+    }
+
+    [Fact]
+    public async Task A_retry_after_a_failed_file_delete_finishes_the_job()
+    {
+        var storage = new FlakyStorage();
+        using var flaky = _app.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton<IStorage>(storage)));
+        var proof = $"proofs/{Guid.NewGuid()}.pdf";
+        var cv = $"cv/{Guid.NewGuid()}.pdf";
+        foreach (var key in new[] { proof, cv }) await storage.PutAsync(key, new MemoryStream("%PDF-1.4"u8.ToArray()), "application/pdf", Ct);
+        await using (var db = Db())
+        {
+            db.Credentials.Add(new CredentialEntity { Id = Guid.NewGuid(), MemberId = Ada, Kind = CredentialKind.Certificate, Name = "X", Issuer = "Y", Year = "2025", ProofKey = proof, ProofName = "p.pdf", ProofType = "application/pdf", ProofSize = 8, UploadedAt = Fixtures.Now });
+            db.Applications.Add(new ApplicationEntity { Id = Guid.NewGuid(), JobId = "j", Name = "A", Email = "m1@example.test", CvKey = cv, CreatedAt = Fixtures.Now });
+            await db.SaveChangesAsync(Ct);
+        }
+        // The second delete fails once: one file is gone, one is not, and no row has been touched.
+        storage.FailOnCall = 2;
+
+        var first = await PostAsync(Deleted("user_m1"), app: flaky);
+
+        Assert.Equal(HttpStatusCode.InternalServerError, first.StatusCode);
+        Assert.Equal(1, storage.Count);
+        await using (var db = Db())
+        {
+            Assert.True(await db.Members.AnyAsync(m => m.Id == Ada, Ct));
+            Assert.True(await db.Credentials.AnyAsync(Ct));
+            Assert.True(await db.Applications.AnyAsync(Ct));
+        }
+
+        var retry = await PostAsync(Deleted("user_m1"), app: flaky);
+
+        Assert.Equal(HttpStatusCode.OK, retry.StatusCode);
+        Assert.Equal(0, storage.Count);
+        await using var after = Db();
+        Assert.False(await after.Members.AnyAsync(m => m.Id == Ada, Ct));
+        Assert.False(await after.Applications.AnyAsync(Ct));
+    }
+
+    // ---------- Stripe ----------
+
+    private async Task AddSubscriptionAsync(Guid memberId, string status)
+    {
+        await using var db = Db();
+        db.Subscriptions.Add(new SubscriptionEntity { MemberId = memberId, Plan = MembershipId.Standard, StripeCustomerId = "cus_1", StripeSubscriptionId = "sub_1", Status = status });
+        await db.SaveChangesAsync(Ct);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_deleted_members_active_subscription_is_cancelled_at_stripe(bool hasBuyout)
+    {
+        var stripe = _app.Services.GetRequiredService<FakeStripeGateway>();
+        stripe.Clear();
+        await AddSubscriptionAsync(Ada, "active");
+        if (hasBuyout) await AddBuyoutAsync(Ada);
+
+        Assert.Equal(HttpStatusCode.OK, (await PostAsync(Deleted("user_m1"))).StatusCode);
+
+        Assert.Equal(["sub_1"], stripe.CancelledSubscriptions);
+        Assert.False(await Db().Subscriptions.AnyAsync(Ct));
+    }
+
+    [Fact]
+    public async Task An_already_cancelled_or_missing_subscription_is_not_cancelled_again()
+    {
+        var stripe = _app.Services.GetRequiredService<FakeStripeGateway>();
+        stripe.Clear();
+        await AddSubscriptionAsync(Ada, "canceled");
+
+        Assert.Equal(HttpStatusCode.OK, (await PostAsync(Deleted("user_m1"))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await PostAsync(Deleted("user_m2"))).StatusCode);
+
+        Assert.Empty(stripe.CancelledSubscriptions);
+    }
+
+    [Fact]
+    public async Task When_stripe_fails_nothing_changes_and_clerk_is_told_to_retry()
+    {
+        var stripe = _app.Services.GetRequiredService<FakeStripeGateway>();
+        stripe.Clear();
+        var (opening, _) = await PostOpeningAsync();
+        await AddSubscriptionAsync(Ada, "active");
+        stripe.Down = true;
+
+        var res = await PostAsync(Deleted("user_m1"));
+
+        Assert.False(res.IsSuccessStatusCode);
+        await using (var db = Db())
+        {
+            Assert.True(await db.Members.AnyAsync(m => m.Id == Ada, Ct));
+            Assert.True(await db.Accounts.AnyAsync(a => a.ClerkUserId == "user_m1", Ct));
+            Assert.Equal(MemberStatus.Available, await db.Members.Where(m => m.Id == Ada).Select(m => m.Status).SingleAsync(Ct));
+            Assert.Equal(Ada, await db.QueueEntries.Where(q => q.OpeningId == opening && q.State == QueueState.Offered).Select(q => q.MemberId).SingleAsync(Ct));
+        }
+
+        stripe.Down = false;
+        Assert.Equal(HttpStatusCode.OK, (await PostAsync(Deleted("user_m1"))).StatusCode);
+        Assert.Equal(["sub_1"], stripe.CancelledSubscriptions);
+        Assert.False(await Db().Members.AnyAsync(m => m.Id == Ada, Ct));
+    }
+
+    // ---------- setup mistakes ----------
+
+    [Fact]
+    public async Task A_malformed_webhook_secret_is_a_503_like_a_missing_one()
+    {
+        using var bad = _app.WithWebHostBuilder(b => b.ConfigureAppConfiguration((_, c) =>
+            c.AddInMemoryCollection(new Dictionary<string, string?> { ["CLERK_WEBHOOK_SECRET"] = "not a valid secret!" })));
+        var res = await PostAsync(Deleted("user_m1"), app: bad);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, res.StatusCode);
+        Assert.Equal(2, await Db().Members.CountAsync(Ct));
+    }
+
+    /// <summary>Memory storage whose Nth delete throws once.</summary>
+    private sealed class FlakyStorage : IStorage
+    {
+        private readonly MemoryStorage _inner = new();
+        private int _deletes;
+
+        public int FailOnCall { get; set; }
+        public int Count => _inner.Count;
+
+        public Task PutAsync(string key, Stream content, string contentType, CancellationToken ct) => _inner.PutAsync(key, content, contentType, ct);
+        public Task<string> SignedGetUrlAsync(string key, TimeSpan ttl, CancellationToken ct) => _inner.SignedGetUrlAsync(key, ttl, ct);
+
+        public Task DeleteAsync(string key, CancellationToken ct)
+        {
+            if (++_deletes == FailOnCall) throw new IOException("storage is down");
+            return _inner.DeleteAsync(key, ct);
+        }
     }
 
     // ---------- user.updated ----------

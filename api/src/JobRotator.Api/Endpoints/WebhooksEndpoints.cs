@@ -33,7 +33,16 @@ public static class WebhooksEndpoints
     {
         var secret = options.Value.ClerkWebhookSecret;
         if (string.IsNullOrWhiteSpace(secret)) throw new ApiException(503, "Clerk webhooks are not configured on this deployment.");
-        var webhook = new Webhook(secret);
+        Webhook webhook;
+        try
+        {
+            webhook = new Webhook(secret);
+        }
+        catch (Exception ex) when (ex is FormatException or ArgumentException)
+        {
+            // A secret that is not "whsec_" plus base64 is a setup mistake, answered like a missing one.
+            throw new ApiException(503, "Clerk webhooks are not configured on this deployment.");
+        }
 
         // The signature covers the exact bytes Clerk sent, so the body is read as text and never bound to a model.
         using var reader = new StreamReader(request.Body, Encoding.UTF8);
@@ -100,7 +109,7 @@ public static class WebhooksEndpoints
 /// Applies Clerk user changes to our own rows. Every method is safe to repeat, because Clerk retries a webhook until it gets a 200.
 /// </summary>
 public class ClerkUserSync(
-    AppDbContext db, RotationEngine engine, OfferNotifier notifier, IStorage storage, TimeProvider time, ILogger<ClerkUserSync> log)
+    AppDbContext db, RotationEngine engine, OfferNotifier notifier, IStorage storage, IStripeGateway stripe, TimeProvider time, ILogger<ClerkUserSync> log)
 {
     /// <summary>Copies a changed primary email onto the member or employer. A person who is unknown, or whose email did not change, is skipped.</summary>
     public async Task UpdateEmailAsync(string clerkId, string? email, CancellationToken ct)
@@ -155,8 +164,13 @@ public class ClerkUserSync(
 
     private async Task DeleteMemberAsync(Guid memberId, CancellationToken ct)
     {
-        var before = await db.Members.AsNoTracking().Where(m => m.Id == memberId).Select(m => (MemberStatus?)m.Status).FirstOrDefaultAsync(ct);
-        if (before is null) return;
+        var member = await db.Members.AsNoTracking().Where(m => m.Id == memberId).Select(m => new { m.Status, m.Email }).FirstOrDefaultAsync(ct);
+        if (member is null) return;
+
+        // Stripe first: if it fails, nothing here has changed and Clerk's retry starts again from the top.
+        var subscriptionId = await db.Subscriptions.AsNoTracking()
+            .Where(s => s.MemberId == memberId && s.StripeSubscriptionId != null && s.Status != "canceled").Select(s => s.StripeSubscriptionId).FirstOrDefaultAsync(ct);
+        if (subscriptionId is not null) await stripe.CancelSubscriptionAsync(subscriptionId, ct);
 
         // Pausing takes their offers back to the line at once. The engine rereads everything under its lock, so this is safe beside other actions.
         try
@@ -168,8 +182,12 @@ public class ClerkUserSync(
             return;
         }
 
+        // Files go before the rows that name them: if anything fails from here on, the rows are still there to list the keys again on the retry.
         var proofKeys = await db.Credentials.AsNoTracking().Where(c => c.MemberId == memberId && c.ProofKey != null).Select(c => c.ProofKey!).ToListAsync(ct);
+        await DeleteFilesAsync([.. proofKeys, .. await EmailedFileKeysAsync(member.Email, ct)], ct);
+
         await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await DeleteEmailedRecordsAsync(member.Email, ct);
         if (!await db.Buyouts.AnyAsync(b => b.MemberId == memberId, ct))
         {
             // The account, skills, credentials, placements, line places and subscription go with the member row.
@@ -183,7 +201,7 @@ public class ClerkUserSync(
             await db.Subscriptions.Where(s => s.MemberId == memberId).ExecuteDeleteAsync(ct);
             await db.Accounts.Where(a => a.MemberId == memberId).ExecuteDeleteAsync(ct);
             // A hired or placed person stays that way in the records; only the pause that withdrew their offers is undone.
-            var status = before is MemberStatus.Hired or MemberStatus.Placed ? before.Value : MemberStatus.Paused;
+            var status = member.Status is MemberStatus.Hired or MemberStatus.Placed ? member.Status : MemberStatus.Paused;
             await db.Members.Where(m => m.Id == memberId).ExecuteUpdateAsync(set => set
                 .SetProperty(m => m.Name, WebhooksEndpoints.DeletedMember)
                 .SetProperty(m => m.Email, $"deleted+{memberId}@invalid")
@@ -197,13 +215,12 @@ public class ClerkUserSync(
         }
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
-
-        await DeleteFilesAsync(proofKeys);
     }
 
     private async Task DeleteEmployerAsync(Guid employerId, CancellationToken ct)
     {
-        if (!await db.Employers.AnyAsync(e => e.Id == employerId, ct)) return;
+        var email = await db.Employers.AsNoTracking().Where(e => e.Id == employerId).Select(e => e.Email).FirstOrDefaultAsync(ct);
+        if (email is null) return;
 
         // Closing an opening takes back every offer on it; nobody should be left holding an offer from a company that is gone.
         var open = await db.Openings.AsNoTracking().Where(o => o.EmployerId == employerId && o.Status != OpeningStatus.Closed).Select(o => o.Id).ToListAsync(ct);
@@ -219,7 +236,10 @@ public class ClerkUserSync(
             }
         }
 
+        await DeleteFilesAsync(await EmailedFileKeysAsync(email, ct), ct);
+
         await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await DeleteEmailedRecordsAsync(email, ct);
         if (!await db.Buyouts.AnyAsync(b => b.EmployerId == employerId, ct))
         {
             // Openings are restricted by the employer's key, so they go first (their lines go with them).
@@ -240,20 +260,31 @@ public class ClerkUserSync(
         await tx.CommitAsync(ct);
     }
 
-    /// <summary>After the rows are gone: a file that cannot be deleted is logged and left, never a reason to fail the webhook.</summary>
-    private async Task DeleteFilesAsync(IEnumerable<string> keys)
+    /// <summary>Applications and form submissions made with this address: they hold the person's details and uploaded files too.</summary>
+    private IQueryable<ApplicationEntity> ApplicationsBy(string email) => db.Applications.Where(a => a.Email.ToLower() == email.ToLower());
+
+    private IQueryable<SubmissionEntity> SubmissionsBy(string email) =>
+        db.Submissions.FromSql($"SELECT * FROM submissions WHERE lower(payload->>'email') = lower({email})");
+
+    private async Task<List<string>> EmailedFileKeysAsync(string email, CancellationToken ct) =>
+    [
+        .. await ApplicationsBy(email).Where(a => a.CvKey != null).Select(a => a.CvKey!).ToListAsync(ct),
+        .. await SubmissionsBy(email).Where(s => s.FileKey != null).Select(s => s.FileKey!).ToListAsync(ct),
+    ];
+
+    private async Task DeleteEmailedRecordsAsync(string email, CancellationToken ct)
     {
-        foreach (var key in keys)
-        {
-            try
-            {
-                await storage.DeleteAsync(key, CancellationToken.None);
-            }
-            catch (Exception ex)
-            {
-                log.LogWarning(ex, "Could not delete a stored proof file of a deleted member; it is orphaned");
-            }
-        }
+        await ApplicationsBy(email).ExecuteDeleteAsync(ct);
+        await db.Database.ExecuteSqlAsync($"DELETE FROM submissions WHERE lower(payload->>'email') = lower({email})", ct);
+    }
+
+    /// <summary>
+    /// Deletes stored files. A file that is already gone is fine (storage treats it as done); any other failure stops the webhook with an
+    /// error, so Clerk retries and the keys, still in the database, are listed again.
+    /// </summary>
+    private async Task DeleteFilesAsync(IEnumerable<string> keys, CancellationToken ct)
+    {
+        foreach (var key in keys.Distinct()) await storage.DeleteAsync(key, ct);
     }
 
     private static bool Changed(string? current, string incoming) => !string.Equals(current?.Trim(), incoming.Trim(), StringComparison.OrdinalIgnoreCase);
