@@ -1,10 +1,10 @@
 import type { components } from "@/lib/api-types/api";
+import { ApiFailure, apiFetch, type GetToken } from "@/lib/apiClient";
 import type { Role } from "@/lib/platform/types";
 
 /**
  * The few API calls sign-in needs: create a member or employer profile and
- * work out which one the signed-in person has. Task 22's API client replaces
- * this file; keep callers to these three functions.
+ * work out which one the signed-in person has. They sit on apiClient's apiFetch, so there is one client.
  */
 
 type Schemas = components["schemas"];
@@ -16,43 +16,18 @@ export type ApiOutcome =
   | { ok: true; status: number; data: Record<string, unknown> }
   | { ok: false; status: number; message: string; errors?: Record<string, string> };
 
-/** Read on each call (Next inlines it at build time), so tests can set it. */
-function apiBase() {
-  return (process.env.NEXT_PUBLIC_API_URL ?? "").replace(/\/+$/, "");
-}
-
 /** A token getter, as Clerk's useAuth().getToken returns. */
-export type GetToken = () => Promise<string | null>;
+export type { GetToken };
 
+/** The same request as apiFetch, but failures come back as a value instead of a throw. */
 async function call(getToken: GetToken, method: "GET" | "POST", path: string, body?: unknown): Promise<ApiOutcome> {
-  const base = apiBase();
-  // Without a base URL the request would hit this site and get its 404 page, which must not read as "no profile".
-  if (!base) return { ok: false, status: 0, message: "Job Rotator is not connected to its API yet. Please try again later." };
-  const token = await getToken();
-  if (!token) return { ok: false, status: 401, message: "Please sign in again." };
-  let res: Response;
   try {
-    res = await fetch(`${base}${path}`, {
-      method,
-      headers: {
-        Authorization: `Bearer ${token}`,
-        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
-      },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-  } catch {
-    return { ok: false, status: 0, message: "We could not reach Job Rotator. Check your connection and try again." };
+    const data = await apiFetch<Record<string, unknown>>(path, { method, json: body, getToken });
+    return { ok: true, status: 200, data };
+  } catch (e) {
+    if (e instanceof ApiFailure) return { ok: false, status: e.status, message: e.message, errors: e.errors };
+    throw e;
   }
-  const json = (await res.json().catch(() => null)) as
-    | ({ ok?: boolean; message?: string; errors?: Record<string, string> } & Record<string, unknown>)
-    | null;
-  if (res.ok && json?.ok !== false) return { ok: true, status: res.status, data: json ?? {} };
-  return {
-    ok: false,
-    status: res.status,
-    message: json?.message ?? "Something went wrong. Please try again.",
-    errors: json?.errors,
-  };
 }
 
 export function createMember(getToken: GetToken, body: NewMemberBody) {

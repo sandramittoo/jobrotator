@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { lookUpRole, RoleLookupError } from "../../src/lib/authApi";
 
 const API = "https://api.test";
@@ -22,10 +22,10 @@ function mockApi(answers: Record<string, number | "network">) {
   return calls;
 }
 
-test.beforeEach(() => {
+beforeEach(() => {
   process.env.NEXT_PUBLIC_API_URL = API;
 });
-test.afterEach(() => {
+afterEach(() => {
   globalThis.fetch = realFetch;
 });
 
