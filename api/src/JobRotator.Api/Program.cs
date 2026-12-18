@@ -12,10 +12,10 @@ using Microsoft.Extensions.Options;
 using Npgsql;
 
 // Admin and cron commands share this binary; each arrives in its own task.
-if (args.Length > 0 && args[0] is "worker" or "grant-admin" or "seed")
+if (args.Length > 0 && args[0] is "worker" or "seed")
 {
     Console.WriteLine($"{args[0]}: not implemented");
-    return;
+    return 0;
 }
 
 var builder = WebApplication.CreateBuilder(args);
@@ -71,6 +71,9 @@ if (builder.Configuration["PORT"] is { Length: > 0 } port && !builder.Environmen
 
 var app = builder.Build();
 
+if (args is ["grant-admin", ..])
+    return await JobRotator.Api.Commands.GrantAdmin.RunAsync(app.Services, args, Console.Out, CancellationToken.None);
+
 // CORS first so every response, including error envelopes, is stamped before anything can replace it.
 app.UseCors();
 app.UseEnvelopeErrors();
@@ -84,7 +87,7 @@ v1.MapOffers();
 v1.MapBuyouts();
 v1.MapEmployers();
 v1.MapCredentials();
-v1.MapRoleStubs();
+v1.MapAdmin();
 app.MapDomainCatalogForDocument();
 
 // The test fixture migrates its own database, and the OpenAPI generator has no database at all.
@@ -92,5 +95,6 @@ if (!app.Environment.IsEnvironment("Testing") && !BuildContext.IsOpenApiGenerati
     await StartupMigrations.ApplyAsync(app.Services);
 
 app.Run();
+return 0;
 
 public partial class Program;

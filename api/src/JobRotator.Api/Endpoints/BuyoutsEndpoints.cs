@@ -136,7 +136,7 @@ public static class BuyoutsEndpoints
     /// Buyouts with both parties' display names. Only the member's first name is ever shown: employers never see a
     /// surname, and neither side gets an email or phone.
     /// </summary>
-    private static async Task<List<BuyoutView>> ViewsAsync(AppDbContext db, IQueryable<BuyoutEntity> buyouts, CancellationToken ct)
+    internal static async Task<List<BuyoutView>> ViewsAsync(AppDbContext db, IQueryable<BuyoutEntity> buyouts, CancellationToken ct)
     {
         var rows = await buyouts.AsNoTracking()
             .Join(db.Members, b => b.MemberId, m => m.Id, (b, m) => new { b, MemberName = m.Name })
