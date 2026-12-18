@@ -18,6 +18,7 @@ public class ApiFactory(PostgresFixture postgres) : WebApplicationFactory<Progra
 
     public MemoryStorage Storage => Services.GetRequiredService<MemoryStorage>();
     public MemoryMailer Mailer => Services.GetRequiredService<MemoryMailer>();
+    public FakeClerkClient Clerk => Services.GetRequiredService<FakeClerkClient>();
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -27,6 +28,8 @@ public class ApiFactory(PostgresFixture postgres) : WebApplicationFactory<Progra
         builder.ConfigureServices(services =>
         {
             services.AddSingleton<IStartupFilter, ThrowingRoutes>();
+            services.AddSingleton<FakeClerkClient>();
+            services.AddSingleton<IClerkClient>(sp => sp.GetRequiredService<FakeClerkClient>());
             // Only where the signing keys come from changes: tokens are checked against the test key
             // instead of Clerk's JWKS. Issuer, algorithm, lifetime and azp rules are the production ones.
             services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, o =>

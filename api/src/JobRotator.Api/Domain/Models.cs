@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace JobRotator.Api.Domain;
 
 // Mirrors src/lib/platform/types.ts field for field. Money is integer cents.
@@ -18,7 +20,7 @@ public record Credential(
 
 public record Placement(
     Guid Id,
-    Guid OpeningId,
+    [property: JsonConverter(typeof(NoOpeningConverter))] Guid OpeningId,
     string Title,
     string Employer,
     DateOnly Start,

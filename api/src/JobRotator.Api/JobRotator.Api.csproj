@@ -5,7 +5,9 @@
     <OpenApiGenerateDocumentsOptions>--file-name v1</OpenApiGenerateDocumentsOptions>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Clerk.BackendAPI" Version="3.0.0" />
     <PackageReference Include="EFCore.NamingConventions" Version="11.0.0" />
+    <PackageReference Include="FluentValidation" Version="12.2.0" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="11.0.1" />
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="11.0.1" />
     <PackageReference Include="Microsoft.Bcl.Cryptography" Version="11.0.1" />

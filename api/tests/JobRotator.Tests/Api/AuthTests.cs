@@ -70,6 +70,24 @@ public class AuthTests(ApiFactory factory, PostgresFixture postgres) : IClassFix
     }
 
     [Fact]
+    public async Task Rs256_token_signed_by_a_different_key_is_401()
+    {
+        await factory.SeedAccountAsync("user_a", Role.Member);
+        using var other = System.Security.Cryptography.RSA.Create(2048);
+        // Same key id as the trusted key, so only the signature itself can give it away.
+        var token = TestTokens.For("user_a", signWith: new Microsoft.IdentityModel.Tokens.RsaSecurityKey(other) { KeyId = "test-key" });
+        await AssertEnvelope(await GetWith(token), HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task Token_that_is_not_valid_yet_is_401()
+    {
+        await factory.SeedAccountAsync("user_a", Role.Member);
+        var token = TestTokens.For("user_a", notBefore: DateTimeOffset.UtcNow.AddMinutes(10), expires: DateTimeOffset.UtcNow.AddMinutes(20));
+        await AssertEnvelope(await GetWith(token), HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
     public async Task Foreign_azp_is_401()
     {
         await factory.SeedAccountAsync("user_a", Role.Member);

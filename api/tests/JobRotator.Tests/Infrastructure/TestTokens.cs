@@ -27,7 +27,9 @@ public static class TestTokens
         string? azp = null,
         DateTimeOffset? expires = null,
         string alg = "RS256",
-        string issuer = Issuer)
+        string issuer = Issuer,
+        DateTimeOffset? notBefore = null,
+        SecurityKey? signWith = null)
     {
         var now = DateTimeOffset.UtcNow;
         var exp = expires ?? now.AddMinutes(5);
@@ -38,13 +40,13 @@ public static class TestTokens
         if (azp is not null) claims["azp"] = azp;
 
         // HS256 is signed with a key made on the spot; the API must refuse it whatever its key is.
-        SecurityKey key = alg == "RS256" ? SigningKey : new SymmetricSecurityKey(RandomNumberGenerator.GetBytes(32)) { KeyId = "test-key" };
+        SecurityKey key = signWith ?? (alg == "RS256" ? SigningKey : new SymmetricSecurityKey(RandomNumberGenerator.GetBytes(32)) { KeyId = "test-key" });
         return new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
         {
             Issuer = issuer,
             Claims = claims,
             IssuedAt = issuedAt.UtcDateTime,
-            NotBefore = issuedAt.UtcDateTime,
+            NotBefore = (notBefore ?? issuedAt).UtcDateTime,
             Expires = exp.UtcDateTime,
             SigningCredentials = new SigningCredentials(key, alg),
         });

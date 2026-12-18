@@ -24,6 +24,8 @@ public sealed class MemoryMailer : IMailer
 
     public IReadOnlyList<MailMessage> Sent => _sent.ToArray();
 
+    public void Clear() => _sent.Clear();
+
     public Task SendAsync(MailMessage m, CancellationToken ct)
     {
         _sent.Enqueue(m);

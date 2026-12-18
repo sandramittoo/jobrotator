@@ -10,6 +10,8 @@ public static class Envelope
 {
     public static IResult Ok(object? body = null) => new EnvelopeResult(200, body, null, null);
 
+    public static IResult Created(object body) => new EnvelopeResult(201, body, null, null);
+
     public static IResult Fail(int status, string message, IDictionary<string, string>? errors = null) =>
         new EnvelopeResult(status, null, message, errors);
 

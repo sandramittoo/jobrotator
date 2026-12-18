@@ -18,3 +18,21 @@ public static class Json
         return options;
     }
 }
+
+/// <summary>
+/// A placement with no opening (a buyout of a permanent role, say) holds <see cref="Guid.Empty"/> in the domain.
+/// On the wire that is <c>null</c>, never the all-zero id.
+/// </summary>
+public sealed class NoOpeningConverter : JsonConverter<Guid>
+{
+    public override bool HandleNull => true;
+
+    public override Guid Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+        reader.TokenType == JsonTokenType.Null ? Guid.Empty : reader.GetGuid();
+
+    public override void Write(Utf8JsonWriter writer, Guid value, JsonSerializerOptions options)
+    {
+        if (value == Guid.Empty) writer.WriteNullValue();
+        else writer.WriteStringValue(value);
+    }
+}

@@ -41,6 +41,9 @@ builder.Services.AddSingleton(sp => DbSetup.CreateDataSource(sp.GetRequiredServi
 builder.Services.AddDbContext<AppDbContext>((sp, o) => DbSetup.Configure(o, sp.GetRequiredService<NpgsqlDataSource>()));
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddScoped<RotationEngine>();
+builder.Services.AddSingleton<IClerkClient, ClerkHttpClient>();
+builder.Services.AddScoped<OfferNotifier>();
+builder.Services.AddValidators();
 
 // Envelope.Ok and the OpenAPI generator read these, so the host speaks the same JSON as Json.Options.
 builder.Services.ConfigureHttpJsonOptions(o => Json.Configure(o.SerializerOptions));
@@ -68,6 +71,7 @@ app.UseAuthorization();
 
 var v1 = app.MapGroup("/v1");
 v1.MapHealth();
+v1.MapMembers();
 v1.MapRoleStubs();
 app.MapDomainCatalogForDocument();
 

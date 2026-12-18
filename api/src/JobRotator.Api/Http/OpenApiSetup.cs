@@ -21,6 +21,9 @@ public static class OpenApiSetup
             o.AddSchemaTransformer((schema, context, _) =>
             {
                 if (context.JsonTypeInfo.Type.IsEnum) schema.Type = JsonSchemaType.String;
+                // A placement with no opening sends null (see NoOpeningConverter).
+                if (context.JsonTypeInfo.Type == typeof(Placement) && schema.Properties is { } props && props.TryGetValue("openingId", out var prop) && prop is OpenApiSchema opening)
+                    opening.Type = JsonSchemaType.String | JsonSchemaType.Null;
                 return Task.CompletedTask;
             });
             // The catalog route exists only while the document is generated; once its schemas are
