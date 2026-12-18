@@ -293,4 +293,83 @@ public class BuyoutsTests(ApiFactory factory, PostgresFixture postgres) : IClass
         Assert.Equal(HttpStatusCode.Unauthorized, (await factory.CreateClient().GetAsync("/v1/me/buyouts", Ct)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await As("user_root").GetAsync("/v1/me/buyouts", Ct)).StatusCode);
     }
+
+    [Fact]
+    public async Task Accepting_one_buyout_declines_the_others_waiting_on_that_member()
+    {
+        await SeedAsync();
+        await using (var db = NewDb())
+        {
+            db.Placements.Add(new PlacementEntity
+            {
+                Id = Guid.NewGuid(),
+                MemberId = Ada,
+                OpeningId = RivalOpening,
+                Title = "Line cook cover",
+                EmployerName = "Rival Kitchen",
+                Start = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-40),
+                End = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-38),
+            });
+            await db.SaveChangesAsync(Ct);
+        }
+        var first = await OfferOk("user_acme", Ada);
+        var second = await OfferOk("user_rival", Ada);
+
+        Assert.Equal(HttpStatusCode.OK, (await Answer("user_ada", first, accept: true)).StatusCode);
+
+        var other = await RowAsync(second);
+        Assert.Equal(BuyoutStatus.Declined, other.Status);
+        Assert.NotNull(other.RespondedAt);
+        Assert.Equal(HttpStatusCode.Conflict, (await Answer("user_ada", second, accept: true)).StatusCode);
+        await using var check = NewDb();
+        var placements = await check.Placements.AsNoTracking().Where(p => p.MemberId == Ada).ToListAsync(Ct);
+        Assert.Single(placements, p => p.Hired);
+    }
+
+    [Fact]
+    public async Task A_member_already_hired_cannot_accept_another_buyout()
+    {
+        await SeedAsync();
+        var id = await OfferOk("user_acme", Ada);
+        await using (var db = NewDb())
+        {
+            await db.Members.Where(m => m.Id == Ada).ExecuteUpdateAsync(s => s.SetProperty(m => m.Status, MemberStatus.Hired), Ct);
+        }
+
+        var res = await Answer("user_ada", id, accept: true);
+
+        Assert.Equal(HttpStatusCode.Conflict, res.StatusCode);
+        Assert.Equal(BuyoutStatus.Offered, (await RowAsync(id)).Status);
+        await using var check = NewDb();
+        Assert.DoesNotContain(await check.Placements.AsNoTracking().Where(p => p.MemberId == Ada).ToListAsync(Ct), p => p.Hired);
+    }
+
+    [Fact]
+    public async Task The_database_refuses_a_second_live_buyout_for_the_same_pair()
+    {
+        await SeedAsync();
+        var first = await OfferOk("user_acme", Ada);
+        BuyoutEntity Another() => new()
+        {
+            Id = Guid.NewGuid(),
+            MemberId = Ada,
+            EmployerId = Acme,
+            Role = "Cook",
+            AmountCents = 100,
+            Status = BuyoutStatus.Offered,
+            CreatedAt = Fixtures.Now,
+        };
+
+        await using (var db = NewDb())
+        {
+            db.Buyouts.Add(Another());
+            await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync(Ct));
+        }
+
+        // A declined one no longer counts, so a fresh offer is allowed.
+        await Answer("user_ada", first, accept: false);
+        await using var again = NewDb();
+        again.Buyouts.Add(Another());
+        await again.SaveChangesAsync(Ct);
+    }
 }

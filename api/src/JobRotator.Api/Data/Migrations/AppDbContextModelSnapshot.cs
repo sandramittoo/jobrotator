@@ -17,7 +17,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261218035726_Init";
+    public override string LastMigrationId => "20261218075606_LiveBuyoutPerPair";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -229,6 +229,11 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("OpeningId")
                     .HasDatabaseName("ix_buyouts_opening_id");
+
+                b.HasIndex("MemberId", "EmployerId")
+                    .IsUnique()
+                    .HasDatabaseName("ux_buyouts_live_pair")
+                    .HasFilter("status <> 'declined'");
 
                 b.ToTable("buyouts", t =>
                     {

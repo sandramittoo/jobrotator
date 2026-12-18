@@ -147,6 +147,8 @@ public class RotationEngine(AppDbContext db, TimeProvider clock)
                 throw new EngineException(EngineError.NotFound);
             var buyout = Mapping.ToDomain(row);
             if (buyout.Status != BuyoutStatus.Offered) throw new EngineException(EngineError.AlreadyAnswered);
+            // Someone hired through another employer's buyout cannot be hired a second time.
+            if (accept && member.Status == MemberStatus.Hired) throw new EngineException(EngineError.AlreadyHired);
 
             Mapping.Apply(buyout with
             {
@@ -154,6 +156,13 @@ public class RotationEngine(AppDbContext db, TimeProvider clock)
                 RespondedAt = u.Now,
             }, row);
             if (!accept) return;
+
+            // Hired, so every other buyout still waiting on them is closed.
+            foreach (var other in u.OtherOfferedBuyouts)
+            {
+                other.Status = BuyoutStatus.Declined;
+                other.RespondedAt = u.Now;
+            }
 
             var employer = u.EmployerNames[buyout.EmployerId];
             var placements = member.Placements.ToList();
@@ -236,6 +245,8 @@ public class RotationEngine(AppDbContext db, TimeProvider clock)
         public BuyoutEntity? Buyout { get; set; }
         /// <summary>Every opening the buyout's employer has posted, to match a member's placements to that employer.</summary>
         public HashSet<Guid> BuyoutEmployerOpenings { get; } = [];
+        /// <summary>The same member's other buyouts that are still waiting for an answer (locked).</summary>
+        public List<BuyoutEntity> OtherOfferedBuyouts { get; } = [];
         public EngineError? ErrorAfterCommit { get; set; }
     }
 
@@ -264,8 +275,12 @@ public class RotationEngine(AppDbContext db, TimeProvider clock)
             // Locked, so an answer and anything else writing this buyout (such as marking it paid) never interleave.
             u.Buyout = await db.Buyouts.FromSql($"SELECT * FROM buyouts WHERE id = {bid} FOR UPDATE").SingleOrDefaultAsync(ct);
             if (u.Buyout is { } locked)
+            {
+                u.OtherOfferedBuyouts.AddRange(await db.Buyouts.FromSql(
+                    $"SELECT * FROM buyouts WHERE member_id = {locked.MemberId} AND status = 'offered' AND id <> {bid} ORDER BY id FOR UPDATE").ToListAsync(ct));
                 u.BuyoutEmployerOpenings.UnionWith(await db.Openings.AsNoTracking()
                     .Where(o => o.EmployerId == locked.EmployerId).Select(o => o.Id).ToListAsync(ct));
+            }
             // Accepting may write a placement pointing at the buyout's opening; lock it with the others.
             if (u.Buyout?.OpeningId is { } buyoutOpening) targetOpenings = [.. targetOpenings, buyoutOpening];
         }

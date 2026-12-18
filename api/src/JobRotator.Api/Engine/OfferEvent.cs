@@ -16,6 +16,8 @@ public enum EngineError
     NotOffered,
     /// <summary>This offer or buyout has already been answered.</summary>
     AlreadyAnswered,
+    /// <summary>The member has already been hired, so they cannot accept another buyout.</summary>
+    AlreadyHired,
 }
 
 public sealed class EngineException(EngineError error, IReadOnlyList<OfferEvent>? offers = null) : Exception(error.ToString())

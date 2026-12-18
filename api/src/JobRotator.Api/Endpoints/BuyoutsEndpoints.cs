@@ -7,12 +7,15 @@ using JobRotator.Api.Engine;
 using JobRotator.Api.Http;
 using JobRotator.Api.Services;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace JobRotator.Api.Endpoints;
 
 public static class BuyoutsEndpoints
 {
     public const long MaxAmountCents = 10_000_000;
+    private const string LivePairIndex = "ux_buyouts_live_pair";
+    private const string AlreadyOffered = "You have already sent this person a buyout offer.";
 
     public static void MapBuyouts(this RouteGroupBuilder v1)
     {
@@ -60,7 +63,7 @@ public static class BuyoutsEndpoints
         var status = await db.Members.AsNoTracking().Where(m => m.Id == memberId).Select(m => m.Status).FirstAsync(ct);
         if (status == MemberStatus.Hired) throw ApiException.Conflict("That person has already been hired.");
         if (await db.Buyouts.AnyAsync(b => b.MemberId == memberId && b.EmployerId == employerId && b.Status != BuyoutStatus.Declined, ct))
-            throw ApiException.Conflict("You have already sent this person a buyout offer.");
+            throw ApiException.Conflict(AlreadyOffered);
 
         var row = new BuyoutEntity
         {
@@ -75,7 +78,15 @@ public static class BuyoutsEndpoints
             CreatedAt = time.GetUtcNow(),
         };
         db.Buyouts.Add(row);
-        await db.SaveChangesAsync(ct);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: LivePairIndex })
+        {
+            // A second request for the same pair got in between the check above and this save.
+            throw ApiException.Conflict(AlreadyOffered);
+        }
         return Envelope.Created(new { buyout = (await ViewsAsync(db, db.Buyouts.Where(b => b.Id == row.Id), ct)).Single() });
     }
 
@@ -94,6 +105,10 @@ public static class BuyoutsEndpoints
         catch (EngineException e) when (e.Error == EngineError.AlreadyAnswered)
         {
             throw ApiException.Conflict("You have already answered this buyout.");
+        }
+        catch (EngineException e) when (e.Error == EngineError.AlreadyHired)
+        {
+            throw ApiException.Conflict("You have already been hired, so you cannot accept another buyout.");
         }
         catch (EngineException e) when (e.Error == EngineError.NotFound)
         {

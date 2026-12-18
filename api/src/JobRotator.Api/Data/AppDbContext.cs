@@ -105,6 +105,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.HasOne<OpeningEntity>().WithMany().HasForeignKey(x => x.OpeningId).OnDelete(DeleteBehavior.SetNull);
             e.HasIndex(x => x.MemberId);
             e.HasIndex(x => x.EmployerId);
+            // One live (not declined) buyout per employer and member, whatever two requests race.
+            e.HasIndex(x => new { x.MemberId, x.EmployerId }).IsUnique().HasDatabaseName("ux_buyouts_live_pair").HasFilter("status <> 'declined'");
         });
 
         m.Entity<SubscriptionEntity>(e =>
