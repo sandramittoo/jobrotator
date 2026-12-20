@@ -1,0 +1,94 @@
+# Rotation groups, niches and applying: design
+
+Status: discussed with Kimani 2026-12-19, who handed the calls to me ("I'll go with your suggestions"). Not yet approved as written. Not scheduled: Kimani said "not today".
+
+## Why
+
+Sandra's goal is transitional work: put someone with little or no record (for example a homeless man) into a paid stint, such as two weeks in a warehouse, so he earns some pay and some experience, then rotate him again later. Companies keep a group of 5 to 7 people on one role, and each person works a stint in turn.
+
+Today's engine only covers short cover work: one opening, one person at a time, offers passed along a line. Matching only checks a broad field (Culinary, Construction...), so a pastry chef lands in every line cook line.
+
+## Prior art
+
+- Shift apps (Instawork, Wonolo, Indeed Flex, Shiftsmart): workers grab posted shifts. Fast, but the quickest and best-rated get most of the work; newcomers with no record rarely get in.
+- Temp agencies (Adecco, Randstad, PeopleReady): a recruiter decides who goes.
+- Transitional-job programs (for example CEO for people coming home from prison, Chrysalis in Los Angeles for people experiencing homelessness): the same aim as Job Rotator, but run by hand.
+
+Job Rotator's difference: transitional stints with a fair, automatic order. "Everyone gets a turn" is the selling point.
+
+## Goals
+
+- Companies post rotation roles with a group of 5 to 7 people and a stint length.
+- People are matched by niche where the role needs a skill, and anyone available can match entry-level work.
+- People can apply to a role and can also be matched automatically while they are available for work.
+- The order stays rule-based and fair, and people rotate again after a stint.
+- People always know where they stand: a clear "You are in rotation" notice.
+
+## Non-goals
+
+- Shift grabbing (first to tap wins).
+- Companies hand-picking people from the line.
+- Ratings or reviews of workers.
+
+## Anti-goals (a failure even if it works)
+
+- A company quietly skipping fair-chance, senior or volunteer candidates.
+- Applying to everything letting someone jump the line.
+- The same few people getting every stint.
+
+## Approaches considered
+
+1. **Automatic matching plus applying, in rotation groups (picked).** Keep the rule-based line; add an apply step and groups of 5 to 7. Keeps fairness, adds choice.
+2. **Apply only, like a job board.** Only applicants are considered. Simple, but people who do not know to apply (often the people Sandra most wants to reach) never get a turn. Rejected.
+3. **Shift grabbing, like Instawork.** Fastest to fill, but unfair to newcomers, the opposite of the mission. Rejected.
+
+## The design
+
+### Niches
+- Each field gets a fixed list of niches (for example Culinary: Line cook, Pastry, Dishwasher, Server). Fixed lists, not free text, so matching is reliable. Sandra can add niches from the admin view. (My call.)
+- A member's three skills each pick a field and a niche instead of a free-text title.
+- A role either names one niche (only people with that niche match) or is marked **Open to anyone** (entry-level work such as warehouse, cleaning, general labour), which matches every available person in reach.
+- Existing members' free-text titles are mapped to a niche where the text matches; the rest are asked to pick one next time they open their profile. (My call.)
+
+### Getting into a line
+- **Available for work** on: the member is put in every line that fits their profile automatically, as today.
+- **Apply:** a member can apply to a specific role, which adds them to its line even outside their usual niche, as long as they meet its hard requirements (certificates, hours, location, start date).
+
+### Rotation roles and groups
+- When posting, a company chooses the role type: cover (today's behaviour) or **rotation**. A rotation role sets a group size (5 to 7) and a stint length (from 2 weeks to 3 months).
+- The top people in the line, up to the group size, are offered stints in turn, using today's offer and answer-window rules. Each works their stint and is paid by the company; the next one starts when it ends.
+
+### Order
+1. Whoever has waited longest since their last stint, or since the day they joined if they have never had one.
+2. Then the earlier application date for this role (people matched automatically count from when they turned Available on).
+3. Then the earlier join date.
+- After a stint, the person goes to the back of the line and can rotate again later.
+- Applying never moves anyone ahead of someone who has waited longer.
+- The membership plan never changes anyone's place (unchanged rule).
+
+### What the company controls
+- End a stint early.
+- Keep someone through a buyout (unchanged).
+- Pass on the next person, with a written reason. Passes are logged and shown to Sandra in the admin view, so a pattern of skipping fair-chance candidates is visible.
+- It cannot pick people out of the line.
+
+### "You are in rotation" notice
+- On the member dashboard, a clear banner whenever the member is in a rotation group: "You are in rotation for Warehouse associate at [company]", with their turn ("You are 3rd of 6" or "Your stint: Jan 5 to Jan 19").
+- An email when they are first put in a group, when their stint is about to start, and when they move back to the line after a stint. (My call on which moments get an email.)
+
+## Constraints
+
+- Same engine guarantees as today: every line-changing action in one transaction with row locks; the TypeScript rules in `src/lib/platform/rotation.ts` and the C# port stay identical, and the demo store keeps working.
+- Employers still never see a member's private details.
+- Sample data is kept (Kimani's rule).
+
+## Left to the builder
+
+- Database shape for niches, applications, groups and stints.
+- The exact admin screens for niches and pass logs.
+- Migration of existing openings: all become cover roles.
+
+## Open questions for Sandra
+
+- Who pays the person during a stint: the company directly, or through Job Rotator?
+- Should a pass count against the company (for example a limit per role)?
