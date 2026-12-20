@@ -327,15 +327,21 @@ public class MembersTests(ApiFactory factory, PostgresFixture postgres) : IClass
     }
 
     [Fact]
-    public async Task A_placed_member_cannot_switch_status()
+    public async Task A_placed_member_can_say_they_are_available_again_and_rejoins_the_lines()
     {
+        // A placement with no end date never frees itself, so the member says when it is over (as on the demo).
+        await OpenOpeningAsync();
         await JoinAs("user_ada", "ada@example.test");
         await using (var scope = factory.Services.CreateAsyncScope())
             await scope.ServiceProvider.GetRequiredService<AppDbContext>().Members.ExecuteUpdateAsync(s => s.SetProperty(m => m.Status, MemberStatus.Placed), Ct);
+        factory.Mailer.Clear();
 
-        var res = await As("user_ada").PostAsJsonAsync("/v1/me/member/status", new { status = "paused" }, Ct);
+        var res = await As("user_ada").PostAsJsonAsync("/v1/me/member/status", new { status = "available" }, Ct);
 
-        Assert.Equal(HttpStatusCode.Conflict, res.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        var me = await Body(await As("user_ada").GetAsync("/v1/me/member", Ct));
+        Assert.Equal("available", me.GetProperty("member").GetProperty("status").GetString());
+        Assert.Equal(1, me.GetProperty("lines").GetArrayLength());
     }
 
     [Fact]

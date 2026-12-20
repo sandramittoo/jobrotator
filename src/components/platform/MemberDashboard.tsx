@@ -511,7 +511,7 @@ function AvailabilitySwitch({
 }: {
   status: MemberStatus;
   onSet: (status: "available" | "paused") => void | Promise<unknown>;
-  onReturn?: () => void;
+  onReturn?: () => void | Promise<unknown>;
 }) {
   const [error, setError] = useState("");
   async function set(next: "available" | "paused") {
@@ -522,17 +522,32 @@ function AvailabilitySwitch({
       setError(e instanceof Error ? e.message : "Something went wrong. Please try again.");
     }
   }
+  async function comeBack() {
+    setError("");
+    try {
+      await onReturn?.();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Something went wrong. Please try again.");
+    }
+  }
   if (status === "placed" || status === "hired") {
     return (
-      <span className="inline-flex items-center gap-2 rounded-full bg-white/15 px-3 py-1.5 text-sm font-medium">
-        {status === "placed" ? <Briefcase aria-hidden className="size-4" /> : <PartyPopper aria-hidden className="size-4" />}
-        {status === "placed" ? "On a placement" : "Hired permanently"}
-        {onReturn && (
-          <button type="button" onClick={onReturn} className="ml-1 underline underline-offset-4 hover:text-white">
-            {status === "hired" ? "I am looking again" : "I am available again"}
-          </button>
+      <>
+        <span className="inline-flex items-center gap-2 rounded-full bg-white/15 px-3 py-1.5 text-sm font-medium">
+          {status === "placed" ? <Briefcase aria-hidden className="size-4" /> : <PartyPopper aria-hidden className="size-4" />}
+          {status === "placed" ? "On a placement" : "Hired permanently"}
+          {onReturn && (
+            <button type="button" onClick={comeBack} className="ml-1 underline underline-offset-4 hover:text-white">
+              {status === "hired" ? "I am looking again" : "I am available again"}
+            </button>
+          )}
+        </span>
+        {error && (
+          <div className="mt-3 max-w-md">
+            <FormMessage status="error" message={error} tone="dark" />
+          </div>
         )}
-      </span>
+      </>
     );
   }
   const options = [
@@ -1178,7 +1193,14 @@ function RemoteMemberDashboard() {
         offerCount={myOffers.length}
         lineCount={inLine.length}
         focus={focus}
-        availability={<AvailabilitySwitch status={member.status} onSet={(status) => setMemberStatus(status)} />}
+        availability={
+          <AvailabilitySwitch
+            status={member.status}
+            onSet={(status) => setMemberStatus(status)}
+            // The API lets a placed member say the placement is over; coming back from hired is for an admin.
+            onReturn={member.status === "placed" ? () => setMemberStatus("available") : undefined}
+          />
+        }
         buyouts={shownBuyouts.map((b) => (
           <BuyoutCard
             key={b.id}
