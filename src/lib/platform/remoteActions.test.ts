@@ -45,6 +45,7 @@ it("a refused action throws ApiFailure and does not hide the message", async () 
 
 it.each([
   ["addCredential", () => actions.addCredential({ kind: "certificate", name: "WHMIS", issuer: "Ontario", year: "2024", expires: null }, { getToken }), "POST", "/v1/me/credentials", { kind: "certificate", name: "WHMIS", issuer: "Ontario", year: "2024", expires: null }],
+  ["editCredential", () => actions.editCredential("c1", { kind: "certificate", name: "WHMIS", issuer: "Ontario", year: "2025", expires: null }, { getToken }), "PATCH", "/v1/me/credentials/c1", { kind: "certificate", name: "WHMIS", issuer: "Ontario", year: "2025", expires: null }],
   ["offerBuyout", () => actions.offerBuyout({ memberId: "m1", openingId: null, role: "Cook", amount: 150000, message: "" }, { getToken }), "POST", "/v1/me/buyouts", { memberId: "m1", openingId: null, role: "Cook", amount: 150000, message: "" }],
 ])("%s calls the API route", async (_n, run, method, url, body) => {
   await run();

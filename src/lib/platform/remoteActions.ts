@@ -90,6 +90,11 @@ export async function addCredential(input: CredentialBody, opts?: Opts) {
   return send("POST", "/v1/me/credentials", input, opts, ...CREDENTIALS) as Promise<{ credential: { id: string } }>;
 }
 
+/** Member: change a credential's details. Its proof file stays; it goes back to unchecked. */
+export function editCredential(id: string, input: CredentialBody, opts?: Opts) {
+  return send("PATCH", `/v1/me/credentials/${id}`, input, opts, ...CREDENTIALS);
+}
+
 /** Member: remove a credential and its proof file. */
 export function deleteCredential(id: string, opts?: Opts) {
   return send("DELETE", `/v1/me/credentials/${id}`, undefined, opts, ...CREDENTIALS);

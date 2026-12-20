@@ -44,6 +44,7 @@ public static class CredentialsEndpoints
     {
         var g = v1.MapGroup("/me/credentials").RequireAuthorization(Policies.Member);
         g.MapPost("", AddAsync).Validate<CredentialInput>();
+        g.MapPatch("{id:guid}", EditAsync).Validate<CredentialInput>();
         g.MapDelete("{id:guid}", DeleteAsync);
         // Token-authenticated API with no cookies, so there is nothing for a forged form post to ride on.
         g.MapPost("{id:guid}/proof", UploadProofAsync).DisableAntiforgery();
@@ -68,6 +69,24 @@ public static class CredentialsEndpoints
         // A held certificate can open lines that required it.
         await RerunAndNotifyAsync(engine, notifier, log, ct);
         return Envelope.Created(new { credential = Mapping.ToDomain(row) });
+    }
+
+    /// <summary>Changes a credential's details and keeps its proof file. Like a new proof, any edit sends it back to unchecked.</summary>
+    private static async Task<IResult> EditAsync(Guid id, CredentialInput input, CurrentUser user, AppDbContext db, RotationEngine engine, OfferNotifier notifier, ILogger<RotationEngine> log, CancellationToken ct)
+    {
+        var memberId = await user.MemberIdAsync();
+        var row = await db.Credentials.FirstOrDefaultAsync(c => c.Id == id && c.MemberId == memberId, ct) ?? throw ApiException.NotFound();
+        row.Kind = input.Kind;
+        row.Name = input.Name.Trim();
+        row.Issuer = input.Issuer.Trim();
+        row.Year = input.Year;
+        row.Expires = input.Expires;
+        row.Verified = false;
+        await db.SaveChangesAsync(ct);
+
+        // An unchecked certificate can take a member out of lines that required it.
+        await RerunAndNotifyAsync(engine, notifier, log, ct);
+        return Envelope.Ok(new { credential = Mapping.ToDomain(row) });
     }
 
     private static async Task<IResult> DeleteAsync(Guid id, CurrentUser user, AppDbContext db, IStorage storage, RotationEngine engine, OfferNotifier notifier, ILogger<RotationEngine> log, CancellationToken ct)

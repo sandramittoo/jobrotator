@@ -75,6 +75,45 @@ public class CredentialsTests(ApiFactory factory, PostgresFixture postgres) : IC
     }
 
     [Fact]
+    public async Task Editing_a_credential_keeps_its_proof_and_sends_it_back_for_checking()
+    {
+        await SeedMemberAsync("m1");
+        var client = As("m1");
+        var id = await AddCredentialAsync(client);
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync($"/v1/me/credentials/{id}/proof", File(Pdf), Ct)).StatusCode);
+        await using (var scope = factory.Services.CreateAsyncScope())
+            await scope.ServiceProvider.GetRequiredService<AppDbContext>().Credentials.ExecuteUpdateAsync(s => s.SetProperty(c => c.Verified, true), Ct);
+
+        var res = await client.PatchAsJsonAsync($"/v1/me/credentials/{id}", new
+        {
+            kind = "certificate", name = " Food Handler Certificate ", issuer = "Toronto Public Health", year = "2025", expires = (string?)null,
+        }, Ct);
+
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        var c = (await Body(res)).GetProperty("credential");
+        Assert.Equal(id, c.GetProperty("id").GetGuid());
+        Assert.Equal("Food Handler Certificate", c.GetProperty("name").GetString());
+        Assert.Equal("2025", c.GetProperty("year").GetString());
+        Assert.Equal(JsonValueKind.Null, c.GetProperty("expires").ValueKind);
+        Assert.False(c.GetProperty("verified").GetBoolean());
+        Assert.Equal("proof.pdf", c.GetProperty("proof").GetProperty("name").GetString());
+        Assert.Equal(1, factory.Storage.Count);
+    }
+
+    [Fact]
+    public async Task Editing_someone_elses_credential_is_404_and_a_bad_edit_is_422()
+    {
+        await SeedMemberAsync("m1");
+        await SeedMemberAsync("m2");
+        var id = await AddCredentialAsync(As("m1"));
+
+        Assert.Equal(HttpStatusCode.NotFound, (await As("m2").PatchAsJsonAsync($"/v1/me/credentials/{id}", NewCredential("Stolen"), Ct)).StatusCode);
+        var bad = await As("m1").PatchAsJsonAsync($"/v1/me/credentials/{id}", new { kind = "certificate", name = "", issuer = "x", year = "soon" }, Ct);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, bad.StatusCode);
+        Assert.True((await Body(bad)).GetProperty("errors").TryGetProperty("year", out _));
+    }
+
+    [Fact]
     public async Task Invalid_credential_is_422_with_field_errors()
     {
         await SeedMemberAsync("m1");

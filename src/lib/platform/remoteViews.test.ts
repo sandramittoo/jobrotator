@@ -146,7 +146,7 @@ describe("credentialPlan", () => {
   const file = new File(["%PDF"], "p.pdf", { type: "application/pdf" });
 
   it("does nothing when nothing changed", () => {
-    expect(credentialPlan([saved], [asDraft(saved)], new Map())).toEqual({ remove: [], add: [], upload: [] });
+    expect(credentialPlan([saved], [asDraft(saved)], new Map())).toEqual({ remove: [], add: [], edit: [], upload: [] });
   });
 
   it("removes what was taken out and adds what is new, with its file", () => {
@@ -158,13 +158,21 @@ describe("credentialPlan", () => {
   });
 
   it("uploads a new proof for an unchanged credential", () => {
-    expect(credentialPlan([saved], [asDraft(saved)], new Map([["s1", file]]))).toEqual({ remove: [], add: [], upload: [{ id: "s1", file }] });
+    expect(credentialPlan([saved], [asDraft(saved)], new Map([["s1", file]]))).toEqual({ remove: [], add: [], edit: [], upload: [{ id: "s1", file }] });
   });
 
-  it("replaces an edited credential, since the API cannot edit one in place", () => {
+  it("edits a changed credential in place, so its saved proof is kept", () => {
     const plan = credentialPlan([saved], [{ ...asDraft(saved), year: "2025" }], new Map());
-    expect(plan.remove).toEqual(["s1"]);
-    expect(plan.add).toEqual([{ body: { kind: "certificate", name: "WHMIS", issuer: "Ontario", year: "2025", expires: null }, file: undefined }]);
+    expect(plan.remove).toEqual([]);
+    expect(plan.add).toEqual([]);
+    expect(plan.edit).toEqual([{ id: "s1", body: { kind: "certificate", name: "WHMIS", issuer: "Ontario", year: "2025", expires: null } }]);
+    expect(plan.upload).toEqual([]);
+  });
+
+  it("edits a changed credential and uploads the new proof picked for it", () => {
+    const plan = credentialPlan([saved], [{ ...asDraft(saved), name: "WHMIS 2" }], new Map([["s1", file]]));
+    expect(plan.edit.map((e) => e.id)).toEqual(["s1"]);
+    expect(plan.upload).toEqual([{ id: "s1", file }]);
   });
 });
 

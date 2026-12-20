@@ -40,6 +40,7 @@ import {
 import {
   addCredential,
   deleteCredential,
+  editCredential,
   respondToBuyout,
   respondToOffer,
   setMemberStatus,
@@ -1176,6 +1177,7 @@ function RemoteMemberDashboard() {
       const added = await addCredential(body);
       if (file) await uploadProof(added.credential.id, file);
     }
+    for (const { id, body } of plan.edit) await editCredential(id, body);
     for (const { id, file } of plan.upload) await uploadProof(id, file);
     // Start the form again from what the API saved, so new credentials carry their real ids.
     return (await apiFetch<MyMember>("/v1/me/member")).member;

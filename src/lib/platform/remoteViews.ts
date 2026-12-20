@@ -110,28 +110,30 @@ export type CredentialPlan = {
   remove: string[];
   /** New credentials to add, each with the proof file picked for it, if any. */
   add: { body: CredentialBody; file: File | undefined }[];
-  /** Proof files for saved credentials that are otherwise unchanged. */
+  /** Saved credentials whose details changed. Editing keeps the proof file and sends it back to unchecked. */
+  edit: { id: string; body: CredentialBody }[];
+  /** New proof files for saved credentials. */
   upload: { id: string; file: File }[];
 };
 
 /**
- * What to send to make the saved credentials match the edited list. The API
- * cannot edit a credential in place, so a changed one is replaced (and, as
- * any edit does, it goes back to unchecked). `files` holds the proof files
- * picked in the editor, keyed by credential id.
+ * What to send to make the saved credentials match the edited list. A changed
+ * credential is edited in place, so its saved proof stays (and, as any edit
+ * does, it goes back to unchecked). `files` holds the proof files picked in
+ * the editor, keyed by credential id.
  */
 export function credentialPlan(saved: ApiCredential[], draft: Credential[], files: Map<string, File>): CredentialPlan {
-  const plan: CredentialPlan = { remove: [], add: [], upload: [] };
+  const plan: CredentialPlan = { remove: [], add: [], edit: [], upload: [] };
   const draftIds = new Set(draft.map((c) => c.id));
   for (const s of saved) if (!draftIds.has(s.id)) plan.remove.push(s.id);
   for (const c of draft) {
     const before = saved.find((s) => s.id === c.id);
     const file = files.get(c.id);
     if (!before) plan.add.push({ body: credentialBody(c), file });
-    else if (!sameDetails(before, c)) {
-      plan.remove.push(before.id);
-      plan.add.push({ body: credentialBody(c), file });
-    } else if (file) plan.upload.push({ id: c.id, file });
+    else {
+      if (!sameDetails(before, c)) plan.edit.push({ id: c.id, body: credentialBody(c) });
+      if (file) plan.upload.push({ id: c.id, file });
+    }
   }
   return plan;
 }
