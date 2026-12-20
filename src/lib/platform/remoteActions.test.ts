@@ -24,6 +24,7 @@ it.each([
   ["setOpeningStatus", () => actions.setOpeningStatus("o1", "closed", { getToken }), "PATCH", "/v1/me/openings/o1/status", { status: "closed" }],
   ["respondToBuyout", () => actions.respondToBuyout("b1", false, { getToken }), "POST", "/v1/me/buyouts/b1", { accept: false }],
   ["verifyCredential", () => actions.verifyCredential("c1", true, { getToken }), "POST", "/v1/admin/credentials/c1/verify", { verified: true }],
+  ["grantAdmin", () => actions.grantAdmin("sandra@example.test", { getToken }), "POST", "/v1/admin/admins", { email: "sandra@example.test" }],
 ])("%s calls the API route", async (_n, run, method, url, body) => {
   await run();
   expect(lastCall()).toEqual({ url, method, body: JSON.stringify(body) });

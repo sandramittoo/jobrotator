@@ -1,15 +1,18 @@
 "use client";
 
-import { BadgeCheck, Building2, CircleCheck, DollarSign, Megaphone, Plus, RefreshCw, Search, Users } from "lucide-react";
+import { BadgeCheck, Building2, CircleCheck, DollarSign, Megaphone, Plus, RefreshCw, Search, ShieldCheck, Users } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/Button";
 import { FormMessage } from "@/components/ui/FormMessage";
+import { Input } from "@/components/ui/fields";
+import { ApiFailure } from "@/lib/apiClient";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { cn } from "@/lib/format";
 import { remoteEnabled } from "@/lib/platform";
 import { shortDate, timeLeft } from "@/lib/platform/format";
 import { getMembership } from "@/lib/platform/membership";
 import {
+  grantAdmin,
   markBuyoutPaid,
   postOpeningAsAdmin,
   proofUrl,
@@ -40,7 +43,7 @@ import { RotationLineView, type LineRow } from "./RotationLine";
 import { DashboardSkeleton, PlatformShell, RemoteShell, SignOutButton } from "./PlatformShell";
 import { Chip, DashboardHero, EmptyPanel, Panel, PanelTitle, StatTile, Tabs, type HeroFocus } from "./ui";
 
-type Tab = "overview" | "openings" | "members" | "employers" | "buyouts" | "post";
+type Tab = "overview" | "openings" | "members" | "employers" | "buyouts" | "post" | "access";
 
 export function AdminDashboard() {
   // Decided at build time: the API when Clerk is on, the demo store otherwise.
@@ -201,6 +204,7 @@ function AdminView({
   employers,
   formEmployers,
   onPost,
+  access,
 }: {
   stats: AdminStats;
   focus: (setTab: (tab: Tab) => void) => HeroFocus;
@@ -213,6 +217,8 @@ function AdminView({
   employers: EmployerRow[];
   formEmployers: Employer[];
   onPost: (input: Parameters<typeof platform.postOpening>[0]) => void | Promise<unknown>;
+  /** The admin access panel. Only with real accounts: the demo has no one to give access to. */
+  access?: ReactNode;
 }) {
   const [tab, setTab] = useState<Tab>("overview");
 
@@ -254,6 +260,7 @@ function AdminView({
             { id: "employers", label: "Employers", count: stats.employers },
             { id: "buyouts", label: "Buyouts", count: stats.toPay || undefined },
             { id: "post", label: "Add an opening" },
+            ...(access ? [{ id: "access" as const, label: "Admin access" }] : []),
           ]}
         />
       </div>
@@ -357,6 +364,7 @@ function AdminView({
             </table>
           </Panel>
         )}
+        {tab === "access" && access}
         {tab === "post" && (
           <Panel>
             <PanelTitle>Add an opening for an employer</PanelTitle>
@@ -788,8 +796,59 @@ function RemoteAdminDashboard() {
         employers={employers.data.map((e) => ({ ...e, openings: list.filter((o) => o.employerName === e.name).length }))}
         formEmployers={employers.data}
         onPost={(input) => postOpeningAsAdmin(adminOpeningToApi(input))}
+        access={<AdminAccessPanel />}
       />
     </>
+  );
+}
+
+/** Sandra can make someone an admin herself, without asking for a command to be run. */
+function AdminAccessPanel() {
+  const [email, setEmail] = useState("");
+  const [state, setState] = useState<{ status: "idle" | "loading" | "success" | "error"; message: string; field?: string }>({
+    status: "idle",
+    message: "",
+  });
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setState({ status: "loading", message: "" });
+    try {
+      const res = await grantAdmin(email.trim());
+      setState({ status: "success", message: `${res.email} is now an admin. They see the admin view next time they sign in.` });
+      setEmail("");
+    } catch (err) {
+      const field = err instanceof ApiFailure ? err.errors?.email : undefined;
+      setState({ status: "error", message: field ? "" : errorText(err), field });
+    }
+  }
+
+  return (
+    <Panel>
+      <PanelTitle>Give someone admin access</PanelTitle>
+      <p className="-mt-2 mb-6 max-w-xl text-ink-soft">
+        Admins see every member, employer, opening and buyout, including private details. Ask the person to sign up
+        first, then enter the email they used. People with a member or company account cannot also be admins.
+      </p>
+      <form onSubmit={submit} className="flex max-w-xl flex-col gap-4" noValidate>
+        <Input
+          label="Their email"
+          type="email"
+          autoComplete="off"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          error={state.field}
+          required
+        />
+        <div>
+          <Button type="submit" disabled={state.status === "loading" || !email.trim()}>
+            <ShieldCheck aria-hidden className="size-4" />
+            {state.status === "loading" ? "Giving access..." : "Make admin"}
+          </Button>
+        </div>
+        <FormMessage status={state.status === "loading" || state.status === "idle" ? "idle" : state.status} message={state.message} />
+      </form>
+    </Panel>
   );
 }
 

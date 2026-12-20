@@ -6,10 +6,46 @@ using Microsoft.EntityFrameworkCore;
 
 namespace JobRotator.Api.Commands;
 
-/// <summary><c>grant-admin &lt;email&gt;</c>: makes the Clerk user with that email an admin. The only way anyone becomes one.</summary>
+/// <summary>What happened when someone was given admin access.</summary>
+public enum GrantOutcome { Granted, NoSuchUser, HasOtherRole }
+
+/// <summary>
+/// Makes the Clerk user with an email an admin. Used by the <c>grant-admin &lt;email&gt;</c> command and by
+/// admins themselves from the staff view; these are the only ways anyone becomes one.
+/// </summary>
 public static class GrantAdmin
 {
     public const string Actor = "cli:grant-admin";
+
+    /// <summary>The message to show for an outcome other than <see cref="GrantOutcome.Granted"/>.</summary>
+    public static string Explain(GrantOutcome outcome, string email, Role? otherRole) => outcome switch
+    {
+        GrantOutcome.NoSuchUser => $"No one has signed up with {email}. Ask them to sign up first, then try again.",
+        GrantOutcome.HasOtherRole => $"{email} already has a {otherRole.ToString()!.ToLowerInvariant()} account, and one sign-in cannot hold two roles.",
+        _ => $"{email} is an admin.",
+    };
+
+    public static async Task<(GrantOutcome Outcome, Role? OtherRole)> GrantAsync(
+        AppDbContext db, IClerkClient clerk, TimeProvider time, string email, string actor, CancellationToken ct)
+    {
+        var clerkId = await clerk.FindUserIdByEmailAsync(email, ct);
+        if (clerkId is null) return (GrantOutcome.NoSuchUser, null);
+
+        var existing = await db.Accounts.AsNoTracking().Where(a => a.ClerkUserId == clerkId).Select(a => (Role?)a.Role).FirstOrDefaultAsync(ct);
+        if (existing is Role.Member or Role.Employer) return (GrantOutcome.HasOtherRole, existing);
+
+        // The row and Clerk's role go in together, as for members and employers. Granting it again just repeats the Clerk call.
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        if (existing is null)
+        {
+            db.Accounts.Add(new AccountEntity { ClerkUserId = clerkId, Role = Role.Admin });
+            db.Record(time, actor, "admin.grant", clerkId);
+            await db.SaveChangesAsync(ct);
+        }
+        await clerk.SetRoleAsync(clerkId, Role.Admin, ct);
+        await tx.CommitAsync(ct);
+        return (GrantOutcome.Granted, null);
+    }
 
     /// <summary>Returns the process exit code: 0 when the person is an admin afterwards, 1 with a message otherwise.</summary>
     public static async Task<int> RunAsync(IServiceProvider services, string[] args, TextWriter output, CancellationToken ct)
@@ -22,36 +58,12 @@ public static class GrantAdmin
         email = email.Trim();
 
         await using var scope = services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        var clerk = scope.ServiceProvider.GetRequiredService<IClerkClient>();
-        var time = scope.ServiceProvider.GetRequiredService<TimeProvider>();
-
-        var clerkId = await clerk.FindUserIdByEmailAsync(email, ct);
-        if (clerkId is null)
-        {
-            await output.WriteLineAsync($"No Clerk user has the email {email}. Ask them to sign up first, then run this again.");
-            return 1;
-        }
-
-        var existing = await db.Accounts.AsNoTracking().Where(a => a.ClerkUserId == clerkId).Select(a => (Role?)a.Role).FirstOrDefaultAsync(ct);
-        if (existing is Role.Member or Role.Employer)
-        {
-            await output.WriteLineAsync($"{email} already has a {existing.ToString()!.ToLowerInvariant()} account, and one sign-in cannot hold two roles.");
-            return 1;
-        }
-
-        // The row and Clerk's role go in together, as for members and employers. Running it again for an admin just repeats the Clerk call.
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
-        if (existing is null)
-        {
-            db.Accounts.Add(new AccountEntity { ClerkUserId = clerkId, Role = Role.Admin });
-            db.Record(time, Actor, "admin.grant", clerkId);
-            await db.SaveChangesAsync(ct);
-        }
-        await clerk.SetRoleAsync(clerkId, Role.Admin, ct);
-        await tx.CommitAsync(ct);
-
-        await output.WriteLineAsync($"{email} is an admin.");
-        return 0;
+        var (outcome, other) = await GrantAsync(
+            scope.ServiceProvider.GetRequiredService<AppDbContext>(),
+            scope.ServiceProvider.GetRequiredService<IClerkClient>(),
+            scope.ServiceProvider.GetRequiredService<TimeProvider>(),
+            email, Actor, ct);
+        await output.WriteLineAsync(Explain(outcome, email, other));
+        return outcome == GrantOutcome.Granted ? 0 : 1;
     }
 }

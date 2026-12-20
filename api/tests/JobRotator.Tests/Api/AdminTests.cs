@@ -626,6 +626,52 @@ public class AdminTests(ApiFactory factory, PostgresFixture postgres) : IClassFi
         Assert.Equal(500000, Assert.Single(buyouts.EnumerateArray()).GetProperty("amount").GetInt64());
     }
 
+    [Fact]
+    public async Task An_admin_can_give_admin_access_by_email()
+    {
+        factory.Clerk.Users["sandra@example.test"] = "user_sandra";
+
+        var res = await As(Admin).PostAsJsonAsync("/v1/admin/admins", new { email = " Sandra@Example.test " }, Ct);
+
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        Assert.Equal("sandra@example.test", (await Body(res)).GetProperty("email").GetString());
+        Assert.Contains(("user_sandra", Role.Admin), factory.Clerk.Roles);
+        Assert.Equal(HttpStatusCode.OK, (await As("user_sandra").GetAsync("/v1/admin/overview", Ct)).StatusCode);
+        Assert.Contains(await AuditRows(), r => r is { ActorClerkId: Admin, Action: "admin.grant", Target: "user_sandra" });
+    }
+
+    [Fact]
+    public async Task Giving_admin_access_to_an_unknown_email_is_404_with_a_message()
+    {
+        var res = await As(Admin).PostAsJsonAsync("/v1/admin/admins", new { email = "nobody@example.test" }, Ct);
+
+        Assert.Equal(HttpStatusCode.NotFound, res.StatusCode);
+        Assert.Contains("sign up first", (await Body(res)).GetProperty("message").GetString());
+        Assert.Empty(factory.Clerk.Roles);
+    }
+
+    [Fact]
+    public async Task Giving_admin_access_to_a_member_is_409_and_changes_nothing()
+    {
+        await JoinAs("user_member", "Pat Member", "pat@example.test");
+        factory.Clerk.Users["pat@example.test"] = "user_member";
+        var rolesBefore = factory.Clerk.Roles.Count;
+
+        var res = await As(Admin).PostAsJsonAsync("/v1/admin/admins", new { email = "pat@example.test" }, Ct);
+
+        Assert.Equal(HttpStatusCode.Conflict, res.StatusCode);
+        Assert.Contains("member account", (await Body(res)).GetProperty("message").GetString());
+        Assert.Equal(rolesBefore, factory.Clerk.Roles.Count);
+    }
+
+    [Fact]
+    public async Task Giving_admin_access_needs_a_real_email_and_an_admin()
+    {
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await As(Admin).PostAsJsonAsync("/v1/admin/admins", new { email = "not an email" }, Ct)).StatusCode);
+        await JoinAs("user_member", "Pat Member", "pat@example.test");
+        Assert.Equal(HttpStatusCode.Forbidden, (await As("user_member").PostAsJsonAsync("/v1/admin/admins", new { email = "x@example.test" }, Ct)).StatusCode);
+    }
+
     private async Task<(int Code, string Output)> GrantAsync(params string[] args)
     {
         var output = new StringWriter();
@@ -655,7 +701,7 @@ public class AdminTests(ApiFactory factory, PostgresFixture postgres) : IClassFi
         var (code, output) = await GrantAsync("nobody@example.test");
 
         Assert.Equal(1, code);
-        Assert.Contains("No Clerk user has the email nobody@example.test", output);
+        Assert.Contains("No one has signed up with nobody@example.test", output);
         Assert.Equal(1, await InDb(db => db.Accounts.CountAsync(Ct)));
         Assert.Empty(factory.Clerk.Roles);
     }

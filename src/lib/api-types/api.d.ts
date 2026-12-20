@@ -1480,6 +1480,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/admins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["GrantAdminInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/forms/contact": {
         parameters: {
             query?: never;
@@ -1905,6 +1942,9 @@ export interface components {
             name: null | string;
             contact: null | string;
             location: null | components["schemas"]["Location"];
+        };
+        GrantAdminInput: {
+            email: string;
         };
         /** @enum {string} */
         Group: "student" | "senior" | "volunteer" | "fair-chance";

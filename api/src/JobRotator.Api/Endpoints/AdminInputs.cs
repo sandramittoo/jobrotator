@@ -48,6 +48,17 @@ public sealed class AdminMemberStatusValidator : AbstractValidator<AdminMemberSt
         RuleFor(x => x.Status).IsInEnum().WithMessage("Choose available, placed, paused or hired.");
 }
 
+/// <summary>The email of someone who has signed up, to give admin access.</summary>
+public record GrantAdminInput(string Email);
+
+public sealed class GrantAdminValidator : AbstractValidator<GrantAdminInput>
+{
+    public GrantAdminValidator() =>
+        RuleFor(x => x.Email)
+            .Must(e => e is { Length: > 0 and <= 254 } && System.Net.Mail.MailAddress.TryCreate(e.Trim(), out _) && e.Contains('.'))
+            .WithMessage("Enter the email they signed up with.");
+}
+
 public sealed class VerifyCredentialValidator : AbstractValidator<VerifyCredentialInput>
 {
     public VerifyCredentialValidator() =>

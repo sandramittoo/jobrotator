@@ -1,4 +1,5 @@
 using JobRotator.Api.Auth;
+using JobRotator.Api.Commands;
 using JobRotator.Api.Data;
 using JobRotator.Api.Data.Entities;
 using JobRotator.Api.Domain;
@@ -34,6 +35,21 @@ public static class AdminEndpoints
         g.MapPost("/openings", PostOpeningAsync).Validate<AdminOpeningInput>();
         g.MapPatch("/openings/{id:guid}/status", SetOpeningStatusAsync).Validate<OpeningStatusInput>();
         g.MapGet("/buyouts", ListBuyoutsAsync);
+        g.MapPost("/admins", GrantAdminAsync).Validate<GrantAdminInput>();
+    }
+
+    /// <summary>Gives someone who has already signed up admin access. Members and employers cannot also be admins.</summary>
+    private static async Task<IResult> GrantAdminAsync(
+        GrantAdminInput input, CurrentUser user, AppDbContext db, IClerkClient clerk, TimeProvider time, CancellationToken ct)
+    {
+        var email = input.Email.Trim().ToLowerInvariant();
+        var (outcome, other) = await GrantAdmin.GrantAsync(db, clerk, time, email, user.ClerkId, ct);
+        return outcome switch
+        {
+            GrantOutcome.NoSuchUser => throw new ApiException(404, GrantAdmin.Explain(outcome, email, other)),
+            GrantOutcome.HasOtherRole => throw ApiException.Conflict(GrantAdmin.Explain(outcome, email, other)),
+            _ => Envelope.Ok(new { email }),
+        };
     }
 
     private static async Task<IResult> OverviewAsync(AppDbContext db, CancellationToken ct)

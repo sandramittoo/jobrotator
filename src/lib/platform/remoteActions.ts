@@ -83,6 +83,11 @@ export function verifyCredential(credentialId: string, verified: boolean, opts?:
   return send("POST", `/v1/admin/credentials/${credentialId}/verify`, { verified }, opts, "/v1/admin/members", "/v1/me/member");
 }
 
+/** Admin: give someone who has signed up admin access, by the email they signed up with. */
+export function grantAdmin(email: string, opts?: Opts) {
+  return send("POST", "/v1/admin/admins", { email }, opts) as Promise<{ email: string }>;
+}
+
 const CREDENTIALS = ["/v1/me/member", "/v1/me/offers", "/v1/admin/members"];
 
 /** Member: add a degree, diploma, certificate or licence. It starts unchecked. */
