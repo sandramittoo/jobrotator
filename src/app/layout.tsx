@@ -7,7 +7,7 @@ import { Header } from "@/components/layout/Header";
 import { StructuredData } from "@/components/layout/StructuredData";
 import { clerkTheme } from "@/components/auth/ClerkTheme";
 import { clerkEnabled, clerkPublishableKey } from "@/lib/authMode";
-import { SITE_URL } from "@/lib/site";
+import { INDEXABLE, SITE_URL } from "@/lib/site";
 import "./globals.css";
 
 // Figtree: a warm, open sans for headings, text and buttons; easy to read at
@@ -40,6 +40,11 @@ export const metadata: Metadata = {
     locale: "en_CA",
   },
   twitter: { card: "summary_large_image" },
+  applicationName: "Job Rotator",
+  // Copies of the site (the demo, previews) stay out of search results.
+  robots: INDEXABLE ? undefined : { index: false, follow: false },
+  // The code Google Search Console gives when Job Rotator verifies the site.
+  verification: process.env.GOOGLE_SITE_VERIFICATION ? { google: process.env.GOOGLE_SITE_VERIFICATION } : undefined,
 };
 
 export const viewport: Viewport = {

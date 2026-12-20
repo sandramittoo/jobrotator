@@ -13,8 +13,9 @@ export function StructuredData() {
         "@type": "Organization",
         "@id": `${SITE_URL}/#organization`,
         name: "Job Rotator",
+        alternateName: "JobRotator",
         url: SITE_URL,
-        logo: `${SITE_URL}/icon.svg`,
+        logo: `${SITE_URL}/logo.png`,
         slogan: "Connecting Talent with Opportunity",
         employee: { "@type": "Person", name: "Sandra Mittoo", jobTitle: "Chief Executive Officer" },
       },
@@ -23,6 +24,7 @@ export function StructuredData() {
         "@id": `${SITE_URL}/#website`,
         url: SITE_URL,
         name: "Job Rotator",
+        alternateName: "JobRotator",
         publisher: { "@id": `${SITE_URL}/#organization` },
         potentialAction: {
           "@type": "SearchAction",
