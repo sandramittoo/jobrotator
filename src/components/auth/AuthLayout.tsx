@@ -10,6 +10,7 @@ import chef from "@/assets/collage-chef.jpg";
 import foodbank from "@/assets/collage-foodbank.jpg";
 import office from "@/assets/collage-office.jpg";
 import { LogoMark } from "@/components/layout/Logo";
+import { Tagline } from "@/components/ui/Tagline";
 
 type Tile = { src: StaticImageData; alt: string };
 
@@ -40,11 +41,11 @@ const COLUMNS: Tile[][] = [
  */
 export function AuthLayout({
   children,
-  panelTitle = "Multiple talents. Multiple opportunities.",
+  panelTitle = <Tagline />,
   panelBody = "Every skill you have, matched to every opening that fits.",
 }: {
   children: ReactNode;
-  panelTitle?: string;
+  panelTitle?: ReactNode;
   panelBody?: string;
 }) {
   return (

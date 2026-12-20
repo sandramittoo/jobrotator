@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { JoinWizard } from "@/components/platform/JoinWizard";
 import { Container, Eyebrow } from "@/components/ui/SectionHeading";
 import { PageTransition } from "@/components/ui/PageTransition";
+import { Tagline } from "@/components/ui/Tagline";
 
 export const metadata: Metadata = {
   title: "Create your profile",
@@ -82,8 +83,8 @@ export default function JoinPage() {
         <div className="grid gap-10 lg:grid-cols-[0.8fr_1.2fr] lg:gap-14">
           <div className="lg:sticky lg:top-28 lg:self-start">
             <Eyebrow>Create your profile</Eyebrow>
-            <h1 className="mt-5 font-display text-[clamp(2.4rem,5.5vw,4rem)] leading-[0.98] font-bold tracking-[-0.035em]">
-              Multiple talents. Multiple opportunities.
+            <h1 className="mt-5 font-display text-[clamp(1.75rem,8.6vw,2.4rem)] leading-[0.98] sm:text-[clamp(2.4rem,5.5vw,4rem)] font-bold tracking-[-0.035em]">
+              <Tagline />
             </h1>
             <p className="mt-5 max-w-md text-lg leading-relaxed text-ink-soft">
               Tell us what you can do and when you can work. We put you in line

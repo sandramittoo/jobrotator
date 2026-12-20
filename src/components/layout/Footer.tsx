@@ -32,10 +32,11 @@ const GROUPS = [
       { href: "/jobs?remote=1", label: "Remote roles" },
       { href: "/jobs?tool=quiz", label: "Work style quiz" },
       { href: "/jobs?tool=cv", label: "CV builder" },
+      { href: "/certificates", label: "Get certificates" },
     ],
   },
   {
-    title: "For employers",
+    title: "For corporations",
     links: [
       { href: "/hire", label: "Post an opening" },
       { href: "/#employers-form", label: "Request talent" },

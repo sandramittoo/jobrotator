@@ -67,7 +67,7 @@ const TABS: Tab[] = [
   },
   {
     id: "employers",
-    label: "For Employers",
+    label: "For Corporations",
     caption: "People who are ready to make an impact from day one.",
     photo: colleagues,
     alt: "Three colleagues reviewing a tablet together outside an office building",
@@ -187,7 +187,7 @@ export function HowItWorks() {
                 tabIndex={i === active ? 0 : -1}
                 onClick={() => setActive(i)}
                 className={cn(
-                  "relative inline-flex h-11 items-center gap-2 rounded-full px-5 text-sm font-semibold whitespace-nowrap transition-colors duration-300 sm:px-7",
+                  "relative inline-flex h-11 items-center gap-2 rounded-full px-3.5 text-sm font-semibold whitespace-nowrap transition-colors duration-300 sm:px-7",
                   i === active ? "text-ink" : "text-ink-soft hover:text-fg",
                   // Until the highlight is measured, the active tab carries its own background.
                   i === active && !pill && "bg-paper shadow-lift",

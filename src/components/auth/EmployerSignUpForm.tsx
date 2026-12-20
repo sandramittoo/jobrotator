@@ -25,7 +25,7 @@ type Outcome = { errors?: Record<string, string>; failure?: string } | void;
 
 function Heading() {
   return (
-    <AuthHeading eyebrow="For employers" title="Register your company">
+    <AuthHeading eyebrow="For corporations" title="Register your company">
       Free to register. Post your first opening straight after.
     </AuthHeading>
   );

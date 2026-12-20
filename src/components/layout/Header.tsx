@@ -66,10 +66,10 @@ export function Header() {
       >
         Skip to content
       </a>
-      <div className="mx-auto grid h-[72px] w-full max-w-[1320px] grid-cols-[1fr_auto] items-center gap-4 px-5 xl:gap-6 sm:px-8 lg:grid-cols-[1fr_auto_1fr]">
+      <div className="mx-auto grid h-[72px] w-full max-w-[1320px] grid-cols-[1fr_auto] items-center gap-4 px-5 xl:gap-6 sm:px-8 xl:grid-cols-[1fr_auto_1fr]">
         <Logo intro collapsed={scrolled} tone={scrolled ? "paper" : "ink"} />
 
-        <nav aria-label="Main" className="hidden items-center gap-5 lg:flex">
+        <nav aria-label="Main" className="hidden items-center gap-5 xl:flex">
           <ul className="flex items-center gap-1">
             {NAV_LINKS.map((link) => {
               const active = link.href === pathname;
@@ -147,7 +147,7 @@ export function Header() {
             aria-haspopup="dialog"
             aria-expanded={menuOpen}
             className={cn(
-              "inline-flex h-10 items-center gap-2 rounded-xl border px-4 text-sm font-medium transition-colors lg:hidden",
+              "inline-flex h-10 items-center gap-2 rounded-xl border px-4 text-sm font-medium transition-colors xl:hidden",
               scrolled
                 ? "border-paper/30 text-paper hover:border-paper"
                 : "border-line text-fg hover:border-ink",

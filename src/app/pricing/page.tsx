@@ -82,7 +82,7 @@ export default function PricingPage() {
 
         <section aria-labelledby="employers-title" className="mt-16">
           <h2 id="employers-title" className="font-display text-2xl font-bold tracking-[-0.03em] sm:text-3xl">
-            For employers
+            For corporations
           </h2>
           <div className="mt-6 grid gap-3 lg:grid-cols-3">
             <div className="card flex flex-col p-6">

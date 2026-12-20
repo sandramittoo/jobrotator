@@ -53,7 +53,7 @@ const GROUPS: { title: string; items: { q: string; a: string }[] }[] = [
     ],
   },
   {
-    title: "For employers",
+    title: "For corporations",
     items: [
       {
         q: "How do I post an opening?",

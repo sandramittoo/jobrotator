@@ -18,6 +18,7 @@ import volunteer from "@/assets/welcome-volunteer.jpg";
 import { PartnerLogo } from "@/components/partners/PartnerLogo";
 import { Button } from "@/components/ui/Button";
 import { programmeSponsor, type Partner } from "@/data/partners";
+import { Tagline } from "@/components/ui/Tagline";
 import { Container, SectionHeading } from "@/components/ui/SectionHeading";
 
 const GROUPS: { icon: LucideIcon; title: string; body: string; photo: StaticImageData; alt: string; position?: string }[] = [
@@ -63,7 +64,7 @@ export function EveryoneWelcome() {
             id="welcome-title"
             eyebrow="Everyone welcome"
             index="03"
-            title="Multiple talents. Multiple opportunities."
+            title={<Tagline />}
             intro="Most agencies match one person to one job. Job Rotator matches every talent you have to every opportunity that fits, at every stage of life."
           />
           <div className="flex flex-wrap gap-2 self-start lg:self-auto">

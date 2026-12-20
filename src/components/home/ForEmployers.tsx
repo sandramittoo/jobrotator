@@ -62,7 +62,7 @@ export function ForEmployers() {
           <div className="flex flex-col">
             <SectionHeading
               id="employers-title"
-              eyebrow="For employers"
+              eyebrow="For corporations"
               index="04"
               title="Quickly build the team your work needs."
               intro="From a single key hire to a rotating seasonal crew, we handle the search so you can stay focused on running your business."
