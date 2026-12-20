@@ -64,7 +64,7 @@ export function Contact() {
 function ContactForm() {
   const { onSubmit, onChange, errors, status, message } = useFormSubmit({
     schema: contactSchema,
-    endpoint: "/api/contact",
+    endpoint: "/v1/forms/contact",
   });
   const busy = status === "submitting";
   return (
@@ -103,7 +103,7 @@ function ContactForm() {
 function SubscribeForm() {
   const { onSubmit, onChange, errors, status, message } = useFormSubmit({
     schema: subscribeSchema,
-    endpoint: "/api/subscribe",
+    endpoint: "/v1/forms/subscribe",
   });
   const busy = status === "submitting";
   return (

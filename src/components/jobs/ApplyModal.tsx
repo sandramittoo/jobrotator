@@ -1,12 +1,12 @@
 "use client";
 
-import { CircleCheck, FileText, LoaderCircle, Send } from "lucide-react";
+import { CircleCheck, FileText, Info, LoaderCircle, Send } from "lucide-react";
 import { useState, useSyncExternalStore } from "react";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/dialog";
 import { FormMessage } from "@/components/ui/FormMessage";
 import { Checkbox, FileInput, Honeypot, Input, Textarea } from "@/components/ui/fields";
-import type { Job } from "@/data/jobs";
+import { isSampleJob, type Job } from "@/data/jobs";
 import { applySchema, CV_ACCEPT, validateCv } from "@/lib/schemas";
 import { useFormSubmit } from "@/lib/useFormSubmit";
 import { cvSnapshot, readCv, subscribeCv } from "@/lib/cv";
@@ -20,15 +20,34 @@ export function ApplyModal({ job, onClose }: { job: Job | null; onClose: () => v
       title={job ? `Apply for ${job.title}` : "Apply"}
       description={job ? `${job.company} · ${job.location} · ${job.type}` : undefined}
     >
-      {job && <ApplyForm key={job.id} job={job} onDone={onClose} />}
+      {job && (isSampleJob(job.id) ? <SampleNote onDone={onClose} /> : <ApplyForm key={job.id} job={job} onDone={onClose} />)}
     </Modal>
+  );
+}
+
+/** Sample listings show what the board looks like; there is no employer behind them to receive an application. */
+function SampleNote({ onDone }: { onDone: () => void }) {
+  return (
+    <div role="status" className="flex flex-col items-center py-6 text-center">
+      <span className="grid size-16 place-items-center rounded-full bg-surface text-fg">
+        <Info aria-hidden className="size-8" />
+      </span>
+      <h3 className="mt-6 font-display text-2xl font-bold tracking-[-0.03em]">This is a sample listing</h3>
+      <p className="mt-2 max-w-sm leading-relaxed text-ink-soft">
+        It shows how jobs appear on Job Rotator, so there is no one to apply to yet. Real openings from employers are listed
+        first on the board.
+      </p>
+      <Button onClick={onDone} className="mt-8" autoFocus>
+        Back to jobs
+      </Button>
+    </div>
   );
 }
 
 function ApplyForm({ job, onDone }: { job: Job; onDone: () => void }) {
   const { onSubmit, onChange, errors, status, message } = useFormSubmit({
     schema: applySchema,
-    endpoint: "/api/apply",
+    endpoint: "/v1/applications",
     multipart: true,
     resetOnSuccess: false,
     validateExtra: (data) => {

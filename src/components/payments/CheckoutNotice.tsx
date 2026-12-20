@@ -3,6 +3,7 @@
 import { CircleAlert, CircleCheck, LoaderCircle, X } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
+import { apiFetch } from "@/lib/apiClient";
 
 type Result = { state: "checking" } | { state: "paid"; amount: number; currency: string } | { state: "failed" };
 
@@ -21,13 +22,15 @@ export function CheckoutNotice() {
   useEffect(() => {
     if (checkout !== "success" || !sessionId) return;
     let cancelled = false;
-    fetch(`/api/checkout/stripe/session?id=${encodeURIComponent(sessionId)}`)
-      .then((r) => r.json())
+    apiFetch<{ paid: boolean; amountCents: number; currency: string }>(
+      `/v1/checkout/sessions/${encodeURIComponent(sessionId)}`,
+      { auth: false },
+    )
       .then((data) => {
         if (cancelled) return;
         setResult({
           id: sessionId,
-          value: data.ok && data.paid ? { state: "paid", amount: data.amount, currency: data.currency } : { state: "failed" },
+          value: data.paid ? { state: "paid", amount: data.amountCents / 100, currency: data.currency } : { state: "failed" },
         });
       })
       .catch(() => !cancelled && setResult({ id: sessionId, value: { state: "failed" } }));

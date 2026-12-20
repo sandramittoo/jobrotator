@@ -37,6 +37,7 @@ public static class PaymentsEndpoints
     {
         // Anyone may buy an advert, as on the site today. An advert for a particular opening needs that opening's employer.
         v1.MapPost("/checkout/advert", AdvertAsync).AllowAnonymous().Validate<AdvertCheckoutInput>();
+        v1.MapGet("/checkout/sessions/{id}", StatusAsync).AllowAnonymous();
         v1.MapPost("/me/subscription/checkout", SubscriptionAsync).RequireAuthorization(Policies.Member);
         // Anonymous, but nothing is read until the signature over the raw body checks out.
         v1.MapPost("/webhooks/stripe", WebhookAsync).AllowAnonymous().DisableAntiforgery();
@@ -87,6 +88,17 @@ public static class PaymentsEndpoints
             PlanCatalog.MembershipCents(member.Plan), TaxCode: null, Monthly: true, metadata, member.Email,
             $"{site}/?checkout=success&session_id={{CHECKOUT_SESSION_ID}}", $"{site}/?checkout=cancelled", PlanCatalog.PaymentMethodTypes), ct);
         return Envelope.Ok(new { url });
+    }
+
+    /// <summary>
+    /// Confirms a finished Checkout session for the page Stripe sent the buyer back to. Anyone holding the session id may ask,
+    /// as with the old site route: the answer is only paid or not and the amount, never who paid.
+    /// </summary>
+    private static async Task<IResult> StatusAsync(string id, IStripeGateway stripe, CancellationToken ct)
+    {
+        if (!id.StartsWith("cs_", StringComparison.Ordinal) || id.Length > 255) throw ApiException.BadRequest("Missing session.");
+        var status = await stripe.GetCheckoutAsync(id, ct) ?? throw new ApiException(404, "We could not find that payment.");
+        return Envelope.Ok(new { paid = status.Paid, amountCents = status.AmountCents, currency = status.Currency });
     }
 
     private static string SiteUrl(AppOptions o) => (o.SiteUrl ?? throw new InvalidOperationException("SITE_URL is not set.")).TrimEnd('/');

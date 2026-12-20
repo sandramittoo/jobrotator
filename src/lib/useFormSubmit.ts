@@ -2,13 +2,14 @@
 
 import { useState, type FormEvent } from "react";
 import type { z } from "zod";
-import type { ApiResult } from "./api";
+import { ApiFailure, apiFetch } from "./apiClient";
 import { toFieldErrors, type FieldErrors } from "./schemas";
 
 export type FormStatus = "idle" | "submitting" | "success" | "error";
 
 type Options = {
   schema: z.ZodType;
+  /** The API path, such as /v1/forms/contact. Every form is public, so no sign-in token is sent. */
   endpoint: string;
   /** Send multipart FormData (for file uploads) instead of JSON. */
   multipart?: boolean;
@@ -59,20 +60,19 @@ export function useFormSubmit({
     setStatus("submitting");
     setMessage("");
     try {
-      const res = await fetch(endpoint, {
+      const result = await apiFetch<{ message?: string }>(endpoint, {
         method: "POST",
-        body: multipart ? data : JSON.stringify(values),
-        headers: multipart ? undefined : { "Content-Type": "application/json" },
+        auth: false,
+        ...(multipart ? { form: data } : { json: values }),
       });
-      const result = (await res.json()) as ApiResult;
-      if (!result.ok) {
-        fail(form, result.errors ?? {}, result.message);
+      setStatus("success");
+      setMessage(result.message ?? "Sent.");
+      if (resetOnSuccess) form.reset();
+    } catch (error) {
+      if (error instanceof ApiFailure) {
+        fail(form, error.errors ?? {}, error.message);
         return;
       }
-      setStatus("success");
-      setMessage(result.message);
-      if (resetOnSuccess) form.reset();
-    } catch {
       setStatus("error");
       setMessage("Something went wrong on our side. Please try again.");
     }

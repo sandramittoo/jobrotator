@@ -17,6 +17,9 @@ public sealed record CheckoutRequest(
     IReadOnlyDictionary<string, string> Metadata, string? CustomerEmail, string SuccessUrl, string CancelUrl,
     IReadOnlyList<string> PaymentMethodTypes);
 
+/// <summary>What a finished Checkout session says about the money: whether it was paid, and how much.</summary>
+public sealed record CheckoutStatus(bool Paid, long AmountCents, string Currency);
+
 /// <summary>The one thing the API asks Stripe to create. Tests swap it for a fake so nothing calls Stripe.</summary>
 public interface IStripeGateway
 {
@@ -25,6 +28,9 @@ public interface IStripeGateway
 
     /// <summary>Cancels a subscription at once. One that is already cancelled, or that Stripe does not know, counts as done.</summary>
     Task CancelSubscriptionAsync(string subscriptionId, CancellationToken ct);
+
+    /// <summary>Looks up a Checkout session by id, so the site can confirm a payment without trusting its own URL. Null when Stripe does not know the id.</summary>
+    Task<CheckoutStatus?> GetCheckoutAsync(string sessionId, CancellationToken ct);
 }
 
 /// <summary>The packages employers can buy and the prices members pay, ported from <c>src/lib/plans.ts</c> and <c>src/lib/platform/membership.ts</c>.</summary>
@@ -85,6 +91,8 @@ public sealed class DisabledStripeGateway : IStripeGateway
     public Task<string> CreateCheckoutAsync(CheckoutRequest request, CancellationToken ct) => throw new ApiException(503, Message);
 
     public Task CancelSubscriptionAsync(string subscriptionId, CancellationToken ct) => Task.CompletedTask;
+
+    public Task<CheckoutStatus?> GetCheckoutAsync(string sessionId, CancellationToken ct) => throw new ApiException(503, Message);
 }
 
 /// <summary>Talks to Stripe with STRIPE_SECRET_KEY. The client is built on first use, so the key is only needed when a session is opened.</summary>
@@ -112,6 +120,22 @@ public sealed class StripeGateway(IOptions<AppOptions> options) : IStripeGateway
         catch (StripeException ex) when (AlreadyEnded(ex))
         {
             // Already gone or already cancelled at Stripe: what we wanted.
+        }
+    }
+
+    public async Task<CheckoutStatus?> GetCheckoutAsync(string sessionId, CancellationToken ct)
+    {
+        var key = options.Value.StripeSecretKey;
+        if (string.IsNullOrWhiteSpace(key)) throw new ApiException(503, "Stripe is not configured on this deployment.");
+        _sessions ??= new SessionService(new StripeClient(key));
+        try
+        {
+            var session = await _sessions.GetAsync(sessionId, cancellationToken: ct);
+            return new CheckoutStatus(session.PaymentStatus == "paid", session.AmountTotal ?? 0, (session.Currency ?? PlanCatalog.Currency).ToUpperInvariant());
+        }
+        catch (StripeException ex) when (ex.HttpStatusCode == System.Net.HttpStatusCode.NotFound || ex.StripeError?.Code == "resource_missing")
+        {
+            return null;
         }
     }
 

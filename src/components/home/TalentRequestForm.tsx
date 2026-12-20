@@ -10,7 +10,7 @@ import { useFormSubmit } from "@/lib/useFormSubmit";
 export function TalentRequestForm() {
   const { onSubmit, onChange, errors, status, message } = useFormSubmit({
     schema: talentRequestSchema,
-    endpoint: "/api/talent-request",
+    endpoint: "/v1/forms/talent",
   });
   const busy = status === "submitting";
 

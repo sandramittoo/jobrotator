@@ -10,7 +10,7 @@ import { useFormSubmit } from "@/lib/useFormSubmit";
 export function StartupForm() {
   const { onSubmit, onChange, errors, status, message } = useFormSubmit({
     schema: startupSchema,
-    endpoint: "/api/startup",
+    endpoint: "/v1/forms/startup",
   });
   const busy = status === "submitting";
 

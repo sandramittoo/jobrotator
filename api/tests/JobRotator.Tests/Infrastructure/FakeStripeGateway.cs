@@ -27,9 +27,16 @@ public sealed class FakeStripeGateway : IStripeGateway
     /// <summary>When set, creating a session throws, as if Stripe were down.</summary>
     public bool Down { get; set; }
 
+    /// <summary>The Checkout sessions Stripe knows, by id. Any other id is unknown.</summary>
+    public ConcurrentDictionary<string, CheckoutStatus> Sessions { get; } = new();
+
+    public Task<CheckoutStatus?> GetCheckoutAsync(string sessionId, CancellationToken ct) =>
+        Task.FromResult(Sessions.TryGetValue(sessionId, out var status) ? status : null);
+
     public void Clear()
     {
         _requests.Clear();
+        Sessions.Clear();
         _cancelled.Clear();
         Down = false;
     }

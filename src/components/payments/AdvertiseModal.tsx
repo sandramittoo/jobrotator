@@ -4,6 +4,7 @@ import { Check, CircleAlert, CreditCard, FlaskConical, LoaderCircle, Lock } from
 import { useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/dialog";
+import { apiFetch } from "@/lib/apiClient";
 import { cn } from "@/lib/format";
 import { CURRENCY, PLANS, type PlanId } from "@/lib/plans";
 
@@ -11,15 +12,6 @@ type Status =
   | { kind: "idle" }
   | { kind: "redirecting" }
   | { kind: "error"; message: string };
-
-async function postJson<T>(url: string, body: unknown): Promise<T & { ok: boolean; message?: string }> {
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  return res.json();
-}
 
 export function AdvertiseModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   return (
@@ -42,8 +34,9 @@ function Checkout() {
   async function payWithStripe() {
     setStatus({ kind: "redirecting" });
     try {
-      const data = await postJson<{ url?: string }>("/api/checkout/stripe", { planId });
-      if (!data.ok || !data.url) throw new Error(data.message);
+      // Public route: anyone can buy an advert, signed in or not.
+      const data = await apiFetch<{ url?: string }>("/v1/checkout/advert", { method: "POST", json: { planId }, auth: false });
+      if (!data.url) throw new Error("Could not start checkout.");
       window.location.assign(data.url);
     } catch (error) {
       setStatus({ kind: "error", message: (error as Error).message || "Could not start checkout." });

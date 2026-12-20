@@ -549,4 +549,48 @@ public class PaymentsTests(ApiFactory factory, PostgresFixture postgres) : IClas
         Assert.Equal(HttpStatusCode.Forbidden, (await As("user_acme").GetAsync("/v1/admin/payments", Ct)).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await factory.CreateClient().GetAsync("/v1/admin/payments", Ct)).StatusCode);
     }
+
+    // ---- checkout status ----
+
+    [Fact]
+    public async Task Checkout_status_reports_a_paid_session_in_cents()
+    {
+        factory.Stripe.Sessions["cs_paid"] = new CheckoutStatus(Paid: true, AmountCents: 24900, Currency: "CAD");
+
+        var res = await factory.CreateClient().GetAsync("/v1/checkout/sessions/cs_paid", Ct);
+
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        var body = await Body(res);
+        Assert.True(body.GetProperty("paid").GetBoolean());
+        Assert.Equal(24900, body.GetProperty("amountCents").GetInt64());
+        Assert.Equal("CAD", body.GetProperty("currency").GetString());
+    }
+
+    [Fact]
+    public async Task Checkout_status_of_an_unknown_session_is_404()
+    {
+        var res = await factory.CreateClient().GetAsync("/v1/checkout/sessions/cs_nobody", Ct);
+
+        Assert.Equal(HttpStatusCode.NotFound, res.StatusCode);
+        Assert.Equal("We could not find that payment.", (await Body(res)).GetProperty("message").GetString());
+    }
+
+    [Fact]
+    public async Task Checkout_status_needs_a_session_id()
+    {
+        var res = await factory.CreateClient().GetAsync("/v1/checkout/sessions/pi_not_a_session", Ct);
+
+        Assert.Equal(HttpStatusCode.BadRequest, res.StatusCode);
+        Assert.False((await Body(res)).GetProperty("ok").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Checkout_status_answers_503_when_payments_are_not_set_up()
+    {
+        using var off = PaymentsOff();
+
+        var res = await off.CreateClient().GetAsync("/v1/checkout/sessions/cs_paid", Ct);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, res.StatusCode);
+    }
 }
