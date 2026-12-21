@@ -2,6 +2,7 @@
 
 import { ArrowUpRight, LoaderCircle, Mail, Megaphone, Send } from "lucide-react";
 import Link from "next/link";
+import { Letter } from "@/components/illustrations/Spots";
 import { Button } from "@/components/ui/Button";
 import { FormMessage } from "@/components/ui/FormMessage";
 import { Container, Eyebrow, SectionHeading } from "@/components/ui/SectionHeading";
@@ -13,13 +14,16 @@ export function Contact() {
   return (
     <section id="contact" aria-labelledby="contact-title" className="scroll-mt-24 pb-16 sm:pb-24">
       <Container>
-        <SectionHeading
-          id="contact-title"
-          eyebrow="Contact"
-          index="06"
-          title="Let's talk."
-          intro="Questions about a role, a partnership or our services? Send us a note and the right person will get back to you."
-        />
+        <div className="flex items-end justify-between gap-8">
+          <SectionHeading
+            id="contact-title"
+            eyebrow="Contact"
+            index="06"
+            title="Let's talk."
+            intro="Questions about a role, a partnership or our services? Send us a note and the right person will get back to you."
+          />
+          <Letter className="hidden w-52 shrink-0 lg:block" />
+        </div>
         <div className="mt-12 grid gap-4 lg:grid-cols-[1.25fr_1fr]">
           <div className="card p-6 sm:p-10">
             <ContactForm />

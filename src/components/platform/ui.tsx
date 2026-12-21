@@ -87,8 +87,9 @@ export const QUEUE_STATE_LABELS: Record<QueueState, string> = {
   waiting: "In line",
   offered: "Offer out",
   accepted: "Said yes",
-  declined: "Passed",
+  declined: "Said no",
   expired: "No answer",
+  skipped: "Passed over",
 };
 
 export function QueueStateChip({ state }: { state: QueueState }) {
@@ -108,12 +109,25 @@ export function OpeningStatusChip({ status }: { status: OpeningStatus }) {
   return <Chip tone={tone}>{label}</Chip>;
 }
 
-export function EmptyPanel({ icon: Icon, title, children }: { icon: LucideIcon; title: string; children?: ReactNode }) {
+/** An empty list: an icon in a circle, or a spot illustration when `art` is given. */
+export function EmptyPanel({
+  icon: Icon,
+  art,
+  title,
+  children,
+}: {
+  icon: LucideIcon;
+  art?: ReactNode;
+  title: string;
+  children?: ReactNode;
+}) {
   return (
     <div className="flex flex-col items-center gap-3 rounded-[1rem] border border-dashed border-line-strong px-6 py-12 text-center">
-      <span className="grid size-12 place-items-center rounded-full bg-surface text-fg">
-        <Icon aria-hidden className="size-5" />
-      </span>
+      {art ?? (
+        <span className="grid size-12 place-items-center rounded-full bg-surface text-fg">
+          <Icon aria-hidden className="size-5" />
+        </span>
+      )}
       <p className="font-display text-lg font-bold tracking-[-0.02em]">{title}</p>
       {children && <div className="max-w-sm text-ink-soft">{children}</div>}
     </div>
@@ -201,11 +215,14 @@ export function DashboardHero({
   actions,
   stats,
   focus,
+  badge,
   children,
 }: {
   initials: string;
   eyebrow: string;
   title: string;
+  /** Shown beside the title, such as the verified check mark. */
+  badge?: ReactNode;
   subtitle?: ReactNode;
   actions?: ReactNode;
   stats: HeroStat[];
@@ -229,8 +246,9 @@ export function DashboardHero({
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0">
                 <p className="text-sm text-white/70">{eyebrow}</p>
-                <h1 className="mt-0.5 font-display text-[clamp(1.9rem,3.6vw,2.6rem)] leading-[1.04] font-bold tracking-[-0.035em]">
+                <h1 className="mt-0.5 flex items-center gap-2.5 font-display text-[clamp(1.9rem,3.6vw,2.6rem)] leading-[1.04] font-bold tracking-[-0.035em]">
                   {title}
+                  {badge}
                 </h1>
               </div>
               {actions && <div className="flex flex-wrap gap-2 lg:hidden">{actions}</div>}

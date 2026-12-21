@@ -97,6 +97,36 @@ export const openingSchema = z
     requirements: z.array(text(140)).max(8),
     requiredCredentials: z.array(text(100)).max(6),
     spots: z.number().int().min(1, "At least one person.").max(50),
+    // Same rules and words as NewOpeningValidator in the API.
+    rotation: z
+      .object({
+        groupSize: z
+          .number()
+          .int()
+          .min(5, "Choose a group of 5 to 7 people.")
+          .max(7, "Choose a group of 5 to 7 people."),
+        stintWeeks: z
+          .number()
+          .int()
+          .min(2, "Choose stints of 2 to 13 weeks.")
+          .max(13, "Choose stints of 2 to 13 weeks."),
+      })
+      .nullable()
+      .optional(),
+    niche: z
+      .string()
+      .max(60, "Choose a niche from the list.")
+      .nullable()
+      .optional(),
+    openToAnyone: z.boolean().optional(),
+  })
+  .refine((o) => !o.niche || !o.openToAnyone, {
+    message: "Choose a niche or open the role to anyone, not both.",
+    path: ["niche"],
+  })
+  .refine((o) => !o.rotation || o.spots === 1, {
+    message: "A rotation role has one person on a stint at a time.",
+    path: ["spots"],
   })
   .refine((o) => o.kind !== "cover" || o.coverReason !== null, {
     message: "Choose why cover is needed.",

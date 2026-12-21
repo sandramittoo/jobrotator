@@ -25,9 +25,28 @@ public record NewOpeningInput(
     string Summary,
     IReadOnlyList<string> Requirements,
     IReadOnlyList<string> RequiredCredentials,
-    int Spots);
+    int Spots,
+    RotationPlan? Rotation = null,
+    string? Niche = null,
+    bool OpenToAnyone = false)
+{
+    public NewOpening ToNewOpening(Guid employerId) => new(
+        employerId, Title.Trim(), Field, Kind, CoverReason, Location, Workplace, Hours, Start, End, Pay, Summary.Trim(),
+        [.. Requirements.Select(r => r.Trim())], [.. RequiredCredentials.Select(r => r.Trim())], Spots,
+        Rotation, string.IsNullOrWhiteSpace(Niche) ? null : Niche.Trim(), OpenToAnyone);
+}
 
 public record OpeningStatusInput(OpeningStatus Status);
+
+/// <summary>Why the company is passing on the next person. Kept for admins, never shown to the member.</summary>
+public record PassInput(string Reason);
+
+public sealed class PassValidator : AbstractValidator<PassInput>
+{
+    public PassValidator() =>
+        RuleFor(x => x.Reason).Must(v => v is not null && v.Trim().Length is >= 10 and <= 500)
+            .WithMessage("Say why you are passing, in 10 to 500 characters. Job Rotator staff read every reason.");
+}
 
 /// <summary>An opening as its employer sees it in a list: the opening itself, without the line.</summary>
 public record OpeningSummary(
@@ -48,11 +67,14 @@ public record OpeningSummary(
     int Spots,
     OpeningStatus Status,
     DateTimeOffset Posted,
-    Origin Origin)
+    Origin Origin,
+    RotationPlan? Rotation,
+    string? Niche,
+    bool OpenToAnyone)
 {
     public static OpeningSummary From(Opening o) => new(
         o.Id, o.Title, o.Field, o.Kind, o.CoverReason, o.Location, o.Workplace, o.Hours, o.Start, o.End, o.Pay,
-        o.Summary, o.Requirements, o.RequiredCredentials, o.Spots, o.Status, o.Posted, o.Origin);
+        o.Summary, o.Requirements, o.RequiredCredentials, o.Spots, o.Status, o.Posted, o.Origin, o.Rotation, o.Niche, o.OpenToAnyone);
 }
 
 public record OpeningWithCounts(OpeningSummary Opening, QueueCounts Counts);
@@ -117,6 +139,19 @@ public sealed class NewOpeningValidator : AbstractValidator<NewOpeningInput>
             .WithMessage("List up to 8 requirements, each up to 140 characters.");
         RuleFor(x => x.RequiredCredentials).Must(v => v is not null && v.Count <= 10 && v.All(s => s is { Length: >= 1 and <= 100 }))
             .WithMessage("List up to 10 required credentials, each up to 100 characters.");
+        // Same rules and words as openingSchema in src/lib/platform/schemas.ts. Whether the niche is on the list is checked
+        // against the database by the endpoint, since admins can add niches.
+        RuleFor(x => x.Niche).Must(v => v is null || v.Trim().Length <= 60).WithMessage("Choose a niche from the list.");
+        RuleFor(x => x.Niche).Must((x, v) => string.IsNullOrWhiteSpace(v) || !x.OpenToAnyone)
+            .WithMessage("Choose a niche or open the role to anyone, not both.");
+        When(x => x.Rotation is not null, () =>
+        {
+            RuleFor(x => x.Rotation!.GroupSize).InclusiveBetween(RotationPlan.MinGroup, RotationPlan.MaxGroup)
+                .WithMessage("Choose a group of 5 to 7 people.").OverridePropertyName("rotation.groupSize");
+            RuleFor(x => x.Rotation!.StintWeeks).InclusiveBetween(RotationPlan.MinWeeks, RotationPlan.MaxWeeks)
+                .WithMessage("Choose stints of 2 to 13 weeks.").OverridePropertyName("rotation.stintWeeks");
+            RuleFor(x => x.Spots).Equal(1).WithMessage("A rotation role has one person on a stint at a time.");
+        });
     }
 }
 

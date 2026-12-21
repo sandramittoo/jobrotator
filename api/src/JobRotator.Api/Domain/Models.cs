@@ -48,7 +48,15 @@ public record Member(
     MemberStatus Status,
     DateTimeOffset Joined,
     DateTimeOffset? LastPlaced,
-    IReadOnlyList<Placement> Placements);
+    IReadOnlyList<Placement> Placements,
+    SignedAgreement? Agreement,
+    DateTimeOffset? PhoneVerifiedAt);
+
+/// <summary>The member agreement as the member signed it: which version, the full name they typed as their signature, and when.</summary>
+public record SignedAgreement(int Version, string SignedName, DateTimeOffset SignedAt);
+
+/// <summary>A published version of the member agreement. Each version is kept, so what someone signed can always be shown.</summary>
+public record Agreement(int Version, string Title, string Body, DateTimeOffset PublishedAt);
 
 public record Employer(
     Guid Id,
@@ -60,7 +68,10 @@ public record Employer(
 
 public record Pay(long Amount, PayPeriod Period);
 
-/// <summary>Tier: 0 = matched on the primary skill, 1 = second, 2 = third.</summary>
+/// <summary>
+/// Tier: 0 = matched on the primary skill, 1 = second, 2 = third. A yes to a rotation role books a stint, from
+/// <paramref name="StintStart"/> to <paramref name="StintEnd"/> inclusive; other entries have no stint.
+/// </summary>
 public record QueueEntry(
     Guid MemberId,
     int Tier,
@@ -68,7 +79,24 @@ public record QueueEntry(
     QueueState State,
     DateTimeOffset? OfferedAt,
     DateTimeOffset? RespondBy,
-    DateTimeOffset? RespondedAt);
+    DateTimeOffset? RespondedAt,
+    DateOnly? StintStart = null,
+    DateOnly? StintEnd = null);
+
+/// <summary>
+/// A role worked in turns: a group of <paramref name="GroupSize"/> people (5 to 7) each works a stint of
+/// <paramref name="StintWeeks"/> weeks (2 to 13), then goes to the back of the line and can rotate again.
+/// </summary>
+public record RotationPlan(int GroupSize, int StintWeeks)
+{
+    public const int MinGroup = 5;
+    public const int MaxGroup = 7;
+    public const int MinWeeks = 2;
+    public const int MaxWeeks = 13;
+}
+
+/// <summary>A member who asked to join one role's line, which can take them outside their usual niche.</summary>
+public record Application(Guid MemberId, DateTimeOffset AppliedAt);
 
 public record Opening(
     Guid Id,
@@ -90,7 +118,26 @@ public record Opening(
     OpeningStatus Status,
     DateTimeOffset Posted,
     Origin Origin,
-    IReadOnlyList<QueueEntry> Queue);
+    IReadOnlyList<QueueEntry> Queue,
+    RotationPlan? Rotation = null,
+    string? Niche = null,
+    bool OpenToAnyone = false,
+    IReadOnlyList<Application>? Applicants = null)
+{
+    /// <summary>
+    /// Null for a one-off line (cover and the like). A rotation role keeps one person on a stint at a time, with the
+    /// next stint booked ahead.
+    /// </summary>
+    public RotationPlan? Rotation { get; init; } = Rotation;
+
+    /// <summary>When set, only people with this niche in the role's field match (or who applied). Null matches the whole field.</summary>
+    public string? Niche { get; init; } = Niche;
+
+    /// <summary>Entry-level work: every available person in reach matches, whatever their skills.</summary>
+    public bool OpenToAnyone { get; init; } = OpenToAnyone;
+
+    public IReadOnlyList<Application> Applicants { get; init; } = Applicants ?? [];
+}
 
 public record Buyout(
     Guid Id,
@@ -121,4 +168,7 @@ public record NewOpening(
     string Summary,
     IReadOnlyList<string> Requirements,
     IReadOnlyList<string> RequiredCredentials,
-    int Spots);
+    int Spots,
+    RotationPlan? Rotation = null,
+    string? Niche = null,
+    bool OpenToAnyone = false);

@@ -172,6 +172,10 @@ Photos in `src/assets/welcome-*` and `src/assets/collage-*` come from
 attribution required): photos 9576020, 3768131, 8124423, 6590934, 5439145,
 4487421, 6129496, 9491824, 7394601 and 6646855. They were cropped, compressed and given one shared colour grade so they read as a set.
 
+Photos in `src/assets/cert-*` also come from Pexels under the same licence:
+photos 2998950, 14344418, 38346782, 8487779, 8487733, 33862096 and 17649450,
+cropped and compressed.
+
 ## Notes
 The job listings and companies are invented sample data for demonstration only.
 

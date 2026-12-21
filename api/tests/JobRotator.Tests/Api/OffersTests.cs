@@ -49,13 +49,16 @@ public class OffersTests : IClassFixture<ApiFactory>, IAsyncLifetime
     private static async Task<JsonElement> Body(HttpResponseMessage res) =>
         JsonDocument.Parse(await res.Content.ReadAsStringAsync(Ct)).RootElement;
 
+    /// <summary>Joins through the API and finishes joining: Clerk vouches for the email and phone, and the agreement is signed.</summary>
     private async Task JoinAs(string clerkId, string email)
     {
+        var phone = TestJoining.NextPhone();
+        _app.Services.GetRequiredService<FakeClerkClient>().Vouch(clerkId, email, phone);
         var res = await As(clerkId).PostAsJsonAsync("/v1/members", new
         {
             name = "Ada Member",
             email,
-            phone = "416-555-0100",
+            phone,
             location = "Toronto",
             anyLocation = false,
             headline = "Line cook",
@@ -69,6 +72,7 @@ public class OffersTests : IClassFixture<ApiFactory>, IAsyncLifetime
             plan = "standard",
         }, Ct);
         Assert.Equal(HttpStatusCode.Created, res.StatusCode);
+        await As(clerkId).SignAgreementAsync("Ada Member", Ct);
     }
 
     /// <summary>An open Culinary opening in Toronto, ten days out, for members to line up behind.</summary>

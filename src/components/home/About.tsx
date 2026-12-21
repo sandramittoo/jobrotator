@@ -60,21 +60,12 @@ export function About() {
         </div>
 
         <ul className="mt-10 -mx-5 flex snap-x snap-mandatory scroll-px-5 gap-3 overflow-x-auto px-5 pb-1 [scrollbar-width:none] sm:mx-0 sm:grid sm:overflow-visible sm:px-0 sm:pb-0 [&::-webkit-scrollbar]:hidden sm:mt-14 sm:gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {VALUES.map((v, i) => (
-            <li
-              key={v.title}
-              data-spotlight={i === 0 ? "dark" : ""}
-              className={
-                i === 0
-                  ? "on-ink relative overflow-hidden rounded-[1rem] bg-ink p-6 text-paper sm:p-7 w-[82%] shrink-0 snap-start sm:w-auto"
-                  : "card p-6 sm:p-7 w-[82%] shrink-0 snap-start sm:w-auto"
-              }
-            >
-              <v.icon aria-hidden className={i === 0 ? "size-6 text-paper" : "size-6 text-fg"} />
+          {/* Four equal values, so four equal cards: none is singled out. */}
+          {VALUES.map((v) => (
+            <li key={v.title} data-spotlight className="card p-6 sm:p-7 w-[82%] shrink-0 snap-start sm:w-auto">
+              <v.icon aria-hidden className="size-6 text-ink" />
               <h3 className="mt-5 font-display text-xl font-bold tracking-[-0.03em] lg:mt-10">{v.title}</h3>
-              <p className={i === 0 ? "mt-2 leading-relaxed text-white/75" : "mt-2 leading-relaxed text-ink-soft"}>
-                {v.body}
-              </p>
+              <p className="mt-2 leading-relaxed text-ink-soft">{v.body}</p>
             </li>
           ))}
         </ul>

@@ -66,7 +66,12 @@ export type Credential = {
   /** Checked by the Job Rotator team. */
   verified: boolean;
   /** The uploaded proof (a PDF or photo). The demo keeps its details only. */
-  proof: { name: string; size: number; type: string; uploadedAt: string } | null;
+  proof: {
+    name: string;
+    size: number;
+    type: string;
+    uploadedAt: string;
+  } | null;
 };
 
 /**
@@ -126,6 +131,25 @@ export type Member = {
   /** Last time they started a placement. Longest wait goes first in a tie. */
   lastPlaced: string | null;
   placements: Placement[];
+  /** The agreement as the member signed it; null until they sign. Nobody is offered work before signing. */
+  agreement: SignedAgreement | null;
+  /** When Clerk confirmed the phone number by text code; null until then. One confirmed number per person. */
+  phoneVerifiedAt: string | null;
+};
+
+/** The member agreement as signed: which version, the full name typed as the signature, and when. */
+export type SignedAgreement = {
+  version: number;
+  signedName: string;
+  signedAt: string;
+};
+
+/** A published version of the member agreement. Every version is kept. */
+export type Agreement = {
+  version: number;
+  title: string;
+  body: string;
+  publishedAt: string;
 };
 
 export type Employer = {
@@ -150,7 +174,9 @@ export type CoverReason = (typeof COVER_REASONS)[number];
 
 export type OpeningStatus = "open" | "filled" | "paused" | "closed";
 
-export type QueueState = "waiting" | "offered" | "accepted" | "declined" | "expired";
+/** "skipped": the company passed on this person, with a reason that admins can read. */
+export type QueueState =
+  "waiting" | "offered" | "accepted" | "declined" | "expired" | "skipped";
 
 export type QueueEntry = {
   memberId: string;
@@ -161,6 +187,35 @@ export type QueueEntry = {
   offeredAt: string | null;
   respondBy: string | null;
   respondedAt: string | null;
+  /** A yes to a rotation role books a stint, first and last day inclusive. */
+  stintStart?: string | null;
+  stintEnd?: string | null;
+};
+
+/**
+ * A role worked in turns: a group of 5 to 7 people each works a stint of 2 to
+ * 13 weeks, then goes to the back of the line and can rotate again.
+ */
+export type RotationPlan = { groupSize: number; stintWeeks: number };
+
+export const ROTATION_LIMITS = {
+  minGroup: 5,
+  maxGroup: 7,
+  minWeeks: 2,
+  maxWeeks: 13,
+} as const;
+
+/** A member who asked to join one role's line, which can take them outside their usual niche. */
+export type Application = { memberId: string; appliedAt: string };
+
+/** A company passing on the next person, with its reason. Only admins read these. */
+export type Pass = {
+  id: string;
+  openingId: string;
+  employerId: string;
+  memberId: string;
+  reason: string;
+  at: string;
 };
 
 export type Opening = {
@@ -187,6 +242,13 @@ export type Opening = {
   /** "posted" openings were added through the site and also show on the job board. */
   origin: "seed" | "posted";
   queue: QueueEntry[];
+  /** Null or missing for a one-off line (cover and the like). */
+  rotation?: RotationPlan | null;
+  /** When set, only people with this niche in the field match (or who applied). */
+  niche?: string | null;
+  /** Entry-level work: every available person in reach matches. */
+  openToAnyone?: boolean;
+  applicants?: Application[];
 };
 
 /**
@@ -237,4 +299,10 @@ export type PlatformState = {
   openings: Opening[];
   buyouts: Buyout[];
   session: Session;
+  /** Demo only: each member's QR card code, by member id. */
+  cards?: Record<string, string>;
+  /** Companies passing on people, newest last. */
+  passes?: Pass[];
+  /** Niches admins added, by field, on top of DEFAULT_NICHES. */
+  niches?: Partial<Record<Category, string[]>>;
 };

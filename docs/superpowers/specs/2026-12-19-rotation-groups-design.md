@@ -1,6 +1,6 @@
 # Rotation groups, niches and applying: design
 
-Status: discussed with Kimani 2026-12-19, who handed the calls to me ("I'll go with your suggestions"). Not yet approved as written. Not scheduled: Kimani said "not today".
+Status: discussed with Kimani 2026-12-19, who handed the calls to me ("I'll go with your suggestions"). Built 2026-12-20 on Kimani's request ("do the written design"); see "As built" at the end.
 
 ## Why
 
@@ -92,3 +92,19 @@ Job Rotator's difference: transitional stints with a fair, automatic order. "Eve
 
 - Who pays the person during a stint: the company directly, or through Job Rotator?
 - Should a pass count against the company (for example a limit per role)?
+
+## As built (2026-12-20)
+
+Rules: `api/src/JobRotator.Api/Rotation/{Niches,Eligibility,Queue}.cs`, mirrored in `src/lib/platform/{niches,rotation}.ts` (the same test cases run on both: `RotationGroupTests.cs` and `rotationGroups.test.ts`).
+
+- **Niches:** a fixed list per field in code, plus a `niches` table for the ones admins add (Admin, "Passes and niches"). Matching is loose, like certificate names, so titles written before niches existed still match ("Pastry chef" is Pastry). The profile's "What you do" is now a niche picker; an old free-text title stays selectable, marked "(pick from the list)".
+- **Roles:** an opening has `rotation` (group size 5 to 7, stints of 2 to 13 weeks) or none (a one-off line, as before), and either a `niche`, `openToAnyone`, or neither (the whole field, as before). Existing openings are unchanged: one-off lines matched on the field.
+- **Stints:** one person on a stint at a time, with the next stint booked ahead (two booked at most). Each starts the day after the last booked one ends, never before the role starts or today, and the last is cut short by the role's end date. One offer at a time, with the usual answer window counted from the stint's start.
+- **Rounds:** when a stint ends, the person who worked it goes back to the line (behind everyone who waited longer), and so does everyone who said no, let the offer run out or was passed over that round.
+- **Order:** rule 2's "when they turned Available on" uses the time they started waiting (last placement, or joining), as status history is not kept. Rule 1 almost always decides anyway.
+- **Applying:** `role_applications` table. Applying stands in for the niche and for the kinds of work the member chose; certificates, hours, location, start date, pay and the agreement still apply. Members on a placement can apply; they join the line once free.
+- **Passing:** `passes` table (company, role, person, reason, time); the person's entry becomes `skipped` and the next person is offered. 10 to 500 character reason, shown only to admins with the person's groups. No limit (open question 2 left as is).
+- **Ending early:** the stint under way ends today; the member is free from tomorrow.
+- **Emails:** an offer for a stint gives its dates; "You are in rotation" when someone joins a group (not if they got an offer at the same moment); "Your stint starts" a day or two before (once, claimed like offer reminders); "Your stint has ended" when they are back in line.
+- **Pay:** the company pays the person directly (open question 1, default kept).
+- Migration `RotationGroups` adds the columns, the three tables and the `skipped` line state.

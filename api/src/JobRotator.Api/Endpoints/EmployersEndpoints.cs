@@ -20,7 +20,7 @@ public static class EmployersEndpoints
         // Any signed-in person may register once; the role policies cannot apply until the account exists.
         v1.MapPost("/employers", RegisterAsync).RequireAuthorization().Validate<NewEmployerInput>();
 
-        var me = v1.MapGroup("/me").RequireAuthorization(Policies.Employer);
+        var me = v1.MapGroup("/me").RequireAuthorization(Policies.Employer).RequireRateLimiting(RateLimiting.UserWrites);
         me.MapGet("/employer", GetAsync);
         me.MapPatch("/employer", PatchAsync).Validate<EmployerPatchInput>();
         me.MapGet("/openings", ListOpeningsAsync);
@@ -43,13 +43,18 @@ public static class EmployersEndpoints
                 ? ApiException.Conflict("You have already registered as an employer.")
                 : ApiException.Conflict("This sign-in already belongs to a member or admin account, so it cannot also register as an employer.");
 
+        // The email comes from Clerk, never from the body, so nobody can register as hr@a-real-company.com without owning it.
+        var contact = await MembersEndpoints.ContactAsync(clerk, clerkId, log, ct);
+        var email = contact.VerifiedEmail
+            ?? throw ApiException.BadRequest("Confirm your email address first: Clerk sent you a code when you signed up.");
+
         var id = Guid.NewGuid();
         var employer = new EmployerEntity
         {
             Id = id,
             Name = input.Name.Trim(),
             Contact = input.Contact.Trim(),
-            Email = input.Email.Trim(),
+            Email = email,
             Location = input.Location,
             Joined = time.GetUtcNow(),
         };
@@ -108,14 +113,11 @@ public static class EmployersEndpoints
     }
 
     private static async Task<IResult> PostOpeningAsync(
-        NewOpeningInput input, CurrentUser user, RotationEngine engine, OfferNotifier notifier, CancellationToken ct)
+        NewOpeningInput input, CurrentUser user, AppDbContext db, RotationEngine engine, OfferNotifier notifier, CancellationToken ct)
     {
         var employerId = await user.EmployerIdAsync();
-        var (opening, offers) = await engine.PostOpeningAsync(new NewOpening(
-            employerId, input.Title.Trim(), input.Field, input.Kind, input.CoverReason, input.Location, input.Workplace,
-            input.Hours, input.Start, input.End, input.Pay, input.Summary.Trim(),
-            [.. input.Requirements.Select(r => r.Trim())], [.. input.RequiredCredentials.Select(r => r.Trim())], input.Spots),
-            Origin.Posted, ct);
+        await RotationEndpoints.CheckNicheAsync(db, input.Field, input.Niche, ct);
+        var (opening, offers) = await engine.PostOpeningAsync(input.ToNewOpening(employerId), Origin.Posted, ct);
         await notifier.SendAsync(offers, ct);
         return Envelope.Created(Wrap(opening));
     }
@@ -156,9 +158,12 @@ public static class EmployersEndpoints
             .Select(m => new { m.Id, m.Name, Skills = m.Skills.OrderBy(s => s.Rank).Select(s => new Skill(s.Field, s.Title, s.Years)).ToList() })
             .ToDictionaryAsync(m => m.Id, ct);
 
+        // The privacy promise is kept here, not only in the page: a name leaves the API once that person has said yes.
         var line = row.QueueEntries.OrderBy(q => q.Position)
             .Where(q => members.ContainsKey(q.MemberId))
-            .Select(q => new LineEntry(FirstName(members[q.MemberId].Name), members[q.MemberId].Skills, q.Tier, q.SameCity, q.State, q.OfferedAt, q.RespondBy))
+            .Select(q => new LineEntry(
+                q.State == QueueState.Accepted ? FirstName(members[q.MemberId].Name) : null,
+                members[q.MemberId].Skills, q.Tier, q.SameCity, q.State, q.OfferedAt, q.RespondBy, q.StintStart, q.StintEnd))
             .ToList();
         return Envelope.Ok(new { line });
     }
@@ -186,7 +191,10 @@ public static class EmployersEndpoints
                 if (q.OfferedAt is { } offered) events.Add(new EmployerEvent("offered", offered, o.Id, o.Title, candidate, null, null));
                 if (q.RespondedAt is { } answered)
                 {
-                    var kind = q.State switch { QueueState.Accepted => "accepted", QueueState.Declined => "declined", QueueState.Expired => "expired", _ => null };
+                    var kind = q.State switch
+                    {
+                        QueueState.Accepted => "accepted", QueueState.Declined => "declined", QueueState.Expired => "expired", QueueState.Skipped => "skipped", _ => null,
+                    };
                     if (kind is not null)
                         events.Add(new EmployerEvent(kind, answered, o.Id, o.Title, candidate, q.State == QueueState.Accepted ? firstNames.GetValueOrDefault(q.MemberId) : null, null));
                 }

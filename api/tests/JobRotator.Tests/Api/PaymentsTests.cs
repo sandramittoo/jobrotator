@@ -74,6 +74,12 @@ public class PaymentsTests(ApiFactory factory, PostgresFixture postgres) : IClas
         foreach (var (id, name, plan) in new[] { (Ada, "Ada Member", MembershipId.Standard), (Vera, "Vera Member", MembershipId.Volunteer) })
             db.Members.Add(new MemberEntity
             {
+                // Finished joining: signed, with a confirmed number of their own.
+                AgreementVersion = SampleAgreement.Version,
+                AgreementName = "Test Member",
+                AgreementSignedAt = Fixtures.Now,
+                PhoneE164 = TestJoining.NextE164(),
+                PhoneVerifiedAt = Fixtures.Now,
                 Id = id,
                 Name = name,
                 Email = $"{name[..3].ToLowerInvariant()}@example.test",

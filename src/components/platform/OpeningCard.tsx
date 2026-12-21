@@ -1,6 +1,6 @@
 "use client";
 
-import { BadgeCheck, ChevronDown, Pause, Play, X } from "lucide-react";
+import { BadgeCheck, CalendarRange, ChevronDown, Pause, Play, Target, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { CategoryIcon } from "@/components/jobs/CategoryIcon";
 import { Button } from "@/components/ui/Button";
@@ -108,9 +108,22 @@ export function OpeningCardView({
               </Chip>
             ))}
             <Chip>{formatPay(opening.pay)}</Chip>
-            <Chip>
-              {opening.spots} {opening.spots === 1 ? "spot" : "spots"}
-            </Chip>
+            {opening.rotation ? (
+              <Chip tone="accent">
+                <CalendarRange aria-hidden className="size-3.5" />
+                Group of {opening.rotation.groupSize}, {opening.rotation.stintWeeks}-week stints
+              </Chip>
+            ) : (
+              <Chip>
+                {opening.spots} {opening.spots === 1 ? "spot" : "spots"}
+              </Chip>
+            )}
+            {(opening.niche || opening.openToAnyone) && (
+              <Chip tone="outline">
+                <Target aria-hidden className="size-3.5" />
+                {opening.openToAnyone ? "Open to anyone" : opening.niche}
+              </Chip>
+            )}
           </span>
         </span>
         <span className="hidden shrink-0 flex-col items-end gap-1 text-right text-sm text-ink-soft sm:flex">
@@ -120,7 +133,8 @@ export function OpeningCardView({
             </span>
           )}
           <span>
-            <strong className="font-semibold text-fg tabular-nums">{counts.accepted}</strong> said yes
+            <strong className="font-semibold text-fg tabular-nums">{counts.accepted}</strong>{" "}
+            {opening.rotation ? (counts.accepted === 1 ? "stint booked" : "stints booked") : "said yes"}
           </span>
           <span className="text-mute">Posted {timeAgo(opening.posted)}</span>
         </span>

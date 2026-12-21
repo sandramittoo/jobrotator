@@ -5,14 +5,26 @@
  * Pure functions with no storage or clock of their own, so the backend can
  * run exactly the same rules on the server.
  *
- * The order is fixed by rules, never by hand:
- *   1. Skill match: primary skill first, then second, then third.
+ * The order is fixed by rules, never by hand. For a one-off line:
+ *   1. Skill match: primary skill first, then second, then third (people who
+ *      only applied come after).
  *   2. People in the same city before people who would travel.
  *   3. Whoever has waited longest since their last placement.
  *   4. Whoever joined first.
+ * For a rotation role, where everyone gets a turn:
+ *   1. Whoever has waited longest since their last placement, or since joining.
+ *   2. The earlier application to this role (people matched without applying
+ *      count from when they started waiting).
+ *   3. Whoever joined first.
  * The membership plan never changes anyone's place.
+ *
+ * A rotation role books one stint at a time, the one under way and the next
+ * ahead (BOOK_AHEAD), each starting the day after the last booked one ends.
+ * When a stint ends a new round starts: the person who worked it and everyone
+ * who said no or was passed over go back to the line.
  */
-import type { Member, Opening, QueueEntry } from "./types";
+import { nicheMatches } from "./niches";
+import type { Member, Opening, QueueEntry, RotationPlan } from "./types";
 
 /** How long someone has to answer an offer before it moves to the next person. */
 export const OFFER_HOURS = 48;
@@ -25,14 +37,68 @@ const HOUR = 60 * 60 * 1000;
  * same-day cover such as a sick day.
  */
 export function offerWindowHours(opening: Opening, now: Date) {
-  const startsIn = (Date.parse(`${opening.start}T08:00:00`) - now.getTime()) / HOUR;
+  const start = opening.rotation ? nextStintStart(opening, now) : opening.start;
+  const startsIn = (Date.parse(`${start}T08:00:00`) - now.getTime()) / HOUR;
   if (startsIn <= 12) return 2;
   return Math.min(OFFER_HOURS, Math.max(4, Math.floor(startsIn / 2)));
 }
 
+/** Today in Toronto, as YYYY-MM-DD: the day the business runs on, as BusinessClock.Today. */
+export function businessDay(now: Date) {
+  return now.toLocaleDateString("en-CA", { timeZone: "America/Toronto" });
+}
+
+/** A YYYY-MM-DD date moved by whole days. */
+export function addDays(date: string, days: number) {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+/**
+ * 0, 1 or 2 when the member's first, second or third skill fits the role: its
+ * field, and its niche when the role names one. A role open to anyone fits
+ * everyone equally (0). Otherwise null.
+ */
 export function matchTier(member: Member, opening: Opening): 0 | 1 | 2 | null {
-  const i = member.skills.findIndex((s) => s.field === opening.field);
+  if (opening.openToAnyone) return 0;
+  const niche = opening.niche;
+  const i = member.skills.findIndex(
+    (s) =>
+      s.field === opening.field && (!niche || nicheMatches(s.title, niche)),
+  );
   return i === 0 || i === 1 || i === 2 ? i : null;
+}
+
+export function applied(member: Member, opening: Opening) {
+  return (opening.applicants ?? []).some((a) => a.memberId === member.id);
+}
+
+/**
+ * Whether applying would put the member in this role's line: they are not in
+ * it yet, and they meet its hard requirements (certificates, hours, location,
+ * start date). Being on a placement now does not stop them: the application
+ * waits until they are free.
+ */
+export function canApply(member: Member, opening: Opening) {
+  if (
+    opening.status !== "open" ||
+    applied(member, opening) ||
+    opening.queue.some((e) => e.memberId === member.id)
+  )
+    return false;
+  const free =
+    member.status === "placed"
+      ? { ...member, status: "available" as const }
+      : member;
+  const withApplication = {
+    ...opening,
+    applicants: [
+      ...(opening.applicants ?? []),
+      { memberId: member.id, appliedAt: "" },
+    ],
+  };
+  return !isEligible(free, opening) && isEligible(free, withApplication);
 }
 
 function key(name: string) {
@@ -58,17 +124,27 @@ export function missingCredentials(member: Member, opening: Opening) {
 
 /** Everything except certificates lines up: used to tell members which certificate would open a door. */
 export function eligibleButForCredentials(member: Member, opening: Opening) {
-  return basicEligibility(member, opening) && missingCredentials(member, opening).length > 0;
+  return (
+    basicEligibility(member, opening) &&
+    missingCredentials(member, opening).length > 0
+  );
 }
 
 export function isEligible(member: Member, opening: Opening) {
-  return basicEligibility(member, opening) && missingCredentials(member, opening).length === 0;
+  return (
+    basicEligibility(member, opening) &&
+    missingCredentials(member, opening).length === 0
+  );
 }
 
 function basicEligibility(member: Member, opening: Opening) {
   if (member.status !== "available") return false;
-  if (matchTier(member, opening) === null) return false;
-  if (!member.kinds.includes(opening.kind)) return false;
+  // One confirmed phone per person and a signed agreement: nobody is offered work before both.
+  if (!member.agreement || !member.phoneVerifiedAt) return false;
+  // Applying stands in for a skill match and for the kinds of work they chose; the hard requirements below still apply.
+  const hasApplied = applied(member, opening);
+  if (matchTier(member, opening) === null && !hasApplied) return false;
+  if (!hasApplied && !member.kinds.includes(opening.kind)) return false;
   if (member.hours !== "either" && member.hours !== opening.hours) return false;
   if (member.availableFrom > opening.start) return false;
   // Unpaid roles only go to people who chose volunteering, and the
@@ -86,6 +162,16 @@ function waitingSince(m: Member) {
 }
 
 export function compareCandidates(opening: Opening) {
+  if (opening.rotation) {
+    const appliedAt = (m: Member) =>
+      (opening.applicants ?? []).find((x) => x.memberId === m.id)?.appliedAt ??
+      waitingSince(m);
+    return (a: Member, b: Member) =>
+      waitingSince(a).localeCompare(waitingSince(b)) ||
+      appliedAt(a).localeCompare(appliedAt(b)) ||
+      a.joined.localeCompare(b.joined) ||
+      a.id.localeCompare(b.id);
+  }
   return (a: Member, b: Member) => {
     const tier = (matchTier(a, opening) ?? 9) - (matchTier(b, opening) ?? 9);
     if (tier) return tier;
@@ -136,6 +222,7 @@ export function advance(opening: Opening, now: Date): Opening {
       ? { ...e, state: "expired" as const, respondedAt: e.respondBy }
       : e,
   );
+  if (opening.rotation) return advanceTurns({ ...opening, queue }, now);
 
   const accepted = queue.filter((e) => e.state === "accepted").length;
   if (accepted >= opening.spots) return { ...opening, queue, status: "filled" };
@@ -155,10 +242,145 @@ export function advance(opening: Opening, now: Date): Opening {
   return { ...opening, queue };
 }
 
-export function respond(opening: Opening, memberId: string, accept: boolean, now: Date): Opening {
+/** How many stints a rotation role books at once: the one under way and the next. */
+export const BOOK_AHEAD = 2;
+
+/** Offers the next stint to the first person waiting, one offer at a time, while fewer than BOOK_AHEAD are booked. */
+function advanceTurns(opening: Opening, now: Date): Opening {
+  const today = businessDay(now);
+  const booked = opening.queue.filter(
+    (e) => e.state === "accepted" && (e.stintEnd ?? "") >= today,
+  ).length;
+  const next = nextStintStart(opening, now);
+  const i = opening.queue.findIndex((e) => e.state === "waiting");
+  if (
+    i < 0 ||
+    booked >= BOOK_AHEAD ||
+    opening.queue.some((e) => e.state === "offered") ||
+    (opening.end && opening.end < next)
+  )
+    return opening;
+  const queue = [...opening.queue];
+  queue[i] = {
+    ...queue[i],
+    state: "offered",
+    offeredAt: now.toISOString(),
+    respondBy: new Date(
+      now.getTime() + offerWindowHours(opening, now) * HOUR,
+    ).toISOString(),
+  };
+  return { ...opening, queue };
+}
+
+/** The first day the next stint can start: after the last one booked, and never before the role starts or today. */
+export function nextStintStart(opening: Opening, now: Date) {
+  const today = businessDay(now);
+  let start = opening.start > today ? opening.start : today;
+  for (const e of opening.queue) {
+    if (e.state === "accepted" && e.stintEnd && e.stintEnd >= start)
+      start = addDays(e.stintEnd, 1);
+  }
+  return start;
+}
+
+/** The stint a yes books now: from nextStintStart, for the plan's weeks, cut short by the role's end date. */
+export function nextStint(opening: Opening, plan: RotationPlan, now: Date) {
+  const start = nextStintStart(opening, now);
+  let end = addDays(start, 7 * plan.stintWeeks - 1);
+  if (opening.end && end > opening.end)
+    end = opening.end < start ? start : opening.end;
+  return { start, end };
+}
+
+/**
+ * Starts a new round of a rotation role once a stint has ended: the person who
+ * worked it goes back to the line (when they are free again), and so does
+ * everyone who said no, let the offer run out or was passed over.
+ */
+export function endStints(opening: Opening, now: Date): Opening {
+  if (!opening.rotation) return opening;
+  const today = businessDay(now);
+  if (
+    !opening.queue.some(
+      (e) => e.state === "accepted" && e.stintEnd && e.stintEnd < today,
+    )
+  )
+    return opening;
+  return {
+    ...opening,
+    queue: opening.queue.filter(
+      (e) =>
+        e.state === "waiting" ||
+        e.state === "offered" ||
+        (e.state === "accepted" && (e.stintEnd ?? "") >= today),
+    ),
+  };
+}
+
+/**
+ * The rotation group, in turn order: people booked for a stint (soonest
+ * first), then whoever holds the offer, then the line, up to the group size.
+ * Empty for a one-off line or a role that is not open.
+ */
+export function rotationGroup(opening: Opening, now: Date): QueueEntry[] {
+  if (!opening.rotation || opening.status !== "open") return [];
+  const today = businessDay(now);
+  const booked = opening.queue
+    .filter((e) => e.state === "accepted" && (e.stintEnd ?? "") >= today)
+    .sort((a, b) => (a.stintStart ?? "").localeCompare(b.stintStart ?? ""));
+  const offered = opening.queue.filter((e) => e.state === "offered");
+  const waiting = opening.queue.filter((e) => e.state === "waiting");
+  return [...booked, ...offered, ...waiting].slice(
+    0,
+    opening.rotation.groupSize,
+  );
+}
+
+/**
+ * The company passes on the next person: whoever holds the offer, or else the
+ * first in line. They are not offered this role again this round, and the line
+ * moves on. skipped is null when nobody is next.
+ */
+export function skipNext(
+  opening: Opening,
+  now: Date,
+): { opening: Opening; skipped: string | null } {
+  if (opening.status !== "open") return { opening, skipped: null };
+  const next =
+    opening.queue.find((e) => e.state === "offered") ??
+    opening.queue.find((e) => e.state === "waiting");
+  if (!next) return { opening, skipped: null };
+  const queue = opening.queue.map((e) =>
+    e.memberId === next.memberId
+      ? { ...e, state: "skipped" as const, respondedAt: now.toISOString() }
+      : e,
+  );
+  return {
+    opening: advance({ ...opening, queue }, now),
+    skipped: next.memberId,
+  };
+}
+
+export function respond(
+  opening: Opening,
+  memberId: string,
+  accept: boolean,
+  now: Date,
+): Opening {
+  // A yes to a rotation role books the next stint, worked out before this entry counts as booked.
+  const stint =
+    accept && opening.rotation
+      ? nextStint(opening, opening.rotation, now)
+      : null;
   const queue = opening.queue.map((e) =>
     e.memberId === memberId && e.state === "offered"
-      ? { ...e, state: accept ? ("accepted" as const) : ("declined" as const), respondedAt: now.toISOString() }
+      ? {
+          ...e,
+          state: accept ? ("accepted" as const) : ("declined" as const),
+          respondedAt: now.toISOString(),
+          stintStart: stint?.start ?? null,
+          stintEnd: stint?.end ?? null,
+        }
       : e,
   );
   return advance({ ...opening, queue }, now);
@@ -178,6 +400,6 @@ export function queueCounts(opening: Opening) {
     waiting: count("waiting"),
     offered: count("offered"),
     accepted: count("accepted"),
-    passed: count("declined") + count("expired"),
+    passed: count("declined") + count("expired") + count("skipped"),
   };
 }

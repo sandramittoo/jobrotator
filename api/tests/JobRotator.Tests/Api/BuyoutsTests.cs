@@ -55,6 +55,12 @@ public class BuyoutsTests(ApiFactory factory, PostgresFixture postgres) : IClass
         foreach (var (id, name, status, joined) in new[] { (Ada, "Ada Member", ada, -50), (Bob, "Bob Member", MemberStatus.Available, -40) })
             db.Members.Add(new MemberEntity
             {
+                // Finished joining: signed, with a confirmed number of their own.
+                AgreementVersion = SampleAgreement.Version,
+                AgreementName = "Test Member",
+                AgreementSignedAt = Fixtures.Now,
+                PhoneE164 = TestJoining.NextE164(),
+                PhoneVerifiedAt = Fixtures.Now,
                 Id = id,
                 Name = name,
                 Email = $"{name[..3].ToLowerInvariant()}@example.test",

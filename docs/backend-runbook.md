@@ -40,8 +40,23 @@ References to another resource go straight on the service, not through a shared 
 | `STRIPE_SECRET_KEY` | optional, but set together with `STRIPE_WEBHOOK_SECRET` (one without the other fails startup). Test key on staging, live key on production. With both unset the API boots with payments off: checkout endpoints and `/v1/webhooks/stripe` answer 503 "Payments are not set up yet." until they are set. |
 | `STRIPE_WEBHOOK_SECRET` | optional, both-or-neither with `STRIPE_SECRET_KEY`. From the Stripe webhook endpoint pointing at `/v1/webhooks/stripe`, events `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted` |
 | `FORMS_PER_MINUTE` | optional, default 10 per visitor IP |
+| `WRITES_PER_MINUTE` | optional, default 30 changes per signed-in account (reads are not counted) |
+| `CARD_LOOKUPS_PER_MINUTE` | optional, default 60 QR card lookups per visitor IP |
 
 Never set `SKIP_STARTUP_MIGRATIONS` on Railway. It exists only for a test.
+
+## Clerk
+
+Members confirm a phone number by text before they are offered work, so phone numbers must be on in Clerk: optional at sign-up, not used to sign in, verified by SMS code. Staging (app `Jobrotator`, development instance) has this. Set it on any new instance, production included:
+
+```bash
+npx clerk@latest auth login
+npx clerk@latest config patch --app app_3NeZztCRmxurKikEb5gwT9mGCHv --instance prod --dry-run \
+  --json '{"auth_phone":{"used_for_sign_up":true,"verification_strategies":["phone_code"]}}'
+# then run it again without --dry-run
+```
+
+Texts go only to the countries on Clerk's SMS allowlist (US and Canada by default), and production SMS needs a paid Clerk plan.
 
 ## Deploy
 

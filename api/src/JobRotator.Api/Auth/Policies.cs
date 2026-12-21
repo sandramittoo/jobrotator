@@ -28,6 +28,8 @@ public sealed class RoleHandler(CurrentUser user) : AuthorizationHandler<RoleReq
 {
     protected override async Task HandleRequirementAsync(AuthorizationHandlerContext context, RoleRequirement requirement)
     {
+        // ASP.NET runs this even when the signed-in check has already failed; there is no account to read then.
+        if (context.User.Identity?.IsAuthenticated != true) return;
         if (await user.RoleAsync() == requirement.Role) context.Succeed(requirement);
     }
 }

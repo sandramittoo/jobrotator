@@ -7,7 +7,14 @@
 import { mutate } from "swr";
 import { apiFetch, type GetToken } from "@/lib/apiClient";
 import type { components } from "@/lib/api-types/api";
-import type { AdminOpeningBody, CredentialBody, MemberPatchBody, NewBuyoutBody, NewOpeningBody } from "./remoteTypes";
+import type {
+  AdminOpeningBody,
+  CredentialBody,
+  MemberPatchBody,
+  NewBuyoutBody,
+  NewOpeningBody,
+} from "./remoteTypes";
+import type { Agreement } from "./types";
 
 type S = components["schemas"];
 type Opts = { getToken?: GetToken };
@@ -41,8 +48,86 @@ export function setMemberStatus(status: S["MemberStatus"], opts?: Opts) {
 }
 
 /** Admin: set any member's status. */
-export function setMemberStatusAsAdmin(memberId: string, status: S["MemberStatus"], opts?: Opts) {
-  return send("PATCH", `/v1/admin/members/${memberId}`, { status }, opts, ...MEMBER, ...OPENINGS);
+export function setMemberStatusAsAdmin(
+  memberId: string,
+  status: S["MemberStatus"],
+  opts?: Opts,
+) {
+  return send(
+    "PATCH",
+    `/v1/admin/members/${memberId}`,
+    { status },
+    opts,
+    ...MEMBER,
+    ...OPENINGS,
+  );
+}
+
+/**
+ * Member: sign the current agreement by typing their full name, which must
+ * match the name on their profile. Signing (with a confirmed phone) puts them
+ * into the lines.
+ */
+export function signAgreement(
+  version: number,
+  signedName: string,
+  opts?: Opts,
+) {
+  return send(
+    "POST",
+    "/v1/me/member/agreement",
+    { version, signedName },
+    opts,
+    ...MEMBER,
+    ...OPENINGS,
+  );
+}
+
+/**
+ * Member: Clerk has confirmed this number by text code. The API asks Clerk
+ * itself, and refuses a number already on another account.
+ */
+export function confirmPhone(phone: string, opts?: Opts) {
+  return send(
+    "POST",
+    "/v1/me/member/phone",
+    { phone },
+    opts,
+    ...MEMBER,
+    ...OPENINGS,
+  );
+}
+
+/** Member: a new QR card code. The old code stops working at once. */
+export function resetCard(opts?: Opts) {
+  return send(
+    "POST",
+    "/v1/me/member/card/reset",
+    undefined,
+    opts,
+    "/v1/me/member/card",
+  ) as Promise<{ token: string }>;
+}
+
+/**
+ * Admin: publish a new version of the member agreement. With
+ * everyoneSignsAgain, every member signs it before their next yes; without,
+ * it is a wording fix and signatures stand.
+ */
+export function publishAgreement(
+  input: S["PublishAgreementInput"],
+  opts?: Opts,
+) {
+  // Asking everyone to sign again changes who is in line, so the lists are refreshed too.
+  return send(
+    "POST",
+    "/v1/admin/agreement",
+    input,
+    opts,
+    "/v1/agreement",
+    ...MEMBER,
+    ...OPENINGS,
+  ) as Promise<{ agreement: Agreement }>;
 }
 
 /** Employer: posts an opening; it goes live at once and the first offers go out. */
@@ -85,7 +170,24 @@ export function verifyCredential(credentialId: string, verified: boolean, opts?:
 
 /** Admin: give someone who has signed up admin access, by the email they signed up with. */
 export function grantAdmin(email: string, opts?: Opts) {
-  return send("POST", "/v1/admin/admins", { email }, opts) as Promise<{ email: string }>;
+  return send(
+    "POST",
+    "/v1/admin/admins",
+    { email },
+    opts,
+    "/v1/admin/admins",
+  ) as Promise<{ email: string }>;
+}
+
+/** Admin: take someone's admin access away. It ends at once. Nobody can remove themselves. */
+export function revokeAdmin(clerkId: string, opts?: Opts) {
+  return send(
+    "DELETE",
+    `/v1/admin/admins/${encodeURIComponent(clerkId)}`,
+    undefined,
+    opts,
+    "/v1/admin/admins",
+  );
 }
 
 const CREDENTIALS = ["/v1/me/member", "/v1/me/offers", "/v1/admin/members"];
@@ -118,4 +220,57 @@ export async function uploadProof(id: string, file: File, opts?: Opts) {
 export async function proofUrl(credentialId: string, opts?: Opts) {
   const res = await apiFetch<{ url: string }>(`/v1/admin/credentials/${credentialId}/proof`, { getToken: opts?.getToken });
   return res.url;
+}
+
+/* ---------- rotation groups ---------- */
+
+/** Member: ask to join one role's line, outside their usual niche if need be. */
+export function applyToRole(openingId: string, opts?: Opts) {
+  return send(
+    "POST",
+    `/v1/me/member/applications/${openingId}`,
+    undefined,
+    opts,
+    ...MEMBER,
+  );
+}
+
+export function withdrawApplication(openingId: string, opts?: Opts) {
+  return send(
+    "DELETE",
+    `/v1/me/member/applications/${openingId}`,
+    undefined,
+    opts,
+    ...MEMBER,
+  );
+}
+
+/** Employer: pass on the next person in line. The reason goes to Job Rotator staff, never to the member. */
+export function passOnNext(openingId: string, reason: string, opts?: Opts) {
+  return send(
+    "POST",
+    `/v1/me/openings/${openingId}/pass`,
+    { reason },
+    opts,
+    ...OPENINGS,
+    "/v1/me/activity",
+    "/v1/admin/passes",
+  );
+}
+
+/** Employer: the stint under way finishes today. */
+export function endStint(openingId: string, opts?: Opts) {
+  return send(
+    "POST",
+    `/v1/me/openings/${openingId}/end-stint`,
+    undefined,
+    opts,
+    ...OPENINGS,
+    "/v1/me/activity",
+  );
+}
+
+/** Admin: add a niche to a field. */
+export function addNiche(field: S["Category"], name: string, opts?: Opts) {
+  return send("POST", "/v1/admin/niches", { field, name }, opts, "/v1/niches");
 }

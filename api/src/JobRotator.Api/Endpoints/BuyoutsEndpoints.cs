@@ -20,7 +20,7 @@ public static class BuyoutsEndpoints
     public static void MapBuyouts(this RouteGroupBuilder v1)
     {
         // One path, two readers: the list a caller gets depends on their role, so the group only asks for a sign-in.
-        var buyouts = v1.MapGroup("/me/buyouts").RequireAuthorization();
+        var buyouts = v1.MapGroup("/me/buyouts").RequireAuthorization().RequireRateLimiting(RateLimiting.UserWrites);
         buyouts.MapGet("", ListAsync);
         buyouts.MapPost("", OfferAsync).RequireAuthorization(Policies.Employer).Validate<NewBuyoutInput>();
         buyouts.MapPost("/{id:guid}", AnswerAsync).RequireAuthorization(Policies.Member).Validate<BuyoutAnswerInput>();

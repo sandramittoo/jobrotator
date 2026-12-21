@@ -17,7 +17,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261218083255_SubscriptionLastEventAt";
+    public override string LastMigrationId => "20261220233053_RotationGroups";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -40,7 +40,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
         NpgsqlModelBuilderExtensions.HasPostgresEnum(modelBuilder, "opening_status", new[] { "closed", "filled", "open", "paused" });
         NpgsqlModelBuilderExtensions.HasPostgresEnum(modelBuilder, "origin", new[] { "posted", "seed" });
         NpgsqlModelBuilderExtensions.HasPostgresEnum(modelBuilder, "pay_period", new[] { "day", "hour", "month", "placement", "shift", "week", "year" });
-        NpgsqlModelBuilderExtensions.HasPostgresEnum(modelBuilder, "queue_state", new[] { "accepted", "declined", "expired", "offered", "waiting" });
+        NpgsqlModelBuilderExtensions.HasPostgresEnum(modelBuilder, "queue_state", new[] { "accepted", "declined", "expired", "offered", "skipped", "waiting" });
         NpgsqlModelBuilderExtensions.HasPostgresEnum(modelBuilder, "work_kind", new[] { "contract", "cover", "permanent", "temporary" });
         NpgsqlModelBuilderExtensions.HasPostgresEnum(modelBuilder, "workplace", new[] { "Hybrid", "On-site", "Remote" });
         NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -84,6 +84,84 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     {
                         t.HasCheckConstraint("ck_accounts_one_profile", "role = 'admin' OR (member_id IS NULL) <> (employer_id IS NULL)");
                     });
+            });
+
+        modelBuilder.Entity("JobRotator.Api.Data.Entities.AgreementEntity", b =>
+            {
+                b.Property<int>("Version")
+                    .HasColumnType("integer")
+                    .HasColumnName("version");
+
+                b.Property<string>("Body")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("body");
+
+                b.Property<DateTimeOffset>("PublishedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("published_at");
+
+                b.Property<string>("PublishedBy")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("published_by");
+
+                b.Property<string>("Title")
+                    .IsRequired()
+                    .HasMaxLength(120)
+                    .HasColumnType("character varying(120)")
+                    .HasColumnName("title");
+
+                b.HasKey("Version")
+                    .HasName("pk_agreements");
+
+                b.ToTable("agreements");
+            });
+
+        modelBuilder.Entity("JobRotator.Api.Data.Entities.AgreementSignatureEntity", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uuid")
+                    .HasColumnName("id");
+
+                b.Property<string>("Ip")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)")
+                    .HasColumnName("ip");
+
+                b.Property<Guid>("MemberId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("member_id");
+
+                b.Property<DateTimeOffset>("SignedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("signed_at");
+
+                b.Property<string>("SignedName")
+                    .IsRequired()
+                    .HasMaxLength(80)
+                    .HasColumnType("character varying(80)")
+                    .HasColumnName("signed_name");
+
+                b.Property<string>("UserAgent")
+                    .HasMaxLength(300)
+                    .HasColumnType("character varying(300)")
+                    .HasColumnName("user_agent");
+
+                b.Property<int>("Version")
+                    .HasColumnType("integer")
+                    .HasColumnName("version");
+
+                b.HasKey("Id")
+                    .HasName("pk_agreement_signatures");
+
+                b.HasIndex("MemberId")
+                    .HasDatabaseName("ix_agreement_signatures_member_id");
+
+                b.HasIndex("Version")
+                    .HasDatabaseName("ix_agreement_signatures_version");
+
+                b.ToTable("agreement_signatures");
             });
 
         modelBuilder.Entity("JobRotator.Api.Data.Entities.ApplicationEntity", b =>
@@ -353,6 +431,29 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("text")
                     .HasColumnName("about");
 
+                b.Property<string>("AgreementIp")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)")
+                    .HasColumnName("agreement_ip");
+
+                b.Property<string>("AgreementName")
+                    .HasMaxLength(80)
+                    .HasColumnType("character varying(80)")
+                    .HasColumnName("agreement_name");
+
+                b.Property<DateTimeOffset?>("AgreementSignedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("agreement_signed_at");
+
+                b.Property<string>("AgreementUserAgent")
+                    .HasMaxLength(300)
+                    .HasColumnType("character varying(300)")
+                    .HasColumnName("agreement_user_agent");
+
+                b.Property<int?>("AgreementVersion")
+                    .HasColumnType("integer")
+                    .HasColumnName("agreement_version");
+
                 b.Property<bool>("AnyLocation")
                     .HasColumnType("boolean")
                     .HasColumnName("any_location");
@@ -360,6 +461,11 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.Property<DateOnly>("AvailableFrom")
                     .HasColumnType("date")
                     .HasColumnName("available_from");
+
+                b.Property<string>("CardToken")
+                    .HasMaxLength(32)
+                    .HasColumnType("character varying(32)")
+                    .HasColumnName("card_token");
 
                 b.Property<string>("Email")
                     .IsRequired()
@@ -407,6 +513,15 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("text")
                     .HasColumnName("phone");
 
+                b.Property<string>("PhoneE164")
+                    .HasMaxLength(16)
+                    .HasColumnType("character varying(16)")
+                    .HasColumnName("phone_e164");
+
+                b.Property<DateTimeOffset?>("PhoneVerifiedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("phone_verified_at");
+
                 b.Property<MembershipId>("Plan")
                     .HasColumnType("membership_plan")
                     .HasColumnName("plan");
@@ -422,6 +537,19 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
 
                 b.HasKey("Id")
                     .HasName("pk_members");
+
+                b.HasIndex("AgreementVersion")
+                    .HasDatabaseName("ix_members_agreement_version");
+
+                b.HasIndex("CardToken")
+                    .IsUnique()
+                    .HasDatabaseName("ix_members_card_token")
+                    .HasFilter("card_token IS NOT NULL");
+
+                b.HasIndex("PhoneE164")
+                    .IsUnique()
+                    .HasDatabaseName("ix_members_phone_e164")
+                    .HasFilter("phone_e164 IS NOT NULL");
 
                 b.ToTable("members");
             });
@@ -458,6 +586,29 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     });
             });
 
+        modelBuilder.Entity("JobRotator.Api.Data.Entities.NicheEntity", b =>
+            {
+                b.Property<Category>("Field")
+                    .HasColumnType("category")
+                    .HasColumnName("field");
+
+                b.Property<string>("Name")
+                    .HasMaxLength(60)
+                    .HasColumnType("character varying(60)")
+                    .HasColumnName("name");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("created_at")
+                    .HasDefaultValueSql("now()");
+
+                b.HasKey("Field", "Name")
+                    .HasName("pk_niches");
+
+                b.ToTable("niches");
+            });
+
         modelBuilder.Entity("JobRotator.Api.Data.Entities.OpeningEntity", b =>
             {
                 b.Property<Guid>("Id")
@@ -484,6 +635,10 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("category")
                     .HasColumnName("field");
 
+                b.Property<int?>("GroupSize")
+                    .HasColumnType("integer")
+                    .HasColumnName("group_size");
+
                 b.Property<OpeningHours>("Hours")
                     .HasColumnType("opening_hours")
                     .HasColumnName("hours");
@@ -495,6 +650,15 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.Property<Location>("Location")
                     .HasColumnType("location")
                     .HasColumnName("location");
+
+                b.Property<string>("Niche")
+                    .HasMaxLength(60)
+                    .HasColumnType("character varying(60)")
+                    .HasColumnName("niche");
+
+                b.Property<bool>("OpenToAnyone")
+                    .HasColumnType("boolean")
+                    .HasColumnName("open_to_anyone");
 
                 b.Property<Origin>("Origin")
                     .HasColumnType("origin")
@@ -534,6 +698,10 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("opening_status")
                     .HasColumnName("status");
 
+                b.Property<int?>("StintWeeks")
+                    .HasColumnType("integer")
+                    .HasColumnName("stint_weeks");
+
                 b.Property<string>("Summary")
                     .IsRequired()
                     .HasColumnType("text")
@@ -559,8 +727,58 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
 
                 b.ToTable("openings", t =>
                     {
+                        t.HasCheckConstraint("ck_openings_match", "niche IS NULL OR NOT open_to_anyone");
+
+                        t.HasCheckConstraint("ck_openings_rotation", "(group_size IS NULL AND stint_weeks IS NULL) OR (group_size BETWEEN 5 AND 7 AND stint_weeks BETWEEN 2 AND 13 AND spots = 1)");
+
                         t.HasCheckConstraint("ck_openings_spots", "spots >= 1");
                     });
+            });
+
+        modelBuilder.Entity("JobRotator.Api.Data.Entities.PassEntity", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uuid")
+                    .HasColumnName("id");
+
+                b.Property<DateTimeOffset>("At")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("at");
+
+                b.Property<Guid>("EmployerId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("employer_id");
+
+                b.Property<Guid>("MemberId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("member_id");
+
+                b.Property<Guid>("OpeningId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("opening_id");
+
+                b.Property<string>("Reason")
+                    .IsRequired()
+                    .HasMaxLength(500)
+                    .HasColumnType("character varying(500)")
+                    .HasColumnName("reason");
+
+                b.HasKey("Id")
+                    .HasName("pk_passes");
+
+                b.HasIndex("At")
+                    .HasDatabaseName("ix_passes_at");
+
+                b.HasIndex("EmployerId")
+                    .HasDatabaseName("ix_passes_employer_id");
+
+                b.HasIndex("MemberId")
+                    .HasDatabaseName("ix_passes_member_id");
+
+                b.HasIndex("OpeningId")
+                    .HasDatabaseName("ix_passes_opening_id");
+
+                b.ToTable("passes");
             });
 
         modelBuilder.Entity("JobRotator.Api.Data.Entities.PaymentEntity", b =>
@@ -719,6 +937,18 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("queue_state")
                     .HasColumnName("state");
 
+                b.Property<DateOnly?>("StintEnd")
+                    .HasColumnType("date")
+                    .HasColumnName("stint_end");
+
+                b.Property<DateTimeOffset?>("StintRemindedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("stint_reminded_at");
+
+                b.Property<DateOnly?>("StintStart")
+                    .HasColumnType("date")
+                    .HasColumnName("stint_start");
+
                 b.Property<int>("Tier")
                     .HasColumnType("integer")
                     .HasColumnName("tier");
@@ -733,6 +963,29 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .HasDatabaseName("ix_queue_entries_state_respond_by");
 
                 b.ToTable("queue_entries");
+            });
+
+        modelBuilder.Entity("JobRotator.Api.Data.Entities.RoleApplicationEntity", b =>
+            {
+                b.Property<Guid>("OpeningId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("opening_id");
+
+                b.Property<Guid>("MemberId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("member_id");
+
+                b.Property<DateTimeOffset>("AppliedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("applied_at");
+
+                b.HasKey("OpeningId", "MemberId")
+                    .HasName("pk_role_applications");
+
+                b.HasIndex("MemberId")
+                    .HasDatabaseName("ix_role_applications_member_id");
+
+                b.ToTable("role_applications");
             });
 
         modelBuilder.Entity("JobRotator.Api.Data.Entities.StripeEventEntity", b =>
@@ -842,6 +1095,23 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .HasConstraintName("fk_accounts_members_member_id");
             });
 
+        modelBuilder.Entity("JobRotator.Api.Data.Entities.AgreementSignatureEntity", b =>
+            {
+                b.HasOne("JobRotator.Api.Data.Entities.MemberEntity", null)
+                    .WithMany()
+                    .HasForeignKey("MemberId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired()
+                    .HasConstraintName("fk_agreement_signatures_members_member_id");
+
+                b.HasOne("JobRotator.Api.Data.Entities.AgreementEntity", null)
+                    .WithMany()
+                    .HasForeignKey("Version")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired()
+                    .HasConstraintName("fk_agreement_signatures_agreements_version");
+            });
+
         modelBuilder.Entity("JobRotator.Api.Data.Entities.BuyoutEntity", b =>
             {
                 b.HasOne("JobRotator.Api.Data.Entities.EmployerEntity", null)
@@ -875,6 +1145,15 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .HasConstraintName("fk_credentials_members_member_id");
             });
 
+        modelBuilder.Entity("JobRotator.Api.Data.Entities.MemberEntity", b =>
+            {
+                b.HasOne("JobRotator.Api.Data.Entities.AgreementEntity", null)
+                    .WithMany()
+                    .HasForeignKey("AgreementVersion")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .HasConstraintName("fk_members_agreements_agreement_version");
+            });
+
         modelBuilder.Entity("JobRotator.Api.Data.Entities.MemberSkillEntity", b =>
             {
                 b.HasOne("JobRotator.Api.Data.Entities.MemberEntity", null)
@@ -893,6 +1172,30 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired()
                     .HasConstraintName("fk_openings_employers_employer_id");
+            });
+
+        modelBuilder.Entity("JobRotator.Api.Data.Entities.PassEntity", b =>
+            {
+                b.HasOne("JobRotator.Api.Data.Entities.EmployerEntity", null)
+                    .WithMany()
+                    .HasForeignKey("EmployerId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired()
+                    .HasConstraintName("fk_passes_employers_employer_id");
+
+                b.HasOne("JobRotator.Api.Data.Entities.MemberEntity", null)
+                    .WithMany()
+                    .HasForeignKey("MemberId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired()
+                    .HasConstraintName("fk_passes_members_member_id");
+
+                b.HasOne("JobRotator.Api.Data.Entities.OpeningEntity", null)
+                    .WithMany()
+                    .HasForeignKey("OpeningId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired()
+                    .HasConstraintName("fk_passes_openings_opening_id");
             });
 
         modelBuilder.Entity("JobRotator.Api.Data.Entities.PaymentEntity", b =>
@@ -943,6 +1246,23 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .HasConstraintName("fk_queue_entries_openings_opening_id");
             });
 
+        modelBuilder.Entity("JobRotator.Api.Data.Entities.RoleApplicationEntity", b =>
+            {
+                b.HasOne("JobRotator.Api.Data.Entities.MemberEntity", null)
+                    .WithMany()
+                    .HasForeignKey("MemberId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired()
+                    .HasConstraintName("fk_role_applications_members_member_id");
+
+                b.HasOne("JobRotator.Api.Data.Entities.OpeningEntity", null)
+                    .WithMany("Applications")
+                    .HasForeignKey("OpeningId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired()
+                    .HasConstraintName("fk_role_applications_openings_opening_id");
+            });
+
         modelBuilder.Entity("JobRotator.Api.Data.Entities.SubscriptionEntity", b =>
             {
                 b.HasOne("JobRotator.Api.Data.Entities.MemberEntity", null)
@@ -966,6 +1286,8 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
 
         modelBuilder.Entity("JobRotator.Api.Data.Entities.OpeningEntity", b =>
             {
+                b.Navigation("Applications");
+
                 b.Navigation("QueueEntries");
             });
 #pragma warning restore 612, 618

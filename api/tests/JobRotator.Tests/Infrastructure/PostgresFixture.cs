@@ -40,15 +40,19 @@ public sealed class PostgresFixture : IAsyncLifetime
         {
             DbAdapter = DbAdapter.Postgres,
             SchemasToInclude = ["public"],
-            TablesToIgnore = [new Table("__EFMigrationsHistory")],
+            // The agreements table holds the sample version the migration adds; members point at it, as in production.
+            TablesToIgnore = [new Table("__EFMigrationsHistory"), new Table("agreements")],
         });
     }
 
-    /// <summary>Deletes every row in every table except the migration history.</summary>
+    /// <summary>Deletes every row in every table except the migration history and the sample agreement.</summary>
     public async Task ResetAsync()
     {
         await using var connection = await OpenPlainConnectionAsync();
         await _respawner!.ResetAsync(connection);
+        // Back to the sample agreement alone, as the migration leaves it.
+        await using var drop = new NpgsqlCommand("DELETE FROM agreements WHERE version > 1", connection);
+        await drop.ExecuteNonQueryAsync();
     }
 
     private async Task<NpgsqlConnection> OpenPlainConnectionAsync()

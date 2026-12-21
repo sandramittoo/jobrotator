@@ -135,6 +135,8 @@ public enum QueueState
     [JsonStringEnumMemberName("accepted"), PgName("accepted")] Accepted,
     [JsonStringEnumMemberName("declined"), PgName("declined")] Declined,
     [JsonStringEnumMemberName("expired"), PgName("expired")] Expired,
+    /// <summary>The company passed on this person, with a reason that admins can read.</summary>
+    [JsonStringEnumMemberName("skipped"), PgName("skipped")] Skipped,
 }
 
 public enum BuyoutStatus

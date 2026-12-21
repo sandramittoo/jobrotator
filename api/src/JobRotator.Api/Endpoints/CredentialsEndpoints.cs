@@ -39,10 +39,12 @@ public static class CredentialsEndpoints
     private const string TooLarge = "Files must be 5 MB or smaller.";
     private const string WrongType = "Proof must be a PDF, JPEG or PNG.";
     private const int MaxNameLength = 120;
+    /// <summary>More than anyone holds, and a ceiling on how much one account can add.</summary>
+    public const int MaxPerMember = 20;
 
     public static void MapCredentials(this RouteGroupBuilder v1)
     {
-        var g = v1.MapGroup("/me/credentials").RequireAuthorization(Policies.Member);
+        var g = v1.MapGroup("/me/credentials").RequireAuthorization(Policies.Member).RequireRateLimiting(RateLimiting.UserWrites);
         g.MapPost("", AddAsync).Validate<CredentialInput>();
         g.MapPatch("{id:guid}", EditAsync).Validate<CredentialInput>();
         g.MapDelete("{id:guid}", DeleteAsync);
@@ -53,6 +55,8 @@ public static class CredentialsEndpoints
     private static async Task<IResult> AddAsync(CredentialInput input, CurrentUser user, AppDbContext db, RotationEngine engine, OfferNotifier notifier, ILogger<RotationEngine> log, CancellationToken ct)
     {
         var memberId = await user.MemberIdAsync();
+        if (await db.Credentials.CountAsync(c => c.MemberId == memberId, ct) >= MaxPerMember)
+            throw ApiException.Conflict($"You can list up to {MaxPerMember} certificates and degrees. Remove one to add another.");
         var row = new CredentialEntity
         {
             Id = Guid.NewGuid(),

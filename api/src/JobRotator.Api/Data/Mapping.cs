@@ -31,7 +31,13 @@ public static class Mapping
         e.Joined,
         e.LastPlaced,
         // Oldest first, so the last item is the current or most recent placement.
-        [.. e.Placements.OrderBy(p => p.Start).ThenBy(p => p.Id).Select(ToDomain)]);
+        [.. e.Placements.OrderBy(p => p.Start).ThenBy(p => p.Id).Select(ToDomain)],
+        e.AgreementVersion is { } version && e.AgreementSignedAt is { } signedAt
+            ? new SignedAgreement(version, e.AgreementName ?? "", signedAt)
+            : null,
+        e.PhoneVerifiedAt);
+
+    public static Agreement ToDomain(AgreementEntity e) => new(e.Version, e.Title, e.Body, e.PublishedAt);
 
     public static Credential ToDomain(CredentialEntity e) => new(
         e.Id,
@@ -95,7 +101,11 @@ public static class Mapping
         e.Posted,
         e.Origin,
         [.. e.QueueEntries.OrderBy(q => q.Position).Select(q => new QueueEntry(
-            q.MemberId, CheckTier(q.Tier), q.SameCity, q.State, q.OfferedAt, q.RespondBy, q.RespondedAt))]);
+            q.MemberId, CheckTier(q.Tier), q.SameCity, q.State, q.OfferedAt, q.RespondBy, q.RespondedAt, q.StintStart, q.StintEnd))],
+        e.GroupSize is { } size && e.StintWeeks is { } weeks ? new RotationPlan(size, weeks) : null,
+        e.Niche,
+        e.OpenToAnyone,
+        [.. e.Applications.OrderBy(a => a.AppliedAt).Select(a => new Application(a.MemberId, a.AppliedAt))]);
 
     /// <summary>A new row for a new opening. Its line is written by <see cref="Apply(Opening, OpeningEntity)"/>.</summary>
     public static OpeningEntity ToEntity(Opening o) => new()
@@ -120,6 +130,10 @@ public static class Mapping
         Status = o.Status,
         Posted = o.Posted,
         Origin = o.Origin,
+        GroupSize = o.Rotation?.GroupSize,
+        StintWeeks = o.Rotation?.StintWeeks,
+        Niche = o.Niche,
+        OpenToAnyone = o.OpenToAnyone,
     };
 
     /// <summary>
@@ -146,9 +160,22 @@ public static class Mapping
             row.OfferedAt = q.OfferedAt;
             row.RespondBy = q.RespondBy;
             row.RespondedAt = q.RespondedAt;
+            // A new or moved stint gets its own "starts soon" email.
+            if (row.StintStart != q.StintStart) row.StintRemindedAt = null;
+            row.StintStart = q.StintStart;
+            row.StintEnd = q.StintEnd;
             row.Position = i;
         }
         foreach (var gone in existing.Values) e.QueueEntries.Remove(gone);
+
+        // Applications: only the engine changes them, with the opening's applications loaded.
+        var applied = e.Applications.ToDictionary(a => a.MemberId);
+        foreach (var a in o.Applicants)
+        {
+            if (!applied.Remove(a.MemberId))
+                e.Applications.Add(new RoleApplicationEntity { OpeningId = e.Id, MemberId = a.MemberId, AppliedAt = a.AppliedAt });
+        }
+        foreach (var gone in applied.Values) e.Applications.Remove(gone);
     }
 
     public static Buyout ToDomain(BuyoutEntity e) => new(

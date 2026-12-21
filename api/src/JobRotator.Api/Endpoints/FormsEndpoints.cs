@@ -177,7 +177,8 @@ public static class FormsEndpoints
             attachment = buffer.ToArray();
             buffer.Position = 0;
             await storage.PutAsync(cvKey, buffer, fileType!, ct);
-            cvLine = $"Attached: {SafeName(file.FileName, fileType!)}";
+            var sentAs = SafeName(file.FileName);
+            cvLine = $"Attached: {AttachmentName(name, fileType!)}{(sentAs.Length > 0 ? $" (uploaded as \"{sentAs}\")" : "")}";
         }
 
         db.Applications.Add(new ApplicationEntity
@@ -207,7 +208,8 @@ public static class FormsEndpoints
             [("Role", $"{job.Title}, {job.Company} ({job.Location})"), ("Name", name), ("Email", input.Email), ("Phone", input.Phone!.Trim()),
              ("Cover note", Trim(input.CoverNote)), ("CV", cvLine)],
             input.Email);
-        if (attachment is not null) mail = mail with { Attachments = [new MailAttachment(SafeName(file!.FileName, fileType!), attachment)] };
+        // The attachment is named by us from what the bytes are, never by the uploader: "cv.pdf.exe" or "invoice.pdf" cannot reach staff.
+        if (attachment is not null) mail = mail with { Attachments = [new MailAttachment(AttachmentName(name, fileType!), attachment)] };
         // The application is already saved and staff can read it under /admin, so a lost email is logged, not shown to the applicant.
         await submitter.SendToTeamAsync(mail, $"application {id}", ct);
         return Envelope.Ok(new { message = ApplicationSent });
@@ -269,16 +271,31 @@ public static class FormsEndpoints
         await using (var s = file.OpenReadStream())
             read = await s.ReadAtLeastAsync(head, head.Length, throwOnEndOfStream: false, ct);
         var type = FileSniffer.Detect(head.AsSpan(0, read));
-        return type is FileSniffer.Pdf or FileSniffer.Docx ? type : null;
+        if (type == FileSniffer.Pdf) return type;
+        if (type != FileSniffer.Docx) return null;
+        await using var whole = file.OpenReadStream();
+        using var copy = new MemoryStream();
+        await whole.CopyToAsync(copy, ct);
+        copy.Position = 0;
+        return DocxCheck.IsPlainWordDocument(copy) ? type : null;
     }
 
-    /// <summary>The name shown to the team: no folders, no control characters, bounded. It is never used for a storage key.</summary>
-    private static string SafeName(string? clientName, string type)
+    /// <summary>The uploader's file name, shown to the team as text only: no folders, no control characters, bounded.</summary>
+    private static string SafeName(string? clientName)
     {
         var name = Path.GetFileName((clientName ?? "").Replace('\\', '/'));
         name = new string([.. name.Where(c => !char.IsControl(c))]).Trim();
-        if (name.Length > MaxFileNameLength) name = name[^MaxFileNameLength..];
-        return name.Length > 0 ? name : type == FileSniffer.Pdf ? "cv.pdf" : "cv.docx";
+        return name.Length > MaxFileNameLength ? name[^MaxFileNameLength..] : name;
+    }
+
+    /// <summary>"cv-ada-lovelace.pdf": the applicant's name in plain letters and the extension of what the file really is.</summary>
+    public static string AttachmentName(string applicant, string type)
+    {
+        var slug = string.Join('-', new string([.. applicant.Normalize(System.Text.NormalizationForm.FormD)
+                .Where(c => char.IsAsciiLetterOrDigit(c) || char.IsWhiteSpace(c) || c == '-')])
+            .ToLowerInvariant().Split([' ', '-'], StringSplitOptions.RemoveEmptyEntries));
+        if (slug.Length > 60) slug = slug[..60].TrimEnd('-');
+        return $"cv{(slug.Length > 0 ? $"-{slug}" : "")}{(type == FileSniffer.Pdf ? ".pdf" : ".docx")}";
     }
 
     private static async Task DeleteQuietlyAsync(IStorage storage, string key, ILogger log)

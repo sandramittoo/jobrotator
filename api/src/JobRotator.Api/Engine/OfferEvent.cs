@@ -1,7 +1,21 @@
 namespace JobRotator.Api.Engine;
 
-/// <summary>A new offer the engine made: the member has until <see cref="RespondBy"/> to answer.</summary>
-public record OfferEvent(Guid MemberId, Guid OpeningId, DateTimeOffset RespondBy);
+/// <summary>What a member is emailed about.</summary>
+public enum NoticeKind
+{
+    /// <summary>A new offer: the member has until RespondBy to answer.</summary>
+    Offer,
+    /// <summary>They joined a rotation group: <see cref="OfferEvent.Turn"/> of <see cref="OfferEvent.Of"/>.</summary>
+    InGroup,
+    /// <summary>Their stint ended and they are back in the role's line, to rotate again later.</summary>
+    BackInLine,
+}
+
+/// <summary>
+/// Something the engine did that a member should hear about, sent once the change has committed. Most are new offers;
+/// rotation roles also report a member joining a group (with their turn) or going back to the line after a stint.
+/// </summary>
+public record OfferEvent(Guid MemberId, Guid OpeningId, DateTimeOffset RespondBy, NoticeKind Kind = NoticeKind.Offer, int Turn = 0, int Of = 0);
 
 /// <summary>What one run of the worker did.</summary>
 public record TickReport(int Expired, int Freed, IReadOnlyList<OfferEvent> Offers);
@@ -18,6 +32,8 @@ public enum EngineError
     AlreadyAnswered,
     /// <summary>The member has already been hired, so they cannot accept another buyout.</summary>
     AlreadyHired,
+    /// <summary>The member is already in this role's line, or does not meet its hard requirements (certificates, hours, location, start date).</summary>
+    CannotApply,
 }
 
 public sealed class EngineException(EngineError error, IReadOnlyList<OfferEvent>? offers = null) : Exception(error.ToString())

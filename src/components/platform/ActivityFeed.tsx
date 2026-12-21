@@ -1,6 +1,6 @@
 "use client";
 
-import { CircleCheck, CircleSlash, Clock, Megaphone, Send, type LucideIcon } from "lucide-react";
+import { CircleCheck, CircleSlash, Clock, Megaphone, Send, SkipForward, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/format";
 import { timeAgo } from "@/lib/platform/format";
 import type { Opening, PlatformState } from "@/lib/platform/types";
@@ -9,7 +9,7 @@ export type ActivityEvent = { at: string; icon: LucideIcon; tone: string; text: 
 type Event = ActivityEvent;
 
 /**
- * What the rotation has been doing: posts, offers, yeses and passes, newest
+ * What the rotation has been doing: posts, offers, yeses, noes and passes, newest
  * first. Employers see "Candidate 2" until someone says yes; the admin sees
  * names.
  */
@@ -45,7 +45,11 @@ export function ActivityFeed({
         if (e.state === "accepted")
           events.push({ at: e.respondedAt, icon: CircleCheck, tone: "bg-[#e6f4ec] text-success", text: `${who} said yes`, detail: o.title });
         if (e.state === "declined")
-          events.push({ at: e.respondedAt, icon: CircleSlash, tone: "bg-surface text-ink-soft", text: `${who} passed, so it moved on`, detail: o.title });
+          events.push({ at: e.respondedAt, icon: CircleSlash, tone: "bg-surface text-ink-soft", text: `${who} said no, so it moved on`, detail: o.title });
+        if (e.state === "skipped") {
+          const by = view === "admin" ? `${employers.get(o.employerId) ?? "The employer"} passed on` : "You passed on";
+          events.push({ at: e.respondedAt, icon: SkipForward, tone: "bg-surface text-ink-soft", text: `${by} ${who}`, detail: o.title });
+        }
         if (e.state === "expired")
           events.push({ at: e.respondedAt, icon: Clock, tone: "bg-surface text-ink-soft", text: `No answer from ${who}, so it moved on`, detail: o.title });
       }

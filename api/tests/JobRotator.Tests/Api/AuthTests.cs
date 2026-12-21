@@ -106,10 +106,10 @@ public class AuthTests(ApiFactory factory, PostgresFixture postgres) : IClassFix
     }
 
     [Fact]
-    public async Task Token_without_azp_is_accepted()
+    public async Task Token_without_azp_is_401()
     {
         await factory.SeedAccountAsync("user_a", Role.Member);
-        Assert.Equal(HttpStatusCode.OK, (await GetWith(TestTokens.For("user_a"))).StatusCode);
+        await AssertEnvelope(await GetWith(TestTokens.For("user_a", azp: null)), HttpStatusCode.Unauthorized);
     }
 
     [Fact]

@@ -1,6 +1,7 @@
 import { ArrowUpRight, Check, Handshake, Info, Megaphone } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
+import { FairScale } from "@/components/illustrations/Spots";
 import { Button } from "@/components/ui/Button";
 import { PageTransition } from "@/components/ui/PageTransition";
 import { Container, Eyebrow } from "@/components/ui/SectionHeading";
@@ -19,19 +20,22 @@ export default function PricingPage() {
   return (
     <PageTransition>
       <Container className="pt-10 pb-16 sm:pt-16">
-        <div className="max-w-3xl">
-          <Eyebrow>Pricing</Eyebrow>
-          <h1 className="mt-5 font-display text-[clamp(2.4rem,5.5vw,4rem)] leading-[0.98] font-bold tracking-[-0.035em]">
-            Simple prices. A fair line for everyone.
-          </h1>
-          <p className="mt-5 text-lg leading-relaxed text-ink-soft">
-            Memberships are priced by stage of life, not by perks. Every plan gets the same place in line, and paying
-            more never moves anyone up.
-          </p>
-          <p className="mt-4 inline-flex items-center gap-1.5 rounded-md bg-surface px-2.5 py-1 text-sm text-mute">
-            <Info aria-hidden className="size-3.5" />
-            Sample prices in CAD, for demonstration
-          </p>
+        <div className="flex items-end justify-between gap-8">
+          <div className="max-w-3xl">
+            <Eyebrow>Pricing</Eyebrow>
+            <h1 className="mt-5 font-display text-[clamp(2.4rem,5.5vw,4rem)] leading-[0.98] font-bold tracking-[-0.035em]">
+              Simple prices. A fair line for everyone.
+            </h1>
+            <p className="mt-5 text-lg leading-relaxed text-ink-soft">
+              Memberships are priced by stage of life, not by perks. Every plan gets the same place in line, and paying
+              more never moves anyone up.
+            </p>
+            <p className="mt-4 inline-flex items-center gap-1.5 rounded-md bg-surface px-2.5 py-1 text-sm text-mute">
+              <Info aria-hidden className="size-3.5" />
+              Sample prices in CAD, for demonstration
+            </p>
+          </div>
+          <FairScale className="hidden w-60 shrink-0 xl:block" />
         </div>
 
         <section aria-labelledby="members-title" className="mt-14">

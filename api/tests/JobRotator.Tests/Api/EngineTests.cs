@@ -62,6 +62,12 @@ public sealed class EngineTests(PostgresFixture postgres) : IAsyncLifetime
         {
             db.Members.Add(new MemberEntity
             {
+                // Finished joining: signed, with a confirmed number of their own.
+                AgreementVersion = SampleAgreement.Version,
+                AgreementName = "Test Member",
+                AgreementSignedAt = Fixtures.Now,
+                PhoneE164 = TestJoining.NextE164(),
+                PhoneVerifiedAt = Fixtures.Now,
                 Id = Fixtures.Id(n),
                 Name = $"Member{n} Test",
                 Email = $"m{n}@example.test",

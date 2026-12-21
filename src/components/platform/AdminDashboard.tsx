@@ -1,10 +1,23 @@
 "use client";
 
-import { BadgeCheck, Building2, CircleCheck, DollarSign, Megaphone, Plus, RefreshCw, Search, ShieldCheck, Users } from "lucide-react";
+import {
+  BadgeCheck,
+  Building2,
+  CircleCheck,
+  DollarSign,
+  Eye,
+  FileText,
+  Megaphone,
+  Plus,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  Users,
+} from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/Button";
 import { FormMessage } from "@/components/ui/FormMessage";
-import { Input } from "@/components/ui/fields";
+import { Checkbox, Input, Textarea } from "@/components/ui/fields";
 import { ApiFailure } from "@/lib/apiClient";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { cn } from "@/lib/format";
@@ -16,6 +29,8 @@ import {
   markBuyoutPaid,
   postOpeningAsAdmin,
   proofUrl,
+  publishAgreement,
+  revokeAdmin,
   setOpeningStatusAsAdmin,
   useAdminBuyouts,
   useAdminEmployers,
@@ -23,6 +38,8 @@ import {
   useAdminOpenings,
   useAdminOpeningLine,
   useAdminOverview,
+  useAdmins,
+  useAgreement,
   verifyCredential,
 } from "@/lib/platform/remote";
 import { adminOpeningToApi, summaryToCard, toDollars } from "@/lib/platform/remoteViews";
@@ -35,15 +52,27 @@ import {
   type Member,
   type OpeningStatus,
   type PlatformState,
+  type RotationPlan,
 } from "@/lib/platform/types";
 import { ActivityFeed, ActivityList } from "./ActivityFeed";
+import { DemoRotationPanel, RemoteRotationPanel } from "./AdminRotation";
+import { AgreementText } from "./AgreementText";
 import { OpeningCard, OpeningCardView } from "./OpeningCard";
 import { OpeningForm } from "./OpeningForm";
 import { RotationLineView, type LineRow } from "./RotationLine";
 import { DashboardSkeleton, PlatformShell, RemoteShell, SignOutButton } from "./PlatformShell";
 import { Chip, DashboardHero, EmptyPanel, Panel, PanelTitle, StatTile, Tabs, type HeroFocus } from "./ui";
 
-type Tab = "overview" | "openings" | "members" | "employers" | "buyouts" | "post" | "access";
+type Tab =
+  | "overview"
+  | "openings"
+  | "members"
+  | "employers"
+  | "buyouts"
+  | "rotation"
+  | "post"
+  | "agreement"
+  | "access";
 
 export function AdminDashboard() {
   // Decided at build time: the API when Clerk is on, the demo store otherwise.
@@ -53,7 +82,11 @@ export function AdminDashboard() {
         <RemoteAdminDashboard />
       </RemoteShell>
     );
-  return <PlatformShell role="admin">{(state) => <Dashboard state={state} />}</PlatformShell>;
+  return (
+    <PlatformShell role="admin">
+      {(state) => <Dashboard state={state} />}
+    </PlatformShell>
+  );
 }
 
 /** Demo: everything comes from the browser store. */
@@ -111,7 +144,15 @@ function Dashboard({ state }: { state: PlatformState }) {
       openings={state.openings.map((o) => ({
         id: o.id,
         status: o.status,
-        card: <OpeningCard key={o.id} opening={o} members={members} employer={employerNames.get(o.employerId)} view="admin" />,
+        card: (
+          <OpeningCard
+            key={o.id}
+            opening={o}
+            members={members}
+            employer={employerNames.get(o.employerId)}
+            view="admin"
+          />
+        ),
       }))}
       membersTable={
         <MembersTable members={state.members} onVerify={(m, c, verified) => platform.verifyCredential(m, c, verified)} />
@@ -135,6 +176,7 @@ function Dashboard({ state }: { state: PlatformState }) {
       onPost={(input) => {
         platform.postOpening(input);
       }}
+      rotation={<DemoRotationPanel state={state} />}
     />
   );
 }
@@ -204,11 +246,19 @@ function AdminView({
   employers,
   formEmployers,
   onPost,
+  rotation,
   access,
+  agreement,
 }: {
   stats: AdminStats;
   focus: (setTab: (tab: Tab) => void) => HeroFocus;
-  rotating: { id: string; title: string; employer: string; inLine: number; chip: ReactNode }[];
+  rotating: {
+    id: string;
+    title: string;
+    employer: string;
+    inLine: number;
+    chip: ReactNode;
+  }[];
   members: MemberSummary[];
   activity: ReactNode;
   openings: { id: string; status: OpeningStatus; card: ReactNode }[];
@@ -216,9 +266,15 @@ function AdminView({
   buyouts: ReactNode;
   employers: EmployerRow[];
   formEmployers: Employer[];
-  onPost: (input: Parameters<typeof platform.postOpening>[0]) => void | Promise<unknown>;
+  onPost: (
+    input: Parameters<typeof platform.postOpening>[0],
+  ) => void | Promise<unknown>;
+  /** Passes companies made, with their reasons, and the niches of each field. */
+  rotation: ReactNode;
   /** The admin access panel. Only with real accounts: the demo has no one to give access to. */
   access?: ReactNode;
+  /** The member agreement editor. Only with real accounts, like access. */
+  agreement?: ReactNode;
 }) {
   const [tab, setTab] = useState<Tab>("overview");
 
@@ -258,9 +314,19 @@ function AdminView({
             { id: "openings", label: "Openings", count: stats.openings },
             { id: "members", label: "Members", count: stats.members },
             { id: "employers", label: "Employers", count: stats.employers },
-            { id: "buyouts", label: "Buyouts", count: stats.toPay || undefined },
+            {
+              id: "buyouts",
+              label: "Buyouts",
+              count: stats.toPay || undefined,
+            },
+            { id: "rotation", label: "Passes and niches" },
             { id: "post", label: "Add an opening" },
-            ...(access ? [{ id: "access" as const, label: "Admin access" }] : []),
+            ...(agreement
+              ? [{ id: "agreement" as const, label: "Member agreement" }]
+              : []),
+            ...(access
+              ? [{ id: "access" as const, label: "Admin access" }]
+              : []),
           ]}
         />
       </div>
@@ -364,7 +430,9 @@ function AdminView({
             </table>
           </Panel>
         )}
+        {tab === "rotation" && rotation}
         {tab === "access" && access}
+        {tab === "agreement" && agreement}
         {tab === "post" && (
           <Panel>
             <PanelTitle>Add an opening for an employer</PanelTitle>
@@ -415,7 +483,11 @@ const STATUS_FILTERS: { id: OpeningStatus | "all"; label: string }[] = [
   { id: "closed", label: "Closed" },
 ];
 
-function OpeningsList({ items }: { items: { id: string; status: OpeningStatus; card: ReactNode }[] }) {
+function OpeningsList({
+  items,
+}: {
+  items: { id: string; status: OpeningStatus; card: ReactNode }[];
+}) {
   const [filter, setFilter] = useState<OpeningStatus | "all">("all");
   const list = items.filter((o) => filter === "all" || o.status === filter);
   return (
@@ -436,7 +508,11 @@ function OpeningsList({ items }: { items: { id: string; status: OpeningStatus; c
           </button>
         ))}
       </div>
-      {list.length === 0 ? <EmptyPanel icon={RefreshCw} title="Nothing here" /> : list.map((o) => o.card)}
+      {list.length === 0 ? (
+        <EmptyPanel icon={RefreshCw} title="Nothing here" />
+      ) : (
+        list.map((o) => o.card)
+      )}
     </div>
   );
 }
@@ -444,7 +520,18 @@ function OpeningsList({ items }: { items: { id: string; status: OpeningStatus; c
 /** What the members table reads, so both stores fit. */
 type MemberRow = Pick<
   Member,
-  "id" | "name" | "location" | "anyLocation" | "referredBy" | "skills" | "credentials" | "plan" | "status" | "groups"
+  | "id"
+  | "name"
+  | "location"
+  | "anyLocation"
+  | "referredBy"
+  | "skills"
+  | "credentials"
+  | "plan"
+  | "status"
+  | "groups"
+  | "agreement"
+  | "phoneVerifiedAt"
 > & { placements: unknown[] };
 
 function MembersTable({
@@ -491,10 +578,19 @@ function MembersTable({
       </label>
       {failure && <FormMessage status="error" message={failure} />}
       <Panel className="overflow-x-auto p-0 sm:p-0">
-        <table className="w-full min-w-[68rem] text-left text-sm">
+        <table className="w-full min-w-[76rem] text-left text-sm">
           <thead className="border-b border-line text-xs text-mute">
             <tr>
-              {["Member", "Skills (1st, 2nd, 3rd)", "Education and certificates", "Plan", "Status", "Placements", "Private notes"].map((h) => (
+              {[
+                "Member",
+                "Checks",
+                "Skills (1st, 2nd, 3rd)",
+                "Education and certificates",
+                "Plan",
+                "Status",
+                "Placements",
+                "Private notes",
+              ].map((h) => (
                 <th key={h} scope="col" className="px-5 py-3 font-medium">
                   {h}
                 </th>
@@ -514,12 +610,36 @@ function MembersTable({
                     <span className="mt-1 block text-xs font-normal text-ink-soft">Referred by {m.referredBy}</span>
                   )}
                 </th>
+                <td className="px-5 py-3.5">
+                  {/* Nobody is offered work without both. */}
+                  <span className="flex flex-col items-start gap-1.5">
+                    {m.agreement ? (
+                      <Chip tone="success">
+                        <BadgeCheck aria-hidden className="size-3.5" />
+                        Signed v{m.agreement.version}
+                      </Chip>
+                    ) : (
+                      <Chip tone="danger">Not signed</Chip>
+                    )}
+                    {m.phoneVerifiedAt ? (
+                      <Chip tone="success">
+                        <BadgeCheck aria-hidden className="size-3.5" />
+                        Phone confirmed
+                      </Chip>
+                    ) : (
+                      <Chip tone="danger">Phone not confirmed</Chip>
+                    )}
+                  </span>
+                </td>
                 <td className="px-5 py-3.5 text-ink-soft">
                   <ol className="flex flex-col gap-0.5">
                     {m.skills.map((s, i) => (
                       <li key={i}>
-                        <span className="text-mute tabular-nums">{i + 1}.</span> {s.title}{" "}
-                        <span className="text-mute">({s.field}, {s.years} yr)</span>
+                        <span className="text-mute tabular-nums">{i + 1}.</span>{" "}
+                        {s.title}{" "}
+                        <span className="text-mute">
+                          ({s.field}, {s.years} yr)
+                        </span>
                       </li>
                     ))}
                   </ol>
@@ -568,7 +688,9 @@ function MembersTable({
                                   : "border border-ink text-ink hover:bg-ink hover:text-paper",
                               )}
                             >
-                              {c.verified ? <BadgeCheck aria-hidden className="size-3.5" /> : null}
+                              {c.verified ? (
+                                <BadgeCheck aria-hidden className="size-3.5" />
+                              ) : null}
                               {c.verified ? "Checked" : "Check"}
                             </button>
                           )}
@@ -597,9 +719,23 @@ function MembersTable({
 }
 
 /** A buyout row, amount in dollars. */
-type BuyoutRow = { id: string; member: string; employer: string; role: string; amount: number; status: BuyoutStatus; paidAt: string | null };
+type BuyoutRow = {
+  id: string;
+  member: string;
+  employer: string;
+  role: string;
+  amount: number;
+  status: BuyoutStatus;
+  paidAt: string | null;
+};
 
-function BuyoutsTable({ rows, onPaid }: { rows: BuyoutRow[]; onPaid: (id: string) => void | Promise<unknown> }) {
+function BuyoutsTable({
+  rows,
+  onPaid,
+}: {
+  rows: BuyoutRow[];
+  onPaid: (id: string) => void | Promise<unknown>;
+}) {
   const [failure, setFailure] = useState("");
   const paid = rows.filter((b) => b.status === "paid").reduce((n, b) => n + b.amount, 0);
   const owed = rows.filter((b) => b.status === "accepted").reduce((n, b) => n + b.amount, 0);
@@ -653,7 +789,11 @@ function BuyoutsTable({ rows, onPaid }: { rows: BuyoutRow[]; onPaid: (id: string
                     <Chip tone={b.status === "offered" ? "accent" : b.status === "declined" ? "outline" : "success"}>
                       {{ offered: "Offered", accepted: "Accepted, pay out", declined: "Declined", paid: "Paid to member" }[b.status]}
                     </Chip>
-                    {b.paidAt && <span className="mt-1 block text-xs text-mute">Paid {shortDate(b.paidAt, true)}</span>}
+                    {b.paidAt && (
+                      <span className="mt-1 block text-xs text-mute">
+                        Paid {shortDate(b.paidAt, true)}
+                      </span>
+                    )}
                   </td>
                   <td className="px-5 py-3.5 text-right">
                     {b.status === "accepted" && (
@@ -753,7 +893,11 @@ function RemoteAdminDashboard() {
           employer: o.employerName,
           inLine: o.counts.waiting + o.counts.offered,
           chip:
-            o.counts.offered > 0 ? <Chip tone="accent">Offer out</Chip> : <Chip tone="danger">Line is empty</Chip>,
+            o.counts.offered > 0 ? (
+              <Chip tone="accent">Offer out</Chip>
+            ) : (
+              <Chip tone="danger">Line is empty</Chip>
+            ),
         }))}
         members={all}
         activity={
@@ -771,7 +915,15 @@ function RemoteAdminDashboard() {
               opening={summaryToCard(o.opening)}
               counts={o.counts}
               employer={o.employerName}
-              line={<AdminRemoteLine id={o.opening.id} status={o.opening.status} requiredCredentials={o.opening.requiredCredentials} />}
+              line={
+                <AdminRemoteLine
+                  id={o.opening.id}
+                  status={o.opening.status}
+                  requiredCredentials={o.opening.requiredCredentials}
+                  rotation={o.opening.rotation ?? null}
+                  openToAnyone={o.opening.openToAnyone}
+                />
+              }
               onSetStatus={(status) => setOpeningStatusAsAdmin(o.opening.id, status)}
             />
           ),
@@ -796,7 +948,9 @@ function RemoteAdminDashboard() {
         employers={employers.data.map((e) => ({ ...e, openings: list.filter((o) => o.employerName === e.name).length }))}
         formEmployers={employers.data}
         onPost={(input) => postOpeningAsAdmin(adminOpeningToApi(input))}
+        rotation={<RemoteRotationPanel />}
         access={<AdminAccessPanel />}
+        agreement={<AgreementPanel members={all.length} />}
       />
     </>
   );
@@ -805,7 +959,11 @@ function RemoteAdminDashboard() {
 /** Sandra can make someone an admin herself, without asking for a command to be run. */
 function AdminAccessPanel() {
   const [email, setEmail] = useState("");
-  const [state, setState] = useState<{ status: "idle" | "loading" | "success" | "error"; message: string; field?: string }>({
+  const [state, setState] = useState<{
+    status: "idle" | "loading" | "success" | "error";
+    message: string;
+    field?: string;
+  }>({
     status: "idle",
     message: "",
   });
@@ -848,7 +1006,305 @@ function AdminAccessPanel() {
         </div>
         <FormMessage status={state.status === "loading" || state.status === "idle" ? "idle" : state.status} message={state.message} />
       </form>
+      <AdminList />
     </Panel>
+  );
+}
+
+/** Who has admin access, and a way to take it away. Access ends at once; nobody can remove themselves. */
+function AdminList() {
+  const admins = useAdmins();
+  const [removing, setRemoving] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState("");
+
+  async function remove(clerkId: string) {
+    setBusy(true);
+    setFailure("");
+    try {
+      await revokeAdmin(clerkId);
+      setRemoving(null);
+    } catch (e) {
+      setFailure(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="mt-8 max-w-xl border-t border-line pt-6">
+      <h3 className="font-display text-lg font-bold tracking-[-0.02em] text-fg">
+        People with admin access
+      </h3>
+      {!admins.data ? (
+        admins.error ? (
+          <FormMessage status="error" message={errorText(admins.error)} />
+        ) : (
+          <Skeleton className="mt-3 h-24" />
+        )
+      ) : (
+        <ul className="mt-3 flex flex-col divide-y divide-line">
+          {admins.data.map((a) => (
+            <li
+              key={a.clerkId}
+              className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3"
+            >
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-medium text-fg">
+                  {a.email ?? "Email not available"}
+                  {a.you && (
+                    <span className="ml-2 text-sm font-normal text-mute">
+                      (you)
+                    </span>
+                  )}
+                </p>
+                <p className="text-sm text-mute">
+                  Admin since {shortDate(a.since, true)}
+                </p>
+              </div>
+              {!a.you &&
+                (removing === a.clerkId ? (
+                  <span className="flex items-center gap-2">
+                    <Button
+                      size="sm"
+                      onClick={() => remove(a.clerkId)}
+                      disabled={busy}
+                    >
+                      {busy ? "Removing..." : "Yes, remove"}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setRemoving(null)}
+                      disabled={busy}
+                    >
+                      Cancel
+                    </Button>
+                  </span>
+                ) : (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setRemoving(a.clerkId)}
+                  >
+                    Remove access
+                  </Button>
+                ))}
+            </li>
+          ))}
+        </ul>
+      )}
+      {failure && <FormMessage status="error" message={failure} />}
+      <p className="mt-3 text-sm text-mute">
+        Removing access takes effect immediately. You cannot remove your own
+        access.
+      </p>
+    </div>
+  );
+}
+
+/**
+ * Sandra publishes the member agreement here: the sample until the real one
+ * replaces it. Every version is kept. A real change asks everyone to sign
+ * again; a wording fix keeps signatures.
+ */
+function AgreementPanel({ members }: { members: number }) {
+  const current = useAgreement();
+  const [title, setTitle] = useState<string | null>(null);
+  const [body, setBody] = useState<string | null>(null);
+  const [everyone, setEveryone] = useState(true);
+  const [preview, setPreview] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [state, setState] = useState<{
+    status: "idle" | "loading" | "success" | "error";
+    message: string;
+    errors?: Record<string, string>;
+  }>({
+    status: "idle",
+    message: "",
+  });
+
+  if (!current.data)
+    return current.error ? (
+      <FormMessage status="error" message={errorText(current.error)} />
+    ) : (
+      <Skeleton className="h-96" />
+    );
+
+  const live = current.data;
+  const draftTitle = title ?? live.title;
+  const draftBody = body ?? live.body;
+  const changed =
+    draftTitle.trim() !== live.title || draftBody.trim() !== live.body;
+
+  async function publish() {
+    setState({ status: "loading", message: "" });
+    try {
+      const res = await publishAgreement({
+        title: draftTitle.trim(),
+        body: draftBody.trim(),
+        everyoneSignsAgain: everyone,
+      });
+      setTitle(null);
+      setBody(null);
+      setConfirming(false);
+      setState({
+        status: "success",
+        message: everyone
+          ? `Version ${res.agreement.version} is live. Members are asked to sign it, and cannot say yes to an offer until they do.`
+          : `Version ${res.agreement.version} is live. Signatures on earlier versions still count.`,
+      });
+    } catch (e) {
+      setConfirming(false);
+      setState({
+        status: "error",
+        message: errorText(e),
+        errors: e instanceof ApiFailure ? e.errors : undefined,
+      });
+    }
+  }
+
+  return (
+    <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
+      <Panel>
+        <PanelTitle
+          action={
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setPreview((p) => !p)}
+            >
+              {preview ? (
+                <FileText aria-hidden className="size-4" />
+              ) : (
+                <Eye aria-hidden className="size-4" />
+              )}
+              {preview ? "Edit" : "Preview"}
+            </Button>
+          }
+        >
+          Member agreement
+        </PanelTitle>
+        <p className="-mt-2 mb-6 max-w-2xl text-ink-soft">
+          Members sign this right after they join, by typing their full name.
+          Live now: version {live.version}, published{" "}
+          {shortDate(live.publishedAt, true)}.
+        </p>
+        {live.version === 1 && (
+          <div className="mb-6">
+            <FormMessage
+              status="error"
+              message="This is still the sample agreement. Replace it with your real member agreement before members rely on it."
+            />
+          </div>
+        )}
+        {preview ? (
+          <div className="rounded-xl border border-line bg-surface/50 p-5 sm:p-6">
+            <p className="mb-4 font-display text-xl font-bold tracking-[-0.03em] text-fg">
+              {draftTitle}
+            </p>
+            <AgreementText body={draftBody} />
+          </div>
+        ) : (
+          <div className="flex flex-col gap-4">
+            <Input
+              label="Title"
+              value={draftTitle}
+              onChange={(e) => setTitle(e.target.value)}
+              maxLength={120}
+              error={state.errors?.title}
+            />
+            <Textarea
+              label="Agreement text"
+              rows={20}
+              value={draftBody}
+              onChange={(e) => setBody(e.target.value)}
+              hint="Start a heading with ## and a bullet point with -. Leave a blank line between paragraphs."
+              error={state.errors?.body}
+              className="font-mono text-sm leading-relaxed"
+            />
+          </div>
+        )}
+      </Panel>
+
+      <aside className="flex flex-col gap-4 lg:sticky lg:top-24">
+        <Panel>
+          <h3 className="font-display text-lg font-bold tracking-[-0.02em] text-fg">
+            Publish version {live.version + 1}
+          </h3>
+          <Checkbox
+            className="mt-4"
+            checked={everyone}
+            onChange={(e) => setEveryone(e.target.checked)}
+            label={
+              <>
+                <strong className="font-semibold text-fg">
+                  Everyone signs again.
+                </strong>{" "}
+                Use this for a real change. Until they sign, members cannot say
+                yes to an offer or join new lines. Untick it only for a typo or
+                wording fix.
+              </>
+            }
+          />
+          {confirming ? (
+            <div className="mt-5 rounded-xl bg-surface p-4 text-sm">
+              <p className="text-fg">
+                {everyone
+                  ? `All ${members} ${members === 1 ? "member" : "members"} will be asked to sign version ${live.version + 1}. Publish it?`
+                  : `Publish version ${live.version + 1} and keep everyone's signature?`}
+              </p>
+              <div className="mt-3 flex gap-2">
+                <Button
+                  size="sm"
+                  onClick={publish}
+                  disabled={state.status === "loading"}
+                >
+                  {state.status === "loading"
+                    ? "Publishing..."
+                    : "Yes, publish"}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setConfirming(false)}
+                  disabled={state.status === "loading"}
+                >
+                  Cancel
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <Button
+              className="mt-5 w-full"
+              onClick={() => setConfirming(true)}
+              disabled={!changed}
+            >
+              Publish version {live.version + 1}
+            </Button>
+          )}
+          {!changed && !confirming && (
+            <p className="mt-2 text-xs text-mute">
+              Change the title or text to publish a new version.
+            </p>
+          )}
+          <div className="mt-4">
+            <FormMessage
+              status={
+                state.status === "loading" || state.status === "idle"
+                  ? "idle"
+                  : state.status
+              }
+              message={state.message}
+            />
+          </div>
+        </Panel>
+        <p className="px-1 text-sm text-mute">
+          Every version stays on record with who signed it and when. Members can
+          read the version they signed from their profile.
+        </p>
+      </aside>
+    </div>
   );
 }
 
@@ -857,9 +1313,26 @@ function errorText(e: unknown) {
 }
 
 /** An opening's line with full names, fetched only once its card is opened. */
-function AdminRemoteLine({ id, status, requiredCredentials }: { id: string; status: OpeningStatus; requiredCredentials: string[] }) {
+function AdminRemoteLine({
+  id,
+  status,
+  requiredCredentials,
+  rotation,
+  openToAnyone,
+}: {
+  id: string;
+  status: OpeningStatus;
+  requiredCredentials: string[];
+  rotation: RotationPlan | null;
+  openToAnyone: boolean;
+}) {
   const { data, error } = useAdminOpeningLine(id);
-  if (!data) return error ? <FormMessage status="error" message={errorText(error)} /> : <Skeleton className="h-28" />;
+  if (!data)
+    return error ? (
+      <FormMessage status="error" message={errorText(error)} />
+    ) : (
+      <Skeleton className="h-28" />
+    );
   const rows: LineRow[] = data.map((e) => ({
     key: e.memberId,
     name: e.name,
@@ -867,6 +1340,18 @@ function AdminRemoteLine({ id, status, requiredCredentials }: { id: string; stat
     sameCity: e.sameCity,
     state: e.state,
     respondBy: e.respondBy,
+    // A booked stint of a rotation role carries its dates, shown and ordered by the line itself.
+    stintStart: e.stintStart,
+    stintEnd: e.stintEnd,
   }));
-  return <RotationLineView rows={rows} status={status} requiredCredentials={requiredCredentials} view="admin" />;
+  return (
+    <RotationLineView
+      rows={rows}
+      status={status}
+      requiredCredentials={requiredCredentials}
+      view="admin"
+      rotation={rotation}
+      openToAnyone={openToAnyone}
+    />
+  );
 }

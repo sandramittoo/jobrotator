@@ -22,9 +22,21 @@ import {
   type WorkKind,
 } from "@/lib/platform/types";
 import { ChoiceCards } from "./choices";
+import { useFieldNiches } from "./useFieldNiches";
 
 /** A member profile while it is being edited: years are strings until saved. */
-export type MemberDraft = Omit<Member, "id" | "status" | "joined" | "lastPlaced" | "placements" | "skills" | "location"> & {
+export type MemberDraft = Omit<
+  Member,
+  | "id"
+  | "status"
+  | "joined"
+  | "lastPlaced"
+  | "placements"
+  | "skills"
+  | "location"
+  | "agreement"
+  | "phoneVerifiedAt"
+> & {
   location: Location | "";
   skills: { field: Category | ""; title: string; years: string }[];
 };
@@ -81,11 +93,13 @@ export function BasicsSection({
   errors,
   lockEmail = false,
   phoneRequired = false,
+  phoneHint = "We text a code to confirm it. Each number can be on one account.",
 }: SectionProps & {
   /** The email came from the sign in (Clerk) and cannot be changed here. */
   lockEmail?: boolean;
   /** The API needs a phone number, so with Clerk it is not optional. */
   phoneRequired?: boolean;
+  phoneHint?: string;
 }) {
   return (
     <div className="grid gap-4 sm:grid-cols-2">
@@ -111,7 +125,7 @@ export function BasicsSection({
           autoComplete="tel"
           value={value.phone}
           onChange={(e) => onChange({ phone: e.target.value })}
-          hint="So employers can reach you after you say yes."
+          hint={phoneHint}
           error={errors.phone}
         />
       </div>
@@ -207,17 +221,19 @@ export function SkillsSection({ value, onChange, errors }: SectionProps) {
               <Select
                 label="Field"
                 value={s.field}
-                onChange={(e) => setSkill(i, { field: e.target.value as Category })}
+                // A new field has its own niches, so the old one no longer applies.
+                onChange={(e) =>
+                  setSkill(i, { field: e.target.value as Category, title: "" })
+                }
                 error={errors[`skills.${i}.field`]}
                 options={[{ value: "", label: "Choose a field" }, ...CATEGORIES.map((c) => ({ value: c, label: c }))]}
               />
             </div>
             <div data-field={`skills.${i}.title`}>
-              <Input
-                label="What you do"
-                placeholder={["Line cook", "Front desk", "Office cleaning"][i]}
+              <NicheSelect
+                field={s.field}
                 value={s.title}
-                onChange={(e) => setSkill(i, { title: e.target.value })}
+                onChange={(title) => setSkill(i, { title })}
                 error={errors[`skills.${i}.title`]}
               />
             </div>
@@ -236,7 +252,9 @@ export function SkillsSection({ value, onChange, errors }: SectionProps) {
           </div>
         </fieldset>
       ))}
-      {errors.skills && <p className="text-sm font-medium text-danger">{errors.skills}</p>}
+      {errors.skills && (
+        <p className="text-sm font-medium text-danger">{errors.skills}</p>
+      )}
       {skills.length < 3 && (
         <button
           type="button"
@@ -248,6 +266,58 @@ export function SkillsSection({ value, onChange, errors }: SectionProps) {
         </button>
       )}
     </div>
+  );
+}
+
+/**
+ * What they do, picked from the field's niches so roles for that niche reach
+ * them. A title written before niches existed stays selectable, marked so the
+ * member picks from the list next time.
+ */
+function NicheSelect({
+  field,
+  value,
+  onChange,
+  error,
+}: {
+  field: Category | "";
+  value: string;
+  onChange: (title: string) => void;
+  error?: string;
+}) {
+  const niches = useFieldNiches(field || "Tech");
+  if (!field) {
+    return (
+      <Select
+        label="What you do"
+        value=""
+        onChange={() => {}}
+        disabled
+        options={[{ value: "", label: "Choose a field first" }]}
+      />
+    );
+  }
+  const legacy =
+    value && !niches.includes(value)
+      ? [{ value, label: `${value} (pick from the list)` }]
+      : [];
+  return (
+    <Select
+      label="What you do"
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      error={error}
+      hint={
+        legacy.length
+          ? "Pick the closest match so the right roles reach you."
+          : undefined
+      }
+      options={[
+        { value: "", label: "Choose what you do" },
+        ...legacy,
+        ...niches.map((n) => ({ value: n, label: n })),
+      ]}
+    />
   );
 }
 
@@ -333,7 +403,17 @@ export function PlanSection({ value, onChange, errors }: SectionProps) {
                   <span className="font-display text-xl font-bold tracking-[-0.03em]">{m.name}</span>
                   <span className="font-display text-xl font-bold tabular-nums">
                     {m.price === 0 ? "Free" : `$${m.price}`}
-                    {m.price > 0 && <span className={cn("text-sm font-normal", on ? "text-white/75" : "text-mute")}> /month</span>}
+                    {m.price > 0 && (
+                      <span
+                        className={cn(
+                          "text-sm font-normal",
+                          on ? "text-white/75" : "text-mute",
+                        )}
+                      >
+                        {" "}
+                        /month
+                      </span>
+                    )}
                   </span>
                 </span>
                 <span className={cn("text-sm", on ? "text-white/80" : "text-ink-soft")}>{m.who}</span>
@@ -342,7 +422,9 @@ export function PlanSection({ value, onChange, errors }: SectionProps) {
           })}
         </div>
       </fieldset>
-      {errors.plan && <p className="text-sm font-medium text-danger">{errors.plan}</p>}
+      {errors.plan && (
+        <p className="text-sm font-medium text-danger">{errors.plan}</p>
+      )}
       <div className="rounded-[0.875rem] bg-surface p-5">
         <p className="font-medium text-fg">Every plan includes</p>
         <ul className="mt-2 grid gap-1.5 text-sm text-ink-soft sm:grid-cols-2">
@@ -389,7 +471,11 @@ function newCredential(kind: CredentialKind, name = ""): Credential {
 export function CredentialsSection({ value, onChange, errors, onProofFile }: SectionProps) {
   const list = value.credentials;
   const set = (id: string, patch: Partial<Credential>) =>
-    onChange({ credentials: list.map((c) => (c.id === id ? { ...c, ...patch, verified: false } : c)) });
+    onChange({
+      credentials: list.map((c) =>
+        c.id === id ? { ...c, ...patch, verified: false } : c,
+      ),
+    });
   const held = new Set(list.map((c) => c.name.toLowerCase()));
   const quick = COMMON_CERTIFICATES.filter((c) => !held.has(c.toLowerCase())).slice(0, 8);
 
@@ -589,7 +675,10 @@ function ProofUpload({
             <span className="min-w-0">
               <span className="block truncate text-sm font-medium text-fg">{proof.name}</span>
               <span className="block text-xs text-mute">
-                {fileSize(proof.size)} · {credential.verified ? "Checked by the Job Rotator team" : "Waiting for a check"}
+                {fileSize(proof.size)} ·{" "}
+                {credential.verified
+                  ? "Checked by the Job Rotator team"
+                  : "Waiting for a check"}
               </span>
             </span>
           </span>

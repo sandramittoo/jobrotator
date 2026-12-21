@@ -8,7 +8,7 @@ namespace JobRotator.Api.Endpoints;
 /// <summary>
 /// What someone sends to join: a <see cref="Member"/> without the fields the server owns (id, status, joined,
 /// last placed, placements) and without credentials, which are added one at a time with their proof.
-/// The email comes from the body because Clerk's session token does not carry one.
+/// The email in the body is not trusted: the API stores the verified primary email Clerk holds for the caller.
 /// </summary>
 public record NewMemberInput(
     string Name,
@@ -44,7 +44,8 @@ public record MemberPatchInput(
 
 public record MemberStatusInput(MemberStatus Status);
 
-public record MemberLine(Guid OpeningId, string Title, string Employer, int Place, QueueState State);
+/// <summary>One line the member is in. <paramref name="Turn"/> is set when they are in the role's rotation group.</summary>
+public record MemberLine(Guid OpeningId, string Title, string Employer, int Place, QueueState State, MemberTurn? Turn = null);
 
 internal static partial class MemberRules
 {
@@ -132,4 +133,57 @@ public sealed class MemberStatusValidator : AbstractValidator<MemberStatusInput>
     public MemberStatusValidator() =>
         RuleFor(x => x.Status).Must(s => s is MemberStatus.Available or MemberStatus.Paused)
             .WithMessage("Choose available or paused.");
+}
+
+/// <summary>The member signs the agreement version they read by typing their full name.</summary>
+public record SignAgreementInput(int Version, string SignedName);
+
+/// <summary>The number the member just confirmed with Clerk's text code; the API checks it against Clerk.</summary>
+public record ConfirmPhoneInput(string Phone);
+
+/// <summary>Staff publish a new agreement version.</summary>
+/// <param name="EveryoneSignsAgain">
+/// True for a real change: every member's current signature is set aside, and nobody is offered work until they sign
+/// the new version. False for a wording fix that changes nothing anyone agreed to: signatures stay.
+/// </param>
+public record PublishAgreementInput(string Title, string Body, bool EveryoneSignsAgain);
+
+/// <summary>What a member's QR card shows. Holds nothing a member would not show by handing over the card.</summary>
+public record MemberCard(
+    string Name,
+    DateTimeOffset MemberSince,
+    MemberStatus Status,
+    DateTimeOffset? AgreementSignedAt,
+    int? AgreementVersion,
+    bool PhoneVerified,
+    IReadOnlyList<CardCredential> Credentials,
+    int Placements,
+    int References);
+
+public record CardCredential(string Name, string Issuer, DateOnly? Expires);
+
+public sealed class SignAgreementInputValidator : AbstractValidator<SignAgreementInput>
+{
+    public SignAgreementInputValidator()
+    {
+        RuleFor(x => x.Version).GreaterThan(0);
+        RuleFor(x => x.SignedName).Name();
+    }
+}
+
+public sealed class ConfirmPhoneInputValidator : AbstractValidator<ConfirmPhoneInput>
+{
+    public ConfirmPhoneInputValidator()
+    {
+        RuleFor(x => x.Phone).Must(p => PhoneNumbers.ToE164(p) is not null).WithMessage("Enter a phone number with its area code, for example 416-555-0100.");
+    }
+}
+
+public sealed class PublishAgreementInputValidator : AbstractValidator<PublishAgreementInput>
+{
+    public PublishAgreementInputValidator()
+    {
+        RuleFor(x => x.Title).Must(t => t is not null && t.Trim().Length is >= 3 and <= 120).WithMessage("Give the agreement a title of 3 to 120 characters.");
+        RuleFor(x => x.Body).Must(b => b is not null && b.Trim().Length is >= 50 and <= 20000).WithMessage("The agreement text must be between 50 and 20,000 characters.");
+    }
 }

@@ -9,6 +9,9 @@ namespace JobRotator.Tests.Infrastructure;
 /// <summary>Seeds an <c>accounts</c> row (and the profile row its role needs) for a Clerk user.</summary>
 public static class TestAccounts
 {
+    /// <summary>Each seeded member gets its own confirmed number, as the unique index requires.</summary>
+    private static int _phones;
+
     public static async Task SeedAccountAsync(this ApiFactory factory, string clerkId, Role role, Guid? profileId = null)
     {
         await using var scope = factory.Services.CreateAsyncScope();
@@ -31,6 +34,12 @@ public static class TestAccounts
                     Plan = MembershipId.Standard,
                     Status = MemberStatus.Available,
                     Joined = Fixtures.Now,
+                    // Signed and confirmed, so seeded members can be offered work like anyone who finished joining.
+                    AgreementVersion = SampleAgreement.Version,
+                    AgreementName = clerkId,
+                    AgreementSignedAt = Fixtures.Now,
+                    PhoneE164 = $"+1416{Interlocked.Increment(ref _phones):D7}",
+                    PhoneVerifiedAt = Fixtures.Now,
                 });
                 break;
             case Role.Employer:

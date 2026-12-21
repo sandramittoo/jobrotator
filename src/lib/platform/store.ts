@@ -10,7 +10,19 @@
  * server unchanged.
  */
 import { useSyncExternalStore } from "react";
-import { advance, buildQueue, respond } from "./rotation";
+import { toE164 } from "./phone";
+import type { Category } from "@/data/jobs";
+import { nichesFor } from "./niches";
+import {
+  advance,
+  applied,
+  buildQueue,
+  businessDay,
+  canApply,
+  endStints,
+  respond,
+  skipNext,
+} from "./rotation";
 import { DEMO_PASSWORD, SAMPLE_HASH, seedState, STATE_VERSION } from "./seed";
 import type {
   Account,
@@ -19,6 +31,7 @@ import type {
   MemberStatus,
   Opening,
   OpeningStatus,
+  Pass,
   PlatformState,
   Role,
   Session,
@@ -27,6 +40,18 @@ import type {
 const KEY = "jobrotator:platform";
 const listeners = new Set<() => void>();
 let cache: { raw: string | null; state: PlatformState } | null = null;
+
+export const DUPLICATE_PHONE =
+  "That phone number is already on another Job Rotator account. Each person can have one account: sign in to that one, or contact us if this is a mistake.";
+
+/** 128 random bits, URL-safe: 22 characters, the same shape as the API's card codes. */
+function newToken() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return btoa(String.fromCharCode(...bytes))
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
+}
 
 function newId(prefix: string) {
   return `${prefix}-${Math.random().toString(36).slice(2, 9)}`;
@@ -90,9 +115,15 @@ function subscribe(onChange: () => void) {
 function rerun(state: PlatformState, now = new Date()): PlatformState {
   return {
     ...state,
-    openings: state.openings.map((o) =>
-      o.status === "open" ? advance({ ...o, queue: buildQueue(o, state.members) }, now) : o,
-    ),
+    openings: state.openings.map((o) => {
+      if (o.status !== "open") return o;
+      // A finished stint starts a new round of a rotation role before the line is rebuilt.
+      const round = endStints(o, now);
+      return advance(
+        { ...round, queue: buildQueue(round, state.members) },
+        now,
+      );
+    }),
   };
 }
 
@@ -116,7 +147,9 @@ function accountEmail(s: PlatformState, a: Account) {
 
 function findAccount(s: PlatformState, email: string) {
   const want = email.trim().toLowerCase();
-  return s.accounts.find((a) => accountEmail(s, a).toLowerCase() === want) ?? null;
+  return (
+    s.accounts.find((a) => accountEmail(s, a).toLowerCase() === want) ?? null
+  );
 }
 
 function sessionFor(a: Account): Session {
@@ -127,10 +160,22 @@ function sessionFor(a: Account): Session {
 
 /* ---------- inputs ---------- */
 
-export type NewMember = Omit<Member, "id" | "status" | "joined" | "lastPlaced" | "placements">;
+export type NewMember = Omit<
+  Member,
+  | "id"
+  | "status"
+  | "joined"
+  | "lastPlaced"
+  | "placements"
+  | "agreement"
+  | "phoneVerifiedAt"
+>;
 export type MemberPatch = Partial<Omit<Member, "id" | "joined" | "placements">>;
 export type NewEmployer = Omit<Employer, "id" | "joined">;
-export type NewOpening = Omit<Opening, "id" | "status" | "posted" | "queue" | "origin">;
+export type NewOpening = Omit<
+  Opening,
+  "id" | "status" | "posted" | "queue" | "origin" | "applicants"
+>;
 
 /* ---------- the API every screen uses ---------- */
 
@@ -189,6 +234,8 @@ export const platform = {
       joined: new Date().toISOString(),
       lastPlaced: null,
       placements: [],
+      agreement: null,
+      phoneVerifiedAt: null,
     };
     update((s) =>
       rerun({
@@ -202,7 +249,108 @@ export const platform = {
   },
 
   updateMember(id: string, patch: MemberPatch) {
-    update((s) => rerun({ ...s, members: s.members.map((m) => (m.id === id ? { ...m, ...patch } : m)) }));
+    update((s) =>
+      rerun({
+        ...s,
+        members: s.members.map((m) => {
+          if (m.id !== id) return m;
+          // A different number has to be confirmed again, as the API requires.
+          const newNumber =
+            patch.phone !== undefined &&
+            toE164(patch.phone) !== toE164(m.phone);
+          return {
+            ...m,
+            ...patch,
+            ...(newNumber ? { phoneVerifiedAt: null } : {}),
+          };
+        }),
+      }),
+    );
+  },
+
+  /**
+   * Demo stand-in for Clerk's text code: any six digits confirm the number.
+   * The one-account-per-number rule is real: a number another member has
+   * confirmed is refused, as the API refuses it.
+   */
+  confirmPhone(
+    id: string,
+    phone: string,
+  ): { ok: true } | { ok: false; message: string } {
+    const e164 = toE164(phone);
+    if (!e164)
+      return {
+        ok: false,
+        message:
+          "Enter a phone number with its area code, for example 416-555-0100.",
+      };
+    const s = read();
+    if (
+      s.members.some(
+        (m) => m.id !== id && m.phoneVerifiedAt && toE164(m.phone) === e164,
+      )
+    )
+      return { ok: false, message: DUPLICATE_PHONE };
+    update((st) =>
+      rerun({
+        ...st,
+        members: st.members.map((m) =>
+          m.id === id
+            ? {
+                ...m,
+                phone: phone.trim(),
+                phoneVerifiedAt: new Date().toISOString(),
+              }
+            : m,
+        ),
+      }),
+    );
+    return { ok: true };
+  },
+
+  /** The member signs the agreement by typing their full name. */
+  signAgreement(id: string, version: number, signedName: string) {
+    update((s) =>
+      rerun({
+        ...s,
+        members: s.members.map((m) =>
+          m.id === id
+            ? {
+                ...m,
+                agreement: {
+                  version,
+                  signedName: signedName.trim().replace(/\s+/g, " "),
+                  signedAt: new Date().toISOString(),
+                },
+              }
+            : m,
+        ),
+      }),
+    );
+  },
+
+  /** The member's QR card code, made the first time it is asked for. */
+  cardToken(id: string) {
+    const s = read();
+    const existing = s.cards?.[id];
+    if (existing) return existing;
+    const token = newToken();
+    commit({ ...s, cards: { ...s.cards, [id]: token } });
+    return token;
+  },
+
+  /** A new card code; the old QR code stops working. */
+  resetCard(id: string) {
+    const token = newToken();
+    update((s) => ({ ...s, cards: { ...s.cards, [id]: token } }));
+    return token;
+  },
+
+  /** The member a card code belongs to, or null. */
+  memberForCard(token: string) {
+    const s = read();
+    const id = Object.entries(s.cards ?? {}).find(([, t]) => t === token)?.[0];
+    return id ? (s.members.find((m) => m.id === id) ?? null) : null;
   },
 
   /** Admin: mark a member's degree or certificate as checked (or not). */
@@ -211,7 +359,12 @@ export const platform = {
       ...s,
       members: s.members.map((m) =>
         m.id === memberId
-          ? { ...m, credentials: m.credentials.map((c) => (c.id === credentialId ? { ...c, verified } : c)) }
+          ? {
+              ...m,
+              credentials: m.credentials.map((c) =>
+                c.id === credentialId ? { ...c, verified } : c,
+              ),
+            }
           : m,
       ),
     }));
@@ -223,13 +376,20 @@ export const platform = {
 
   /** A member says yes or no to an offer. Saying yes withdraws their other offers. */
   respondToOffer(openingId: string, memberId: string, accept: boolean) {
+    // As the API: a yes waits for a signed agreement and a confirmed phone. Passing is always allowed.
+    const who = read().members.find((m) => m.id === memberId);
+    if (accept && (!who?.agreement || !who.phoneVerifiedAt)) return;
     update((s) => {
       const now = new Date();
-      let openings = s.openings.map((o) => (o.id === openingId ? respond(o, memberId, accept, now) : o));
+      let openings = s.openings.map((o) =>
+        o.id === openingId ? respond(o, memberId, accept, now) : o,
+      );
       let members = s.members;
       if (accept) {
         const o = openings.find((x) => x.id === openingId)!;
         const employer = s.employers.find((e) => e.id === o.employerId);
+        // A rotation stint has its own dates; a one-off placement runs for the opening's.
+        const booked = o.queue.find((e) => e.memberId === memberId);
         openings = openings.map((x) =>
           x.id !== openingId && x.queue.some((e) => e.memberId === memberId && e.state === "offered")
             ? respond(x, memberId, false, now)
@@ -248,8 +408,8 @@ export const platform = {
                     openingId,
                     title: o.title,
                     employer: employer?.name ?? "Employer",
-                    start: o.start,
-                    end: o.end,
+                    start: booked?.stintStart ?? o.start,
+                    end: booked?.stintStart ? (booked.stintEnd ?? null) : o.end,
                     reference: false,
                   },
                 ],
@@ -301,15 +461,172 @@ export const platform = {
           const queue =
             status === "open"
               ? o.queue
-              : o.queue.map((e) => (e.state === "offered" ? { ...e, state: "waiting" as const, offeredAt: null, respondBy: null } : e));
+              : o.queue.map((e) =>
+                  e.state === "offered"
+                    ? {
+                        ...e,
+                        state: "waiting" as const,
+                        offeredAt: null,
+                        respondBy: null,
+                      }
+                    : e,
+                );
           return { ...o, status, queue };
         }),
       }),
     );
   },
 
+  /**
+   * A member applies to one role, which puts them in its line even outside
+   * their niche, as long as they meet its hard requirements. Returns false when
+   * they cannot (already in it, or a requirement is missing).
+   */
+  applyToRole(openingId: string, memberId: string) {
+    const s = read();
+    const opening = s.openings.find((o) => o.id === openingId);
+    const member = s.members.find((m) => m.id === memberId);
+    if (!opening || !member) return false;
+    if (applied(member, opening)) return true;
+    if (!canApply(member, opening)) return false;
+    const application = { memberId, appliedAt: new Date().toISOString() };
+    update((st) =>
+      rerun({
+        ...st,
+        openings: st.openings.map((o) =>
+          o.id === openingId
+            ? { ...o, applicants: [...(o.applicants ?? []), application] }
+            : o,
+        ),
+      }),
+    );
+    return true;
+  },
+
+  /** Takes an application back; someone who only matched by applying leaves the line unless they hold an offer or a stint. */
+  withdrawApplication(openingId: string, memberId: string) {
+    update((s) =>
+      rerun({
+        ...s,
+        openings: s.openings.map((o) =>
+          o.id === openingId
+            ? {
+                ...o,
+                applicants: (o.applicants ?? []).filter(
+                  (a) => a.memberId !== memberId,
+                ),
+              }
+            : o,
+        ),
+      }),
+    );
+  },
+
+  /** Employer: pass on the next person in line, with a reason only admins read. Returns false when nobody is next. */
+  passOnNext(openingId: string, employerId: string, reason: string) {
+    const s = read();
+    const opening = s.openings.find(
+      (o) => o.id === openingId && o.employerId === employerId,
+    );
+    if (!opening) return false;
+    const now = new Date();
+    const { opening: after, skipped } = skipNext(opening, now);
+    if (!skipped) return false;
+    const pass: Pass = {
+      id: newId("pass"),
+      openingId,
+      employerId,
+      memberId: skipped,
+      reason: reason.trim(),
+      at: now.toISOString(),
+    };
+    update((st) =>
+      rerun(
+        {
+          ...st,
+          openings: st.openings.map((o) => (o.id === openingId ? after : o)),
+          passes: [...(st.passes ?? []), pass],
+        },
+        now,
+      ),
+    );
+    return true;
+  },
+
+  /** Employer: the stint under way finishes today, and the member is free from tomorrow. */
+  endStint(
+    openingId: string,
+    employerId: string,
+  ): "ended" | "none" | "already" {
+    const s = read();
+    const opening = s.openings.find(
+      (o) => o.id === openingId && o.employerId === employerId,
+    );
+    const t = businessDay(new Date());
+    const stint = opening?.queue.find(
+      (e) =>
+        e.state === "accepted" &&
+        e.stintStart &&
+        e.stintEnd &&
+        e.stintStart <= t &&
+        e.stintEnd >= t,
+    );
+    if (!opening || !stint) return "none";
+    if (stint.stintEnd === t) return "already";
+    update((st) => ({
+      ...st,
+      openings: st.openings.map((o) =>
+        o.id === openingId
+          ? {
+              ...o,
+              queue: o.queue.map((e) =>
+                e.memberId === stint.memberId ? { ...e, stintEnd: t } : e,
+              ),
+            }
+          : o,
+      ),
+      members: st.members.map((m) =>
+        m.id === stint.memberId
+          ? {
+              ...m,
+              placements: m.placements.map((p) =>
+                p.openingId === openingId && p.start === stint.stintStart
+                  ? { ...p, end: t }
+                  : p,
+              ),
+            }
+          : m,
+      ),
+    }));
+    return "ended";
+  },
+
+  /** Admin: add a niche to a field. Returns false when the field already has it. */
+  addNiche(field: Category, name: string) {
+    const s = read();
+    const clean = name.trim();
+    if (
+      nichesFor(field, s.niches).some(
+        (n) => n.toLowerCase() === clean.toLowerCase(),
+      )
+    )
+      return false;
+    update((st) => ({
+      ...st,
+      niches: { ...st.niches, [field]: [...(st.niches?.[field] ?? []), clean] },
+    }));
+    return true;
+  },
+
   /** Employer: offer to buy out a member's contract and hire them permanently. */
-  offerBuyout(input: { memberId: string; employerId: string; openingId: string | null; role: string; amount: number; message: string }) {
+  offerBuyout(input: {
+    memberId: string;
+    employerId: string;
+    openingId: string | null;
+    role: string;
+    amount: number;
+    message: string;
+  }) {
     update((s) => ({
       ...s,
       buyouts: [

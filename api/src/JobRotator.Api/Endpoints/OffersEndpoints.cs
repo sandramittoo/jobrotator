@@ -13,7 +13,7 @@ public static class OffersEndpoints
 {
     public static void MapOffers(this RouteGroupBuilder v1)
     {
-        var offers = v1.MapGroup("/me/offers").RequireAuthorization(Policies.Member);
+        var offers = v1.MapGroup("/me/offers").RequireAuthorization(Policies.Member).RequireRateLimiting(RateLimiting.UserWrites);
         offers.MapGet("", ListAsync);
         offers.MapPost("/{openingId:guid}", AnswerAsync).Validate<OfferAnswerInput>();
     }
@@ -58,6 +58,10 @@ public static class OffersEndpoints
             throw ApiException.NotFound();
 
         var accept = input.Accept!.Value;
+        // An offer made before staff asked everyone to sign a new agreement stays open, but a yes waits for the signature.
+        // Passing is always allowed.
+        if (accept && !await db.Members.AsNoTracking().AnyAsync(m => m.Id == memberId && m.AgreementVersion != null && m.PhoneVerifiedAt != null, ct))
+            throw ApiException.Conflict("Sign the member agreement and confirm your phone number first. Your offer stays open until its deadline.");
         try
         {
             await notifier.SendAsync(await engine.RespondToOfferAsync(openingId, memberId, accept, ct), ct);
