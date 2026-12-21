@@ -28,7 +28,7 @@ public class OfferNotifier(AppDbContext db, IMailer mailer, IOptions<AppOptions>
         try
         {
             var memberIds = offers.Select(o => o.MemberId).Distinct().ToArray();
-            var openingIds = offers.Select(o => o.OpeningId).Distinct().ToArray();
+            var openingIds = offers.Select(o => o.OpeningId).Concat(offers.Where(o => o.Because is not null).Select(o => o.Because!.Value)).Distinct().ToArray();
             var members = await MembersAsync(memberIds, ct);
             var openings = await OpeningsAsync(openingIds, ct);
 
@@ -40,6 +40,8 @@ public class OfferNotifier(AppDbContext db, IMailer mailer, IOptions<AppOptions>
                 {
                     NoticeKind.InGroup => MailTemplates.InGroup(member.Email, member.Name, opening.Title, opening.Employer, offer.Turn, offer.Of, opening.StintWeeks ?? 0, SiteUrl),
                     NoticeKind.BackInLine => MailTemplates.BackInLine(member.Email, member.Name, opening.Title, opening.Employer, SiteUrl),
+                    NoticeKind.LeftGroup => MailTemplates.LeftGroup(member.Email, member.Name, opening.Title, opening.Employer,
+                        offer.Because is { } other && openings.TryGetValue(other, out var took) ? (took.Title, took.Employer) : null, SiteUrl),
                     _ when opening.StintWeeks is { } weeks => RotationOffer(member, opening, weeks, today, offer.RespondBy),
                     _ => MailTemplates.Offer(member.Email, member.Name, opening.Title, opening.Employer, opening.Start, opening.Pay, offer.RespondBy, SiteUrl),
                 };

@@ -107,7 +107,7 @@ public class QueueTests
         var waitedMore = Person(4, m => m with { LastPlaced = Fixtures.Now.AddDays(-20) });
         var joinedLater = Person(5, m => m with { Joined = Fixtures.Now.AddDays(-3), LastPlaced = Fixtures.Now.AddDays(-20) });
 
-        var line = Queue.Build(o, [second, farAway, waitedLess, joinedLater, waitedMore]);
+        var line = Queue.Build(o, [second, farAway, waitedLess, joinedLater, waitedMore], Fixtures.Now);
 
         // Tie on wait between 4 and 5 is broken by Joined (4 joined earlier).
         Assert.Equal([Fixtures.Id(4), Fixtures.Id(5), Fixtures.Id(3), Fixtures.Id(2), Fixtures.Id(1)], line.Select(e => e.MemberId));
@@ -125,8 +125,8 @@ public class QueueTests
         var c = Person(3, m => m with { Joined = joined });
         var o = Fixtures.Opening();
 
-        var forward = Queue.Build(o, [a, b, c]).Select(e => e.MemberId);
-        var backward = Queue.Build(o, [c, b, a]).Select(e => e.MemberId);
+        var forward = Queue.Build(o, [a, b, c], Fixtures.Now).Select(e => e.MemberId);
+        var backward = Queue.Build(o, [c, b, a], Fixtures.Now).Select(e => e.MemberId);
 
         Assert.Equal([Fixtures.Id(1), Fixtures.Id(2), Fixtures.Id(3)], forward);
         Assert.Equal(forward, backward);
@@ -140,8 +140,8 @@ public class QueueTests
         var standard = Person(2, m => m with { Plan = MembershipId.Standard, Joined = joined });
         var o = Fixtures.Opening();
 
-        Assert.Equal([Fixtures.Id(2), Fixtures.Id(1)], Queue.Build(o, [student, standard]).Select(e => e.MemberId));
-        var swapped = Queue.Build(o, [student with { Plan = MembershipId.Standard }, standard with { Plan = MembershipId.Student }]);
+        Assert.Equal([Fixtures.Id(2), Fixtures.Id(1)], Queue.Build(o, [student, standard], Fixtures.Now).Select(e => e.MemberId));
+        var swapped = Queue.Build(o, [student with { Plan = MembershipId.Standard }, standard with { Plan = MembershipId.Student }], Fixtures.Now);
         Assert.Equal([Fixtures.Id(2), Fixtures.Id(1)], swapped.Select(e => e.MemberId));
     }
 
@@ -155,7 +155,7 @@ public class QueueTests
             Queue = [Fixtures.QueueEntry(offered.Id, e => e with { State = QueueState.Offered, OfferedAt = Fixtures.Now, RespondBy = Fixtures.Now.AddHours(2) })],
         });
 
-        var line = Queue.Build(o, [newcomer, offered]);
+        var line = Queue.Build(o, [newcomer, offered], Fixtures.Now);
 
         Assert.Equal([offered.Id, newcomer.Id], line.Select(e => e.MemberId));
         Assert.Equal(QueueState.Offered, line[0].State);
@@ -170,7 +170,7 @@ public class QueueTests
         var o = Fixtures.Opening(x => x with { Queue = [Fixtures.QueueEntry(gone.Id)] });
         var stillThere = Person(2);
 
-        Assert.Equal([stillThere.Id], Queue.Build(o, [stillThere]).Select(e => e.MemberId));
+        Assert.Equal([stillThere.Id], Queue.Build(o, [stillThere], Fixtures.Now).Select(e => e.MemberId));
     }
 
     [Fact]
@@ -181,7 +181,7 @@ public class QueueTests
             Queue = [Fixtures.QueueEntry(Fixtures.Id(9), e => e with { State = QueueState.Accepted })],
         });
 
-        Assert.Empty(Queue.Build(o, [Person(1, m => m with { Status = MemberStatus.Paused })]));
+        Assert.Empty(Queue.Build(o, [Person(1, m => m with { Status = MemberStatus.Paused })], Fixtures.Now));
     }
 
     [Fact]

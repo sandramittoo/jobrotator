@@ -161,7 +161,8 @@ public class OffersTests : IClassFixture<ApiFactory>, IAsyncLifetime
         Assert.True(body.GetProperty("ok").GetBoolean());
         Assert.False(string.IsNullOrWhiteSpace(body.GetProperty("message").GetString()));
         var member = (await Body(await As("user_ada").GetAsync("/v1/me/member", Ct))).GetProperty("member");
-        Assert.Equal("placed", member.GetProperty("status").GetString());
+        // Booked: the work starts later, so they count as placed only from that day.
+        Assert.Equal("available", member.GetProperty("status").GetString());
         Assert.Equal("Line cook cover", Assert.Single(member.GetProperty("placements").EnumerateArray()).GetProperty("title").GetString());
         Assert.Equal(0, (await OffersFor("user_ada")).GetArrayLength());
     }

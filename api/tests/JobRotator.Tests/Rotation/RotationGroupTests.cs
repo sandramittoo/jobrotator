@@ -33,10 +33,53 @@ public class RotationGroupTests
     private static Member Temp(int n, Func<Member, Member>? with = null) =>
         Person(n, m => (with?.Invoke(m) ?? m) with { Kinds = [WorkKind.Temporary] });
 
+    private static Placement Booking(DateOnly start, DateOnly? end) =>
+        new(Guid.NewGuid(), Guid.NewGuid(), "Other work", "Elsewhere", start, end, Reference: false, Hired: false);
+
+    [Fact]
+    public void Someone_booked_for_later_stays_in_lines_whose_dates_do_not_overlap_their_booking()
+    {
+        // Booked for days 20 to 33 elsewhere, and still free before that.
+        var booked = Temp(1, m => m with { LastPlaced = Now.AddDays(-30), Placements = [Booking(Today.AddDays(20), Today.AddDays(33))] });
+        var free = Temp(2, m => m with { LastPlaced = Now.AddDays(-10) });
+        var oneOff = (int start, int days) => Fixtures.Opening(o => o with
+        {
+            Kind = WorkKind.Temporary, CoverReason = null, Start = Today.AddDays(start), End = Today.AddDays(start + days - 1),
+        });
+
+        // Days 1 to 3: no clash, and they have waited longest, so they are first.
+        Assert.Equal([booked.Id, free.Id], Queue.Build(oneOff(1, 3), [booked, free], Now).Select(e => e.MemberId));
+        // Days 25 to 27 fall inside the booking: left out.
+        Assert.Equal([free.Id], Queue.Build(oneOff(25, 3), [booked, free], Now).Select(e => e.MemberId));
+        // A role with no end date clashes with any later booking.
+        var open = Fixtures.Opening(o => o with { Kind = WorkKind.Temporary, CoverReason = null, Start = Today.AddDays(1), End = null });
+        Assert.Equal([free.Id], Queue.Build(open, [booked, free], Now).Select(e => e.MemberId));
+        // A placement that ended before the work starts is no clash.
+        var past = Temp(3, m => m with { Placements = [Booking(Today.AddDays(-20), Today.AddDays(-5))] });
+        Assert.Contains(past.Id, Queue.Build(oneOff(1, 3), [past], Now).Select(e => e.MemberId));
+    }
+
+    [Fact]
+    public void A_rotation_line_leaves_out_someone_booked_during_the_next_stint_until_it_no_longer_clashes()
+    {
+        // The role starts in a week: the next stint is days 7 to 20.
+        var booked = Temp(1, m => m with { Placements = [Booking(Today.AddDays(10), Today.AddDays(12))] });
+        var free = Temp(2);
+        Assert.Equal([free.Id], Queue.Build(Rotation(), [booked, free], Now).Select(e => e.MemberId));
+
+        // Once the first stint is booked, the next one is days 21 to 34: no clash, so they are back in line.
+        var first = Fixtures.QueueEntry(free.Id, e => e with
+        {
+            State = QueueState.Accepted, RespondedAt = Now, StintStart = Today.AddDays(7), StintEnd = Today.AddDays(20),
+        });
+        var line = Queue.Build(Rotation(o => o with { Queue = [first] }), [booked, free], Now);
+        Assert.Contains(line, e => e.MemberId == booked.Id && e.State == QueueState.Waiting);
+    }
+
     private static Opening Run(Opening opening, IReadOnlyList<Member> members, DateTimeOffset now)
     {
         var round = Queue.EndStints(opening, now);
-        return Queue.Advance(round with { Queue = Queue.Build(round, members) }, now);
+        return Queue.Advance(round with { Queue = Queue.Build(round, members, now) }, now);
     }
 
     [Theory]
@@ -101,7 +144,7 @@ public class RotationGroupTests
         var primary = Temp(2, m => m with { LastPlaced = Now.AddDays(-10) });
         var neverPlaced = Temp(3);
 
-        var line = Queue.Build(Rotation(), [primary, neverPlaced, secondSkill]);
+        var line = Queue.Build(Rotation(), [primary, neverPlaced, secondSkill], Now);
 
         // Joined 97 days ago beats placed 10 days ago; placed 200 days ago beats both.
         Assert.Equal([secondSkill.Id, neverPlaced.Id, primary.Id], line.Select(e => e.MemberId));
@@ -115,7 +158,7 @@ public class RotationGroupTests
         var b = Temp(2, m => m with { Joined = joined });
         var opening = Rotation(o => o with { Applicants = [new Application(b.Id, Now.AddDays(-60)), new Application(a.Id, Now.AddDays(-5))] });
 
-        Assert.Equal([b.Id, a.Id], Queue.Build(opening, [a, b]).Select(e => e.MemberId));
+        Assert.Equal([b.Id, a.Id], Queue.Build(opening, [a, b], Now).Select(e => e.MemberId));
     }
 
     [Fact]

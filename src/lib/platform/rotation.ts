@@ -184,17 +184,49 @@ export function compareCandidates(opening: Opening) {
 }
 
 /**
+ * The dates the next offer on this role is for: the next stint of a rotation
+ * role, or what is left of a one-off role (from today when it is already under
+ * way). A null end means the work has no end date. As Queue.WorkDates.
+ */
+export function workDates(opening: Opening, now: Date): { from: string; to: string | null } {
+  if (opening.rotation) {
+    const { start, end } = nextStint(opening, opening.rotation, now);
+    return { from: start, to: end };
+  }
+  const today = businessDay(now);
+  return { from: opening.start > today ? opening.start : today, to: opening.end };
+}
+
+/** Whether two date ranges share a day; a null end runs on with no end. */
+export function overlaps(aStart: string, aEnd: string | null, bStart: string, bEnd: string | null) {
+  return aStart <= (bEnd ?? "9999-12-31") && bStart <= (aEnd ?? "9999-12-31");
+}
+
+/** Whether any work the member has said yes to overlaps these dates. */
+export function booked(member: Member, from: string, to: string | null) {
+  return member.placements.some((p) => overlaps(p.start, p.end, from, to));
+}
+
+/** Whether the member is working on this day: one of their placements covers it. */
+export function workingOn(member: Member, day: string) {
+  return member.placements.some((p) => overlaps(p.start, p.end, day, day));
+}
+
+/**
  * Rebuilds the line for an opening. Anyone already offered or who has
  * answered keeps their place; new matches join the waiting part of the line
  * in rule order, so nobody can be pushed ahead of an offer already made.
+ * Someone who has said yes to other work is left out only when its dates
+ * overlap the work this line offers next.
  */
-export function buildQueue(opening: Opening, members: Member[]): QueueEntry[] {
+export function buildQueue(opening: Opening, members: Member[], now: Date): QueueEntry[] {
   const byId = new Map(members.map((m) => [m.id, m]));
   const settled = opening.queue.filter((e) => e.state !== "waiting");
   const settledIds = new Set(settled.map((e) => e.memberId));
+  const { from, to } = workDates(opening, now);
 
   const waiting = members
-    .filter((m) => !settledIds.has(m.id) && isEligible(m, opening))
+    .filter((m) => !settledIds.has(m.id) && isEligible(m, opening) && !booked(m, from, to))
     .sort(compareCandidates(opening))
     .map<QueueEntry>((m) => ({
       memberId: m.id,

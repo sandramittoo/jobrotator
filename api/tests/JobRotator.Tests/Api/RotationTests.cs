@@ -85,9 +85,9 @@ public class RotationTests : IClassFixture<ApiFactory>, IAsyncLifetime
         Assert.Equal(HttpStatusCode.Created, res.StatusCode);
     }
 
-    private object Role(int startsIn = 7, string? niche = "Line cook", bool openToAnyone = false, int groupSize = 5, string[]? credentials = null) => new
+    private object Role(int startsIn = 7, string? niche = "Line cook", bool openToAnyone = false, int groupSize = 5, string[]? credentials = null, string title = "Kitchen rotation") => new
     {
-        title = "Kitchen rotation",
+        title,
         field = "Culinary",
         kind = "temporary",
         coverReason = (string?)null,
@@ -105,6 +105,31 @@ public class RotationTests : IClassFixture<ApiFactory>, IAsyncLifetime
         niche,
         openToAnyone,
     };
+
+    /// <summary>A one-off role for one person: <paramref name="days"/> days from <paramref name="startsIn"/> days ahead.</summary>
+    private object OneOff(int startsIn, int days, string title, string? niche = "Line cook") => new
+    {
+        title,
+        field = "Culinary",
+        kind = "temporary",
+        coverReason = (string?)null,
+        location = "Toronto",
+        workplace = "On-site",
+        hours = "full",
+        start = Today.AddDays(startsIn).ToString("yyyy-MM-dd"),
+        end = Today.AddDays(startsIn + days - 1).ToString("yyyy-MM-dd"),
+        pay = new { amount = 2000, period = "hour" },
+        summary = "A few days in our kitchen.",
+        requirements = Array.Empty<string>(),
+        requiredCredentials = Array.Empty<string>(),
+        spots = 1,
+        rotation = (object?)null,
+        niche,
+        openToAnyone = false,
+    };
+
+    private async Task<string> Status(string clerkId) =>
+        (await Me(clerkId)).GetProperty("member").GetProperty("status").GetString()!;
 
     private async Task<Guid> PostRole(object role)
     {
@@ -156,6 +181,94 @@ public class RotationTests : IClassFixture<ApiFactory>, IAsyncLifetime
         // Sixth and seventh are in the line but not the group; the pastry chef is not a line cook.
         Assert.Equal(JsonValueKind.Null, (await Me("user_6")).GetProperty("lines")[0].GetProperty("turn").ValueKind);
         Assert.Equal(0, (await Me("user_pastry")).GetProperty("lines").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task Saying_yes_to_a_later_stint_leaves_someone_free_for_work_on_other_dates_until_it_starts()
+    {
+        await RegisterEmployer();
+        await JoinAs("user_1");
+        await JoinAs("user_2");
+        var rotation = await PostRole(Role(startsIn: 7));
+
+        // user_1 books days 7 to 20 and user_2 days 21 to 34. Neither has started, so both are still available.
+        Assert.Equal(HttpStatusCode.OK, (await Accept("user_1", rotation)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await Accept("user_2", rotation)).StatusCode);
+        Assert.Equal("available", await Status("user_1"));
+        Assert.Equal("available", await Status("user_2"));
+
+        // Days 1 to 3 clash with nobody: user_1 has waited longest since saying yes, so it is theirs to take.
+        var early = await PostRole(OneOff(1, 3, "Weekend prep"));
+        Assert.Equal("user_1", await Offered(early));
+        // Days 10 to 12 fall inside user_1's stint, so they are left out and user_2 is offered it.
+        var clash = await PostRole(OneOff(10, 3, "Holiday banquet"));
+        Assert.Equal("user_2", await Offered(clash));
+
+        // A yes to the early work keeps the stint, and they stay available until the day it starts.
+        Assert.Equal(HttpStatusCode.OK, (await Accept("user_1", early)).StatusCode);
+        Assert.Equal(1, (await Me("user_1")).GetProperty("stints").GetArrayLength());
+        Assert.Equal("available", await Status("user_1"));
+
+        // The worker marks them placed on each start day and frees them the day after each end.
+        _clock.Advance(TimeSpan.FromDays(1));
+        await Worker.RunOnceAsync(_app.Services, Ct);
+        Assert.Equal("placed", await Status("user_1"));
+        _clock.Advance(TimeSpan.FromDays(3));
+        await Worker.RunOnceAsync(_app.Services, Ct);
+        Assert.Equal("available", await Status("user_1"));
+        _clock.Advance(TimeSpan.FromDays(3));
+        await Worker.RunOnceAsync(_app.Services, Ct);
+        Assert.Equal("placed", await Status("user_1"));
+        _clock.Advance(TimeSpan.FromDays(14));
+        await Worker.RunOnceAsync(_app.Services, Ct);
+        Assert.Equal("available", await Status("user_1"));
+    }
+
+    [Fact]
+    public async Task A_placed_member_who_says_the_work_is_over_stays_available_and_their_placement_ends()
+    {
+        await RegisterEmployer();
+        await JoinAs("user_1");
+        var job = await PostRole(OneOff(1, 10, "Banquet season"));
+        Assert.Equal(HttpStatusCode.OK, (await Accept("user_1", job)).StatusCode);
+
+        // Two days in, the worker has marked them placed.
+        _clock.Advance(TimeSpan.FromDays(2));
+        await Worker.RunOnceAsync(_app.Services, Ct);
+        Assert.Equal("placed", await Status("user_1"));
+
+        // They say it is over: free at once, and the worker does not mark them placed again.
+        var res = await As("user_1").PostAsJsonAsync("/v1/me/member/status", new { status = "available" }, Ct);
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        await Worker.RunOnceAsync(_app.Services, Ct);
+        Assert.Equal("available", await Status("user_1"));
+        var placement = Assert.Single((await Me("user_1")).GetProperty("member").GetProperty("placements").EnumerateArray());
+        Assert.Equal(Today.AddDays(-1).ToString("yyyy-MM-dd"), placement.GetProperty("end").GetString());
+    }
+
+    [Fact]
+    public async Task Someone_who_leaves_a_rotation_group_for_other_work_is_told_and_keeps_a_place_in_line()
+    {
+        await RegisterEmployer();
+        for (var i = 1; i <= 7; i++) await JoinAs($"user_{i}", title: i == 3 ? "Pastry chef" : "Line cook");
+        // Open to anyone, so all seven are in line: a group of five, then user_6 and user_7.
+        var rotation = await PostRole(Role(startsIn: 7, niche: null, openToAnyone: true, title: "Pantry rotation"));
+        Mailer.Clear();
+
+        // Only user_3 fits a pastry role, on days 1 to 3. Saying yes puts them at the back of the rotation's line.
+        var pastry = await PostRole(OneOff(1, 3, "Pastry cover", niche: "Pastry"));
+        Assert.Equal("user_3", await Offered(pastry));
+        Mailer.Clear();
+        Assert.Equal(HttpStatusCode.OK, (await Accept("user_3", pastry)).StatusCode);
+
+        var left = Assert.Single(Mailer.Sent, m => m.Subject == "Your place in the rotation has changed: Pantry rotation");
+        Assert.Contains("user_3@example.test", left.To);
+        Assert.Contains("You said yes to Pastry cover with Lumen Kitchens", left.Text);
+        // user_6 moves into the group in their place.
+        Assert.Single(Mailer.Sent, m => m.Subject == "You are in rotation: Pantry rotation" && m.To.Contains("user_6@example.test"));
+        // user_3 is still in the rotation's line, and still available until the pastry work starts.
+        Assert.Contains((await Me("user_3")).GetProperty("lines").EnumerateArray(), l => l.GetProperty("openingId").GetString() == rotation.ToString());
+        Assert.Equal("available", await Status("user_3"));
     }
 
     [Fact]

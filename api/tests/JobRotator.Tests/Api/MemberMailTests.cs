@@ -250,7 +250,7 @@ public sealed class MemberMailTests : IClassFixture<ApiFactory>, IAsyncLifetime
 
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
         await using var scope = _app.Services.CreateAsyncScope();
-        Assert.Equal(MemberStatus.Placed, await scope.ServiceProvider.GetRequiredService<AppDbContext>().Members.Where(m => m.Id == Fixtures.Id(1)).Select(m => m.Status).SingleAsync(Ct));
+        Assert.Equal(1, await scope.ServiceProvider.GetRequiredService<AppDbContext>().Placements.CountAsync(p => p.MemberId == Fixtures.Id(1), Ct));
     }
 
     [Fact]

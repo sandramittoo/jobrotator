@@ -72,6 +72,20 @@ public static class MailTemplates
                 "You can be offered other work in the meantime.",
             ], "See your lines", AccountLink(siteUrl));
 
+    /// <summary>
+    /// The member left a rotation group without saying no: they took other work (<paramref name="took"/>), or people who
+    /// have waited longer are now ahead of them. Either way they keep their place in the line.
+    /// </summary>
+    public static MailMessage LeftGroup(string to, string memberName, string title, string employer, (string Title, string Employer)? took, string? siteUrl) =>
+        Member(to, $"Your place in the rotation has changed: {title}", memberName,
+            [
+                took is { } other
+                    ? $"You said yes to {other.Title} with {other.Employer}, so you have left the rotation group for {title} with {employer} for now."
+                    : $"People who have waited longer are now ahead of you in the line for {title} with {employer}, so you have left its rotation group for now.",
+                "You keep your place in the line and will get a turn after the people who have waited longer. You do not need to do anything.",
+                "We will email you if you join the group again, and when your stint is offered.",
+            ], "See your lines", AccountLink(siteUrl));
+
     /// <summary>"Your stint starts soon": sent once, a day or two before a booked stint.</summary>
     public static MailMessage StintSoon(string to, string memberName, string title, string employer, DateOnly start, DateOnly end, string? siteUrl) =>
         Member(to, $"Your stint starts {Day(start)}: {title}", memberName,

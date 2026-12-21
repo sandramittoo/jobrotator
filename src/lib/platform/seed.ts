@@ -278,7 +278,7 @@ export function seedState(now = new Date()): PlatformState {
   const past = new Date(now.getTime() - 1.5 * DAY);
   openings = openings.map((o) => {
     const start = o.id === "o-front-desk-sick" || o.id === "o-site-labour" ? past : now;
-    return advance({ ...o, queue: buildQueue(o, members) }, start);
+    return advance({ ...o, queue: buildQueue(o, members, start) }, start);
   });
 
   const play = (id: string, fn: (o: Opening) => Opening) => {
