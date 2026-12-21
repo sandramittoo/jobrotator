@@ -75,9 +75,43 @@ function role(extra: Partial<Opening> = {}): Opening {
   };
 }
 
+function booking(start: string, end: string | null) {
+  return { id: `p-${start}`, openingId: "o-elsewhere", title: "Other work", employer: "Elsewhere", start, end, reference: false };
+}
+
+describe("booked work", () => {
+  it("keeps someone booked for later in lines whose dates do not overlap their booking", () => {
+    // Booked for days 20 to 33 elsewhere, and still free before that.
+    const busy = person(1, { lastPlaced: new Date(NOW.getTime() - 30 * 86_400_000).toISOString(), placements: [booking(addDays(TODAY, 20), addDays(TODAY, 33))] });
+    const free = person(2, { lastPlaced: new Date(NOW.getTime() - 10 * 86_400_000).toISOString() });
+    const oneOff = (start: number, days: number) =>
+      role({ rotation: undefined, start: addDays(TODAY, start), end: addDays(TODAY, start + days - 1) });
+
+    expect(buildQueue(oneOff(1, 3), [busy, free], NOW).map((e) => e.memberId)).toEqual([busy.id, free.id]);
+    expect(buildQueue(oneOff(25, 3), [busy, free], NOW).map((e) => e.memberId)).toEqual([free.id]);
+    const open = role({ rotation: undefined, start: addDays(TODAY, 1), end: null });
+    expect(buildQueue(open, [busy, free], NOW).map((e) => e.memberId)).toEqual([free.id]);
+    const past = person(3, { placements: [booking(addDays(TODAY, -20), addDays(TODAY, -5))] });
+    expect(buildQueue(oneOff(1, 3), [past], NOW).map((e) => e.memberId)).toContain(past.id);
+  });
+
+  it("leaves someone booked during the next stint out of a rotation line until it no longer clashes", () => {
+    const busy = person(1, { placements: [booking(addDays(TODAY, 10), addDays(TODAY, 12))] });
+    const free = person(2);
+    expect(buildQueue(role(), [busy, free], NOW).map((e) => e.memberId)).toEqual([free.id]);
+
+    const first = {
+      memberId: free.id, tier: 0 as const, sameCity: true, state: "accepted" as const, offeredAt: null, respondBy: null,
+      respondedAt: NOW.toISOString(), stintStart: addDays(TODAY, 7), stintEnd: addDays(TODAY, 20),
+    };
+    const line = buildQueue(role({ queue: [first] }), [busy, free], NOW);
+    expect(line.some((e) => e.memberId === busy.id && e.state === "waiting")).toBe(true);
+  });
+});
+
 function run(opening: Opening, members: Member[], now: Date) {
   const round = endStints(opening, now);
-  return advance({ ...round, queue: buildQueue(round, members) }, now);
+  return advance({ ...round, queue: buildQueue(round, members, now) }, now);
 }
 
 const offered = (o: Opening) => o.queue.find((e) => e.state === "offered")!.memberId;
@@ -131,7 +165,7 @@ describe("rotation roles", () => {
     });
     const primary = person(2, { lastPlaced: new Date(NOW.getTime() - 10 * 86_400_000).toISOString() });
     const neverPlaced = person(3);
-    expect(buildQueue(role(), [primary, neverPlaced, secondSkill]).map((e) => e.memberId)).toEqual([
+    expect(buildQueue(role(), [primary, neverPlaced, secondSkill], NOW).map((e) => e.memberId)).toEqual([
       secondSkill.id,
       neverPlaced.id,
       primary.id,
@@ -148,7 +182,7 @@ describe("rotation roles", () => {
         { memberId: a.id, appliedAt: "2026-12-01T00:00:00.000Z" },
       ],
     });
-    expect(buildQueue(opening, [a, b]).map((e) => e.memberId)).toEqual([b.id, a.id]);
+    expect(buildQueue(opening, [a, b], NOW).map((e) => e.memberId)).toEqual([b.id, a.id]);
   });
 
   it("offer stints one at a time and book them back to back, two ahead", () => {

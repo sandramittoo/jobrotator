@@ -9,13 +9,19 @@ public enum NoticeKind
     InGroup,
     /// <summary>Their stint ended and they are back in the role's line, to rotate again later.</summary>
     BackInLine,
+    /// <summary>
+    /// They were waiting in a rotation group and are no longer in it: they said yes to other work (<see cref="OfferEvent.Because"/>),
+    /// or people who have waited longer are now ahead of them. They keep their place in line.
+    /// </summary>
+    LeftGroup,
 }
 
 /// <summary>
 /// Something the engine did that a member should hear about, sent once the change has committed. Most are new offers;
-/// rotation roles also report a member joining a group (with their turn) or going back to the line after a stint.
+/// rotation roles also report a member joining a group (with their turn), leaving it, or going back to the line after a
+/// stint. <see cref="Because"/> is the other role whose work took them out of a group.
 /// </summary>
-public record OfferEvent(Guid MemberId, Guid OpeningId, DateTimeOffset RespondBy, NoticeKind Kind = NoticeKind.Offer, int Turn = 0, int Of = 0);
+public record OfferEvent(Guid MemberId, Guid OpeningId, DateTimeOffset RespondBy, NoticeKind Kind = NoticeKind.Offer, int Turn = 0, int Of = 0, Guid? Because = null);
 
 /// <summary>What one run of the worker did.</summary>
 public record TickReport(int Expired, int Freed, IReadOnlyList<OfferEvent> Offers);

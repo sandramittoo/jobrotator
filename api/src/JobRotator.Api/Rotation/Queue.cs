@@ -23,6 +23,9 @@ public record QueueCounts(int Waiting, int Offered, int Accepted, int Passed);
 /// A rotation role books one stint at a time, the one under way and the next ahead (<see cref="BookAhead"/>), each
 /// starting the day after the last booked one ends. When a stint ends a new round starts: the person who worked it
 /// and everyone who said no or was passed over go back to the line.
+///
+/// Someone who has said yes is only busy on the dates they booked: until that work starts they stay in other lines,
+/// and are left out only of work whose dates overlap it (<see cref="WorkDates"/>).
 /// </summary>
 public static class Queue
 {
@@ -75,14 +78,15 @@ public static class Queue
     /// new matches join the waiting part of the line in rule order, so nobody can be pushed ahead of
     /// an offer already made. Settled entries for members who no longer exist are dropped.
     /// </summary>
-    public static IReadOnlyList<QueueEntry> Build(Opening opening, IReadOnlyList<Member> members)
+    public static IReadOnlyList<QueueEntry> Build(Opening opening, IReadOnlyList<Member> members, DateTimeOffset now)
     {
         var ids = members.Select(m => m.Id).ToHashSet();
         var settled = opening.Queue.Where(e => e.State != QueueState.Waiting).ToList();
         var settledIds = settled.Select(e => e.MemberId).ToHashSet();
+        var (from, to) = WorkDates(opening, now);
 
         var waiting = members
-            .Where(m => !settledIds.Contains(m.Id) && Eligibility.IsEligible(m, opening))
+            .Where(m => !settledIds.Contains(m.Id) && Eligibility.IsEligible(m, opening) && !Booked(m, from, to))
             .Order(Compare(opening))
             .Select(m => new QueueEntry(
                 m.Id,
@@ -154,6 +158,32 @@ public static class Queue
         }
         return start;
     }
+
+    /// <summary>
+    /// The dates the next offer on this role is for: the next stint of a rotation role, or what is left of a one-off
+    /// role (from today when it is already under way). A null end means the work has no end date.
+    /// </summary>
+    public static (DateOnly From, DateOnly? To) WorkDates(Opening opening, DateTimeOffset now)
+    {
+        if (opening.Rotation is { } plan)
+        {
+            var (start, end) = NextStint(opening, plan, now);
+            return (start, end);
+        }
+        var today = BusinessClock.Today(now);
+        return (opening.Start > today ? opening.Start : today, opening.End);
+    }
+
+    /// <summary>Whether any work the member has said yes to overlaps these dates (a null end runs on with no end).</summary>
+    public static bool Booked(Member member, DateOnly from, DateOnly? to) =>
+        member.Placements.Any(p => Overlaps(p.Start, p.End, from, to));
+
+    public static bool Overlaps(DateOnly aStart, DateOnly? aEnd, DateOnly bStart, DateOnly? bEnd) =>
+        aStart <= (bEnd ?? DateOnly.MaxValue) && bStart <= (aEnd ?? DateOnly.MaxValue);
+
+    /// <summary>Whether the member is working today: one of their placements covers it.</summary>
+    public static bool WorkingOn(Member member, DateOnly today) =>
+        member.Placements.Any(p => Overlaps(p.Start, p.End, today, today));
 
     /// <summary>The stint a yes books now: from <see cref="NextStintStart"/>, for the plan's weeks, cut short by the role's end date.</summary>
     public static (DateOnly Start, DateOnly End) NextStint(Opening opening, RotationPlan plan, DateTimeOffset now)

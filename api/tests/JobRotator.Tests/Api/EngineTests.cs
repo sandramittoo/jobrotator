@@ -151,7 +151,9 @@ public sealed class EngineTests(PostgresFixture postgres) : IAsyncLifetime
 
         await using var db = NewDb();
         var member = await db.Members.AsNoTracking().Include(m => m.Placements).SingleAsync(m => m.Id == Fixtures.Id(1), Ct);
-        Assert.Equal(MemberStatus.Placed, member.Status);
+        // The work starts in a week: busy only from then (the worker marks them placed on the day). B's offer was
+        // taken back because its dates overlap.
+        Assert.Equal(MemberStatus.Available, member.Status);
         Assert.Equal(Fixtures.Now, member.LastPlaced);
         var placement = Assert.Single(member.Placements);
         Assert.Equal(a, placement.OpeningId);
@@ -201,8 +203,9 @@ public sealed class EngineTests(PostgresFixture postgres) : IAsyncLifetime
 
         Assert.Single(await Line(opening), e => e.State == QueueState.Accepted);
         await using var db = NewDb();
-        Assert.Equal(1, await db.Members.CountAsync(m => m.Status == MemberStatus.Placed, Ct));
         Assert.Equal(1, await db.Placements.CountAsync(Ct));
+        // The work starts in a week, so nobody is placed yet.
+        Assert.Equal(0, await db.Members.CountAsync(m => m.Status == MemberStatus.Placed, Ct));
 
         static async Task<EngineException?> Attempt(Func<Task> action)
         {
@@ -237,7 +240,8 @@ public sealed class EngineTests(PostgresFixture postgres) : IAsyncLifetime
         await using var db = NewDb();
         var b = (await db.Openings.AsNoTracking().SingleAsync(o => o.Title == "Line cook B", Ct)).Id;
         var m1 = await db.Members.AsNoTracking().SingleAsync(m => m.Id == Fixtures.Id(1), Ct);
-        Assert.Equal(accept ? MemberStatus.Placed : MemberStatus.Paused, m1.Status);
+        // A yes books work that starts in a week, so they stay available until then; B overlaps it, so no offer.
+        Assert.Equal(accept ? MemberStatus.Available : MemberStatus.Paused, m1.Status);
         Assert.DoesNotContain(await Line(b), e => e.MemberId == Fixtures.Id(1) && e.State == QueueState.Offered);
         Assert.Equal(QueueState.Offered, await StateOf(b, 2));
         Assert.Empty(await NewEngine().RerunAsync(Ct));

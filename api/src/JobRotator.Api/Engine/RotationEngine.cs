@@ -62,7 +62,9 @@ public class RotationEngine(AppDbContext db, TimeProvider clock)
     }
 
     /// <summary>
-    /// A member says yes or no to an offer. Saying yes places them and withdraws their other offers.
+    /// A member says yes or no to an offer. Saying yes books the work and takes back their other offers whose dates
+    /// overlap it. They count as placed (busy) only from the day that work starts: until then they can still be offered
+    /// work on other dates.
     /// An answer after <see cref="QueueEntry.RespondBy"/> marks the offer expired, moves the line on,
     /// commits that, and then throws <see cref="EngineError.OfferEnded"/>.
     /// </summary>
@@ -91,7 +93,6 @@ public class RotationEngine(AppDbContext db, TimeProvider clock)
             u.Openings[openingId] = Queue.Respond(opening, memberId, accept, u.Now);
             if (!accept) return;
 
-            WithdrawOffers(u, memberId, except: openingId);
             var member = u.Members[memberId];
             // A rotation stint has its own dates; a one-off placement runs for the opening's.
             var booked = u.Openings[openingId].Queue.First(e => e.MemberId == memberId);
@@ -99,9 +100,11 @@ public class RotationEngine(AppDbContext db, TimeProvider clock)
                 Guid.NewGuid(), openingId, opening.Title, u.EmployerNames[opening.EmployerId],
                 booked.StintStart ?? opening.Start, booked.StintStart is null ? opening.End : booked.StintEnd,
                 Reference: false, Hired: false);
+            WithdrawOffers(u, memberId, except: openingId, clashingWith: (placement.Start, placement.End));
             u.Members[memberId] = member with
             {
-                Status = MemberStatus.Placed,
+                // Work that starts later leaves them free until then; the worker marks them placed on the day.
+                Status = placement.Start <= BusinessClock.Today(u.Now) ? MemberStatus.Placed : member.Status,
                 LastPlaced = u.Now,
                 Placements = [.. member.Placements, placement],
             };
@@ -189,14 +192,31 @@ public class RotationEngine(AppDbContext db, TimeProvider clock)
         return (holder, result.Offers);
     }
 
-    /// <summary>Changes a member's status. Pausing or hiring passes their outstanding offers on at once.</summary>
+    /// <summary>
+    /// Changes a member's status. Pausing or hiring passes their outstanding offers on at once. A placed member who
+    /// says they are available again is saying their placement is over, so it ends: yesterday when it started before
+    /// today (free at once), or today when it only started today (free from tomorrow, as when a company ends a stint).
+    /// </summary>
     public async Task<IReadOnlyList<OfferEvent>> SetMemberStatusAsync(Guid memberId, MemberStatus status, CancellationToken ct)
     {
         var result = await RunAsync(Lock([memberId]), [], u =>
         {
             if (!u.Members.TryGetValue(memberId, out var member)) throw new EngineException(EngineError.NotFound);
             if (status is MemberStatus.Paused or MemberStatus.Hired) WithdrawOffers(u, memberId);
-            u.Members[memberId] = member with { Status = status };
+            var next = member with { Status = status };
+            if (member.Status == MemberStatus.Placed && status == MemberStatus.Available)
+            {
+                var today = BusinessClock.Today(u.Now);
+                next = next with
+                {
+                    Placements = [.. member.Placements.Select(p => Queue.Overlaps(p.Start, p.End, today, today)
+                        ? p with { End = p.Start < today ? today.AddDays(-1) : today }
+                        : p)],
+                };
+                // Work that started today still runs to the end of today.
+                if (Queue.WorkingOn(next, today)) next = next with { Status = MemberStatus.Placed };
+            }
+            u.Members[memberId] = next;
         }, ct);
         return result.Offers;
     }
@@ -280,23 +300,36 @@ public class RotationEngine(AppDbContext db, TimeProvider clock)
     }
 
     /// <summary>
-    /// The worker's run: frees placed members whose last placement ended before today (Toronto), expires
-    /// offers nobody answered in time, and offers the next people in line.
+    /// The worker's run: marks members placed on the day work they said yes to starts, frees placed members once no
+    /// placement covers today (Toronto), expires offers nobody answered in time, and offers the next people in line.
     /// </summary>
     public async Task<TickReport> TickAsync(CancellationToken ct)
     {
         var freed = 0;
-        var placed = new MemberLock(set => set.FromSql(
-            $"SELECT * FROM members WHERE status = 'placed' ORDER BY id FOR NO KEY UPDATE"));
-        var result = await RunAsync(placed, [], u =>
+        var day = BusinessClock.Today(clock.GetUtcNow());
+        // Placed members, and available members whose booked work has started.
+        var due = new MemberLock(set => set.FromSql($"""
+            SELECT * FROM members m
+            WHERE m.status = 'placed'
+               OR (m.status = 'available' AND EXISTS (
+                   SELECT 1 FROM placements p
+                   WHERE p.member_id = m.id AND p.start <= {day} AND (p."end" IS NULL OR p."end" >= {day})))
+            ORDER BY m.id FOR NO KEY UPDATE
+            """));
+        var result = await RunAsync(due, [], u =>
         {
             var today = BusinessClock.Today(u.Now);
             foreach (var id in u.MemberRows.Keys)
             {
                 var member = u.Members[id];
-                if (member.Status != MemberStatus.Placed || member.Placements.LastOrDefault()?.End is not { } end || end >= today) continue;
-                u.Members[id] = member with { Status = MemberStatus.Available };
-                freed++;
+                var working = Queue.WorkingOn(member, today);
+                if (member.Status == MemberStatus.Available && working)
+                    u.Members[id] = member with { Status = MemberStatus.Placed };
+                else if (member.Status == MemberStatus.Placed && !working)
+                {
+                    u.Members[id] = member with { Status = MemberStatus.Available };
+                    freed++;
+                }
             }
         }, ct);
         return new TickReport(result.Expired, freed, result.Offers);
@@ -395,6 +428,7 @@ public class RotationEngine(AppDbContext db, TimeProvider clock)
             .SelectMany(o => o.Queue.Select(e => (o.Id, e.MemberId, e.State)))
             .ToDictionary(x => (x.Id, x.MemberId), x => x.State);
         var groupsBefore = u.Openings.Values.ToDictionary(o => o.Id, o => Queue.Group(o, u.Now).Select(e => e.MemberId).ToHashSet());
+        var lastPlacedBefore = u.Members.ToDictionary(x => x.Key, x => x.Value.LastPlaced);
 
         // 4. The action, then the demo's rerun over every open opening. Offers held by anyone no longer
         // available (for example a status written outside the engine) are passed on first.
@@ -412,7 +446,7 @@ public class RotationEngine(AppDbContext db, TimeProvider clock)
         {
             // A finished stint starts a new round of a rotation role before the line is rebuilt.
             var round = Queue.EndStints(opening, u.Now);
-            u.Openings[id] = Queue.Advance(round with { Queue = Queue.Build(round, pool) }, u.Now);
+            u.Openings[id] = Queue.Advance(round with { Queue = Queue.Build(round, pool, u.Now) }, u.Now);
         }
 
         // 5. Write back, commit, report.
@@ -432,7 +466,7 @@ public class RotationEngine(AppDbContext db, TimeProvider clock)
                     offers.Add(new OfferEvent(e.MemberId, opening.Id, e.RespondBy!.Value));
                 if (e.State == QueueState.Expired && was == QueueState.Offered) expired++;
             }
-            if (opening.Rotation is not null) offers.AddRange(RotationNotices(u, opening, before, groupsBefore.GetValueOrDefault(opening.Id) ?? [], offers));
+            if (opening.Rotation is not null) offers.AddRange(RotationNotices(u, opening, before, groupsBefore.GetValueOrDefault(opening.Id) ?? [], lastPlacedBefore, offers));
         }
 
         if (u.ErrorAfterCommit is { } error) throw new EngineException(error, offers);
@@ -440,11 +474,12 @@ public class RotationEngine(AppDbContext db, TimeProvider clock)
     }
 
     /// <summary>
-    /// Who joined the rotation group, and who is back in the line after working a stint here. Someone with a new offer
-    /// is told about that instead, and someone back from a stint gets that email rather than a second one about the group.
+    /// Who joined the rotation group, who left it, and who is back in the line after working a stint here. Someone with a
+    /// new offer is told about that instead, and someone back from a stint gets that email rather than a second one about the group.
     /// </summary>
     private static IEnumerable<OfferEvent> RotationNotices(
-        Unit u, Opening opening, Dictionary<(Guid, Guid), QueueState> before, HashSet<Guid> groupBefore, List<OfferEvent> offers)
+        Unit u, Opening opening, Dictionary<(Guid, Guid), QueueState> before, HashSet<Guid> groupBefore,
+        Dictionary<Guid, DateTimeOffset?> lastPlacedBefore, List<OfferEvent> offers)
     {
         var offered = offers.Where(o => o.OpeningId == opening.Id && o.Kind == NoticeKind.Offer).Select(o => o.MemberId).ToHashSet();
         var group = Queue.Group(opening, u.Now);
@@ -464,14 +499,40 @@ public class RotationEngine(AppDbContext db, TimeProvider clock)
             if (!groupBefore.Contains(id) && !offered.Contains(id) && group[i].State == QueueState.Waiting)
                 yield return new OfferEvent(id, opening.Id, default, NoticeKind.InGroup, i + 1, group.Count);
         }
+        if (opening.Status != OpeningStatus.Open) yield break;
+        // Out of the group without an answer of their own: they were waiting in it and now wait further back, or are out
+        // of the line while other work they said yes to runs. A no, a pass or a paused account is not told this way.
+        var today = BusinessClock.Today(u.Now);
+        foreach (var id in groupBefore)
+        {
+            if (group.Any(e => e.MemberId == id) || offered.Contains(id)) continue;
+            if (!before.TryGetValue((opening.Id, id), out var was) || was != QueueState.Waiting) continue;
+            if (!u.Members.TryGetValue(id, out var m) || m.Status is not (MemberStatus.Available or MemberStatus.Placed)) continue;
+            Guid? because = null;
+            if (lastPlacedBefore.TryGetValue(id, out var placedBefore) && placedBefore != m.LastPlaced && m.Placements.Count > 0)
+                because = m.Placements[^1].OpeningId;
+            else if (m.Placements.FirstOrDefault(p => p.OpeningId != opening.Id && Queue.Overlaps(p.Start, p.End, today, today)) is { } working)
+                because = working.OpeningId;
+            var stillWaiting = opening.Queue.Any(e => e.MemberId == id && e.State == QueueState.Waiting);
+            if (stillWaiting || because is not null)
+                yield return new OfferEvent(id, opening.Id, default, NoticeKind.LeftGroup, Because: because);
+        }
     }
 
-    /// <summary>Takes back every offer the member holds (the same as them declining), except on one opening.</summary>
-    private static void WithdrawOffers(Unit u, Guid memberId, Guid? except = null)
+    /// <summary>
+    /// Takes back the offers the member holds (the same as them declining), except on one opening. With
+    /// <paramref name="clashingWith"/>, only offers for work whose dates overlap those dates.
+    /// </summary>
+    private static void WithdrawOffers(Unit u, Guid memberId, Guid? except = null, (DateOnly Start, DateOnly? End)? clashingWith = null)
     {
         foreach (var (id, opening) in u.Openings.ToList())
         {
             if (id == except || !opening.Queue.Any(e => e.MemberId == memberId && e.State == QueueState.Offered)) continue;
+            if (clashingWith is { } busy)
+            {
+                var (from, to) = Queue.WorkDates(opening, u.Now);
+                if (!Queue.Overlaps(busy.Start, busy.End, from, to)) continue;
+            }
             u.Openings[id] = Queue.WithdrawOffers(opening, memberId, u.Now);
         }
     }

@@ -14,14 +14,18 @@ import { toE164 } from "./phone";
 import type { Category } from "@/data/jobs";
 import { nichesFor } from "./niches";
 import {
+  addDays,
   advance,
   applied,
   buildQueue,
   businessDay,
   canApply,
   endStints,
+  overlaps,
   respond,
   skipNext,
+  workDates,
+  workingOn,
 } from "./rotation";
 import { DEMO_PASSWORD, SAMPLE_HASH, seedState, STATE_VERSION } from "./seed";
 import type {
@@ -55,10 +59,6 @@ function newToken() {
 
 function newId(prefix: string) {
   return `${prefix}-${Math.random().toString(36).slice(2, 9)}`;
-}
-
-function today() {
-  return new Date().toLocaleDateString("en-CA");
 }
 
 function read(): PlatformState {
@@ -120,7 +120,7 @@ function rerun(state: PlatformState, now = new Date()): PlatformState {
       // A finished stint starts a new round of a rotation role before the line is rebuilt.
       const round = endStints(o, now);
       return advance(
-        { ...round, queue: buildQueue(round, state.members) },
+        { ...round, queue: buildQueue(round, state.members, now) },
         now,
       );
     }),
@@ -208,14 +208,21 @@ export const platform = {
     update((s) => ({ ...s, session: null }));
   },
 
-  /** Expires unanswered offers and frees members whose placement has ended. */
+  /**
+   * Expires unanswered offers, marks members placed on the day work they said
+   * yes to starts, and frees them once no placement covers today.
+   */
   tick() {
     const s = read();
-    const t = today();
+    const t = businessDay(new Date());
     let changed = false;
     const members = s.members.map((m) => {
-      const last = m.placements.at(-1);
-      if (m.status === "placed" && last?.end && last.end < t) {
+      const working = workingOn(m, t);
+      if (m.status === "available" && working) {
+        changed = true;
+        return { ...m, status: "placed" as const };
+      }
+      if (m.status === "placed" && !working) {
         changed = true;
         return { ...m, status: "available" as const };
       }
@@ -370,11 +377,39 @@ export const platform = {
     }));
   },
 
+  /**
+   * A placed member who says they are available again is saying their
+   * placement is over, so it ends: yesterday when it started before today, or
+   * today when it only started today (they stay placed until tomorrow). As
+   * RotationEngine.SetMemberStatusAsync.
+   */
   setMemberStatus(id: string, status: MemberStatus) {
+    const member = read().members.find((m) => m.id === id);
+    if (member?.status === "placed" && status === "available") {
+      const t = businessDay(new Date());
+      const placements = member.placements.map((p) =>
+        overlaps(p.start, p.end, t, t) ? { ...p, end: p.start < t ? addDays(t, -1) : t } : p,
+      );
+      update((s) =>
+        rerun({
+          ...s,
+          members: s.members.map((m) =>
+            m.id === id
+              ? { ...m, placements, status: workingOn({ ...m, placements }, t) ? ("placed" as const) : "available" }
+              : m,
+          ),
+        }),
+      );
+      return;
+    }
     platform.updateMember(id, { status });
   },
 
-  /** A member says yes or no to an offer. Saying yes withdraws their other offers. */
+  /**
+   * A member says yes or no to an offer. Saying yes books the work and takes
+   * back their other offers whose dates overlap it; they count as placed only
+   * from the day it starts.
+   */
   respondToOffer(openingId: string, memberId: string, accept: boolean) {
     // As the API: a yes waits for a signed agreement and a confirmed phone. Passing is always allowed.
     const who = read().members.find((m) => m.id === memberId);
@@ -389,17 +424,20 @@ export const platform = {
         const o = openings.find((x) => x.id === openingId)!;
         const employer = s.employers.find((e) => e.id === o.employerId);
         // A rotation stint has its own dates; a one-off placement runs for the opening's.
-        const booked = o.queue.find((e) => e.memberId === memberId);
-        openings = openings.map((x) =>
-          x.id !== openingId && x.queue.some((e) => e.memberId === memberId && e.state === "offered")
-            ? respond(x, memberId, false, now)
-            : x,
-        );
+        const entry = o.queue.find((e) => e.memberId === memberId);
+        const start = entry?.stintStart ?? o.start;
+        const end = entry?.stintStart ? (entry.stintEnd ?? null) : o.end;
+        openings = openings.map((x) => {
+          if (x.id === openingId || !x.queue.some((e) => e.memberId === memberId && e.state === "offered")) return x;
+          const dates = workDates(x, now);
+          return overlaps(start, end, dates.from, dates.to) ? respond(x, memberId, false, now) : x;
+        });
         members = members.map((m) =>
           m.id === memberId
             ? {
                 ...m,
-                status: "placed" as const,
+                // Work that starts later leaves them free until then; tick marks them placed on the day.
+                status: start <= businessDay(now) ? ("placed" as const) : m.status,
                 lastPlaced: now.toISOString(),
                 placements: [
                   ...m.placements,
@@ -408,8 +446,8 @@ export const platform = {
                     openingId,
                     title: o.title,
                     employer: employer?.name ?? "Employer",
-                    start: booked?.stintStart ?? o.start,
-                    end: booked?.stintStart ? (booked.stintEnd ?? null) : o.end,
+                    start,
+                    end,
                     reference: false,
                   },
                 ],
@@ -445,7 +483,8 @@ export const platform = {
     };
     let created = draft;
     update((s) => {
-      created = advance({ ...draft, queue: buildQueue(draft, s.members) }, new Date());
+      const now = new Date();
+      created = advance({ ...draft, queue: buildQueue(draft, s.members, now) }, now);
       return { ...s, openings: [created, ...s.openings] };
     });
     return created;
