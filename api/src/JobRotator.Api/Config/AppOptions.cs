@@ -10,6 +10,10 @@ public sealed class AppOptions
     public const int DefaultPort = 8080;
     /// <summary>How many anonymous form posts one address may make a minute.</summary>
     public const int DefaultFormsPerMinute = 10;
+    /// <summary>How many changes one signed-in account may make a minute. Reads are not counted.</summary>
+    public const int DefaultWritesPerMinute = 30;
+    /// <summary>How many QR card lookups one address may make a minute.</summary>
+    public const int DefaultCardLookupsPerMinute = 60;
     public const string DefaultEmailFrom = "Job Rotator <onboarding@resend.dev>";
 
     [ConfigurationKeyName("DATABASE_URL")] public string? DatabaseUrl { get; set; }
@@ -30,6 +34,8 @@ public sealed class AppOptions
     [ConfigurationKeyName("STRIPE_WEBHOOK_SECRET")] public string? StripeWebhookSecret { get; set; }
     [ConfigurationKeyName("SITE_URL")] public string? SiteUrl { get; set; }
     [ConfigurationKeyName("FORMS_PER_MINUTE")] public int FormsPerMinute { get; set; } = DefaultFormsPerMinute;
+    [ConfigurationKeyName("WRITES_PER_MINUTE")] public int WritesPerMinute { get; set; } = DefaultWritesPerMinute;
+    [ConfigurationKeyName("CARD_LOOKUPS_PER_MINUTE")] public int CardLookupsPerMinute { get; set; } = DefaultCardLookupsPerMinute;
     [ConfigurationKeyName("PORT")] public int Port { get; set; } = DefaultPort;
 
     /// <summary>Npgsql connection string derived from <see cref="DatabaseUrl"/>.</summary>

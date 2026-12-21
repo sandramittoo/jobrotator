@@ -37,7 +37,9 @@ public static class Fixtures
             Status: MemberStatus.Available,
             Joined: Now.AddDays(-30),
             LastPlaced: null,
-            Placements: []);
+            Placements: [],
+            Agreement: new SignedAgreement(1, "Ada Member", Now.AddDays(-30)),
+            PhoneVerifiedAt: Now.AddDays(-30));
         return with?.Invoke(member) ?? member;
     }
 

@@ -26,10 +26,14 @@ public record AdminOpeningInput(
     string Summary,
     IReadOnlyList<string> Requirements,
     IReadOnlyList<string> RequiredCredentials,
-    int Spots)
+    int Spots,
+    RotationPlan? Rotation = null,
+    string? Niche = null,
+    bool OpenToAnyone = false)
 {
     public NewOpeningInput ToOpening() => new(
-        Title, Field, Kind, CoverReason, Location, Workplace, Hours, Start, End, Pay, Summary, Requirements, RequiredCredentials, Spots);
+        Title, Field, Kind, CoverReason, Location, Workplace, Hours, Start, End, Pay, Summary, Requirements, RequiredCredentials, Spots,
+        Rotation, Niche, OpenToAnyone);
 }
 
 /// <summary>A row on the overview's activity list.</summary>
@@ -50,6 +54,9 @@ public sealed class AdminMemberStatusValidator : AbstractValidator<AdminMemberSt
 
 /// <summary>The email of someone who has signed up, to give admin access.</summary>
 public record GrantAdminInput(string Email);
+
+/// <summary>One person with admin access. <paramref name="You"/> marks the caller, who cannot remove themselves.</summary>
+public record AdminAccess(string ClerkId, string? Email, DateTimeOffset Since, bool You);
 
 public sealed class GrantAdminValidator : AbstractValidator<GrantAdminInput>
 {

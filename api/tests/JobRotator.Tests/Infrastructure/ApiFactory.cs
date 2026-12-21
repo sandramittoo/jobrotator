@@ -58,8 +58,10 @@ public class ApiFactory(PostgresFixture postgres) : WebApplicationFactory<Progra
         ["CONTACT_INBOX"] = ContactInbox,
         ["STRIPE_WEBHOOK_SECRET"] = StripeWebhookSecret,
         ["CLERK_WEBHOOK_SECRET"] = ClerkWebhookSecret,
-        // High enough that no test trips the limiter by accident; the rate limit test lowers it.
+        // High enough that no test trips a limiter by accident; the rate limit tests lower them.
         ["FORMS_PER_MINUTE"] = "1000",
+        ["WRITES_PER_MINUTE"] = "1000",
+        ["CARD_LOOKUPS_PER_MINUTE"] = "1000",
     };
 }
 

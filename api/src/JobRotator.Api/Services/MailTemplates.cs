@@ -36,11 +36,12 @@ public static class MailTemplates
     }
 
     /// <summary>"You have an offer": the member is next in line for an opening and has until <paramref name="respondBy"/> to answer.</summary>
-    public static MailMessage Offer(string to, string memberName, string title, string employer, DateOnly start, Pay? pay, DateTimeOffset respondBy, string? siteUrl) =>
+    /// <paramref name="stintEnd"/> is set for a rotation role, whose offer is for one stint.
+    public static MailMessage Offer(string to, string memberName, string title, string employer, DateOnly start, Pay? pay, DateTimeOffset respondBy, string? siteUrl, DateOnly? stintEnd = null) =>
         Member(to, $"You have an offer: {title}", memberName,
             [
-                $"You are next in line for {title} with {employer}.",
-                $"Starts: {Day(start)}\nPay: {PayText(pay)}\nAnswer by {Moment(respondBy)} (Toronto time)",
+                stintEnd is null ? $"You are next in line for {title} with {employer}." : $"It is your turn in the rotation for {title} with {employer}.",
+                $"{(stintEnd is { } end ? $"Your stint: {Day(start)} to {Day(end)}" : $"Starts: {Day(start)}")}\nPay: {PayText(pay)}\nAnswer by {Moment(respondBy)} (Toronto time)",
                 "If you do not answer in time, the offer moves to the next person in line.",
             ], "Accept or pass here", AccountLink(siteUrl));
 
@@ -52,6 +53,35 @@ public static class MailTemplates
                 $"Answer by {Moment(respondBy)} (Toronto time).",
                 "If you do not answer in time, the offer moves to the next person in line.",
             ], "Accept or pass here", AccountLink(siteUrl));
+
+    /// <summary>"You are in rotation": the member joined a rotation group, and this is their turn.</summary>
+    public static MailMessage InGroup(string to, string memberName, string title, string employer, int turn, int of, int stintWeeks, string? siteUrl) =>
+        Member(to, $"You are in rotation: {title}", memberName,
+            [
+                $"You are in the rotation group for {title} with {employer}.",
+                $"Your turn: {Ordinal(turn)} of {of}. Each person works a stint of {stintWeeks} weeks, then the next person starts.",
+                "We will email you when your stint is offered, and you will have time to accept or pass.",
+            ], "See where you stand", AccountLink(siteUrl));
+
+    /// <summary>The member's stint ended and they are back in the role's line.</summary>
+    public static MailMessage BackInLine(string to, string memberName, string title, string employer, string? siteUrl) =>
+        Member(to, $"Your stint has ended: {title}", memberName,
+            [
+                $"Thank you for working your stint for {title} with {employer}.",
+                "You are back in the line for this role and will get another turn after the people who have waited longer.",
+                "You can be offered other work in the meantime.",
+            ], "See your lines", AccountLink(siteUrl));
+
+    /// <summary>"Your stint starts soon": sent once, a day or two before a booked stint.</summary>
+    public static MailMessage StintSoon(string to, string memberName, string title, string employer, DateOnly start, DateOnly end, string? siteUrl) =>
+        Member(to, $"Your stint starts {Day(start)}: {title}", memberName,
+            [
+                $"Your stint for {title} with {employer} starts {Day(start)} and runs to {Day(end)}.",
+                "If something has come up, contact us as soon as you can so the next person can step in.",
+            ], "See the details", AccountLink(siteUrl));
+
+    /// <summary>"1st", "2nd", "3rd", "4th"... for a place in a group of up to seven.</summary>
+    public static string Ordinal(int n) => n + (n % 100 is >= 11 and <= 13 ? "th" : (n % 10) switch { 1 => "st", 2 => "nd", 3 => "rd", _ => "th" });
 
     /// <summary>An employer wants to hire the member for good.</summary>
     public static MailMessage Buyout(string to, string memberName, string employer, string role, long amountCents, string message, string? siteUrl)

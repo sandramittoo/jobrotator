@@ -1,6 +1,7 @@
 import { ChevronDown } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
+import { QuestionBubbles } from "@/components/illustrations/Spots";
 import { PageTransition } from "@/components/ui/PageTransition";
 import { Container, Eyebrow } from "@/components/ui/SectionHeading";
 
@@ -116,6 +117,7 @@ export default function FaqPage() {
               </Link>
               .
             </p>
+            <QuestionBubbles className="mt-10 hidden w-64 lg:block" />
           </div>
           <div className="flex flex-col gap-10">
             {GROUPS.map((g) => (

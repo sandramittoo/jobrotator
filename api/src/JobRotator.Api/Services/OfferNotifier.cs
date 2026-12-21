@@ -32,11 +32,18 @@ public class OfferNotifier(AppDbContext db, IMailer mailer, IOptions<AppOptions>
             var members = await MembersAsync(memberIds, ct);
             var openings = await OpeningsAsync(openingIds, ct);
 
+            var today = Rotation.BusinessClock.Today(time.GetUtcNow());
             foreach (var offer in offers)
             {
                 if (!members.TryGetValue(offer.MemberId, out var member) || !openings.TryGetValue(offer.OpeningId, out var opening)) continue;
-                var mail = MailTemplates.Offer(member.Email, member.Name, opening.Title, opening.Employer, opening.Start, opening.Pay, offer.RespondBy, SiteUrl);
-                await TrySendAsync(mail, $"offer for opening {offer.OpeningId} to member {offer.MemberId}", ct);
+                var mail = offer.Kind switch
+                {
+                    NoticeKind.InGroup => MailTemplates.InGroup(member.Email, member.Name, opening.Title, opening.Employer, offer.Turn, offer.Of, opening.StintWeeks ?? 0, SiteUrl),
+                    NoticeKind.BackInLine => MailTemplates.BackInLine(member.Email, member.Name, opening.Title, opening.Employer, SiteUrl),
+                    _ when opening.StintWeeks is { } weeks => RotationOffer(member, opening, weeks, today, offer.RespondBy),
+                    _ => MailTemplates.Offer(member.Email, member.Name, opening.Title, opening.Employer, opening.Start, opening.Pay, offer.RespondBy, SiteUrl),
+                };
+                await TrySendAsync(mail, $"{offer.Kind} for opening {offer.OpeningId} to member {offer.MemberId}", ct);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -88,6 +95,57 @@ public class OfferNotifier(AppDbContext db, IMailer mailer, IOptions<AppOptions>
         }
     }
 
+    /// <summary>The offer for the next stint: it starts after the last one booked (as <c>Queue.NextStint</c> works it out).</summary>
+    private MailMessage RotationOffer(MemberContact member, OpeningSummary opening, int weeks, DateOnly today, DateTimeOffset respondBy)
+    {
+        var start = opening.Start > today ? opening.Start : today;
+        if (opening.LastStintEnd is { } last && last >= start) start = last.AddDays(1);
+        var end = start.AddDays(7 * weeks - 1);
+        if (opening.End is { } close && end > close) end = close < start ? start : close;
+        return MailTemplates.Offer(member.Email, member.Name, opening.Title, opening.Employer, start, opening.Pay, respondBy, SiteUrl, end);
+    }
+
+    /// <summary>
+    /// Sends "your stint starts soon" for every booked stint that starts within two days and has not had one, claimed
+    /// first as reminders are. A stint booked in the last half day is left alone: its yes was the reminder.
+    /// </summary>
+    public async Task<int> RemindStintsAsync(CancellationToken ct)
+    {
+        try
+        {
+            var now = time.GetUtcNow();
+            var today = Rotation.BusinessClock.Today(now);
+            var soon = today.AddDays(2);
+            var settledBefore = now.AddHours(-12);
+            var due = await db.QueueEntries.AsNoTracking()
+                .Where(q => q.State == QueueState.Accepted && q.StintRemindedAt == null && q.StintStart >= today && q.StintStart <= soon
+                    && q.StintEnd != null && q.RespondedAt < settledBefore)
+                .Select(q => new { q.OpeningId, q.MemberId, Start = q.StintStart!.Value, End = q.StintEnd!.Value })
+                .ToListAsync(ct);
+            if (due.Count == 0) return 0;
+
+            var members = await MembersAsync(due.Select(q => q.MemberId).Distinct().ToArray(), ct);
+            var openings = await OpeningsAsync(due.Select(q => q.OpeningId).Distinct().ToArray(), ct);
+            var sent = 0;
+            foreach (var q in due)
+            {
+                var claimed = await db.QueueEntries.Where(e =>
+                        e.OpeningId == q.OpeningId && e.MemberId == q.MemberId && e.State == QueueState.Accepted
+                        && e.StintRemindedAt == null && e.StintStart == q.Start)
+                    .ExecuteUpdateAsync(set => set.SetProperty(e => e.StintRemindedAt, time.GetUtcNow()), ct);
+                if (claimed == 0 || !members.TryGetValue(q.MemberId, out var member) || !openings.TryGetValue(q.OpeningId, out var opening)) continue;
+                var mail = MailTemplates.StintSoon(member.Email, member.Name, opening.Title, opening.Employer, q.Start, q.End, SiteUrl);
+                if (await TrySendAsync(mail, $"stint reminder for opening {q.OpeningId} to member {q.MemberId}", ct)) sent++;
+            }
+            return sent;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            log.LogError(ex, "Could not send stint reminders");
+            return 0;
+        }
+    }
+
     /// <summary>Tells a member that an employer has offered to hire them.</summary>
     public async Task SendBuyoutAsync(Guid buyoutId, CancellationToken ct)
     {
@@ -131,11 +189,15 @@ public class OfferNotifier(AppDbContext db, IMailer mailer, IOptions<AppOptions>
         (from o in db.Openings.AsNoTracking()
          where ids.Contains(o.Id)
          join e in db.Employers.AsNoTracking() on o.EmployerId equals e.Id
-         select new { o.Id, o.Title, Employer = e.Name, o.Start, o.PayAmount, o.PayPeriod })
+         select new
+         {
+             o.Id, o.Title, Employer = e.Name, o.Start, o.End, o.PayAmount, o.PayPeriod, o.StintWeeks,
+             LastStintEnd = o.QueueEntries.Where(q => q.State == QueueState.Accepted).Max(q => q.StintEnd),
+         })
         .ToDictionaryAsync(o => o.Id, o => new OpeningSummary(o.Title, o.Employer, o.Start,
-            o.PayAmount is { } amount && o.PayPeriod is { } period ? new Pay(amount, period) : null), ct);
+            o.PayAmount is { } amount && o.PayPeriod is { } period ? new Pay(amount, period) : null, o.End, o.StintWeeks, o.LastStintEnd), ct);
 
     private sealed record MemberContact(Guid Id, string Name, string Email);
 
-    private sealed record OpeningSummary(string Title, string Employer, DateOnly Start, Pay? Pay);
+    private sealed record OpeningSummary(string Title, string Employer, DateOnly Start, Pay? Pay, DateOnly? End = null, int? StintWeeks = null, DateOnly? LastStintEnd = null);
 }

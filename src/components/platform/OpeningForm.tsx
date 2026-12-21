@@ -3,7 +3,7 @@
 import { BadgeCheck, Check, Plus, Siren } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/Button";
-import { Input, Select, Textarea } from "@/components/ui/fields";
+import { Checkbox, Input, Select, Textarea } from "@/components/ui/fields";
 import { FormMessage } from "@/components/ui/FormMessage";
 import { ApiFailure } from "@/lib/apiClient";
 import { CATEGORIES, LOCATIONS, PAY_PERIODS, PAY_PERIOD_LABELS, type Category, type Location, type PayPeriod } from "@/data/jobs";
@@ -11,6 +11,10 @@ import { issues, openingSchema } from "@/lib/platform/schemas";
 import type { NewOpening } from "@/lib/platform/store";
 import { COMMON_CERTIFICATES, COVER_REASONS, WORK_KINDS, WORK_KIND_LABELS, type CoverReason, type Employer, type WorkKind } from "@/lib/platform/types";
 import { ChoiceCards } from "./choices";
+import { useFieldNiches } from "./useFieldNiches";
+
+/** Stint lengths offered in the form, in weeks (the API takes 2 to 13). */
+const STINT_WEEKS = [2, 3, 4, 6, 8, 13];
 
 type Draft = {
   employerId: string;
@@ -30,6 +34,13 @@ type Draft = {
   requirements: string;
   requiredCredentials: string[];
   spots: string;
+  /** "once": a one-off line, offered until the spots fill. "rotation": a group takes turns working stints. */
+  runs: "once" | "rotation";
+  groupSize: string;
+  stintWeeks: string;
+  /** "" matches anyone in the field. */
+  niche: string;
+  openToAnyone: boolean;
 };
 
 function today() {
@@ -55,6 +66,11 @@ function blank(employer: Employer | null): Draft {
     requirements: "",
     requiredCredentials: [],
     spots: "1",
+    runs: "once",
+    groupSize: "6",
+    stintWeeks: "2",
+    niche: "",
+    openToAnyone: false,
   };
 }
 
@@ -86,9 +102,20 @@ export function OpeningForm({
   const [failure, setFailure] = useState("");
   const [busy, setBusy] = useState(false);
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setD((prev) => ({ ...prev, [key]: value }));
+  // Hooks run every time; with no field chosen yet the list is not shown.
+  const niches = useFieldNiches(d.field || "Tech");
 
   function coverToday() {
-    setD((prev) => ({ ...prev, kind: "cover", coverReason: "Sick day", start: today(), end: today() }));
+    setD((prev) => ({ ...prev, runs: "once", kind: "cover", coverReason: "Sick day", start: today(), end: today() }));
+  }
+
+  /** A rotation is temporary work by default, one person on a stint at a time. */
+  function setRuns(runs: Draft["runs"]) {
+    setD((prev) =>
+      runs === "rotation"
+        ? { ...prev, runs, kind: prev.kind === "cover" ? "temporary" : prev.kind, coverReason: "", spots: "1" }
+        : { ...prev, runs },
+    );
   }
 
   async function submit(e: FormEvent) {
@@ -109,7 +136,10 @@ export function OpeningForm({
       summary: d.summary,
       requirements: d.requirements.split("\n").map((r) => r.trim()).filter(Boolean),
       requiredCredentials: d.requiredCredentials,
-      spots: Number(d.spots) || 0,
+      spots: d.runs === "rotation" ? 1 : Number(d.spots) || 0,
+      rotation: d.runs === "rotation" ? { groupSize: Number(d.groupSize), stintWeeks: Number(d.stintWeeks) } : null,
+      niche: d.openToAnyone ? null : d.niche || null,
+      openToAnyone: d.openToAnyone,
     };
     const parsed = openingSchema.safeParse(candidate);
     if (!parsed.success) {
@@ -170,13 +200,77 @@ export function OpeningForm({
           <Select
             label="Field"
             value={d.field}
-            onChange={(e) => set("field", e.target.value as Category)}
+            onChange={(e) => setD((prev) => ({ ...prev, field: e.target.value as Category, niche: "" }))}
             error={errors.field}
             hint="We match people whose primary, second or third skill is in this field."
             options={[{ value: "", label: "Choose a field" }, ...CATEGORIES.map((c) => ({ value: c, label: c }))]}
           />
         </div>
       </div>
+
+      <fieldset className="flex flex-col gap-3">
+        <legend className="text-sm font-medium text-fg">Who it is for</legend>
+        {d.field && !d.openToAnyone && (
+          <div data-field="niche">
+            <Select
+              label="Niche"
+              value={d.niche}
+              onChange={(e) => set("niche", e.target.value)}
+              error={errors.niche}
+              hint="Pick a niche to reach only people who do that work, such as pastry rather than every cook."
+              options={[{ value: "", label: `Anyone in ${d.field}` }, ...niches.map((n) => ({ value: n, label: n }))]}
+            />
+          </div>
+        )}
+        <Checkbox
+          label={
+            <>
+              <span className="font-medium text-fg">Open to anyone: entry-level work.</span> Everyone available nearby
+              matches, whatever their skills, such as stocking, cleaning or general labour.
+            </>
+          }
+          checked={d.openToAnyone}
+          onChange={(e) => setD((prev) => ({ ...prev, openToAnyone: e.target.checked, niche: "" }))}
+          error={d.openToAnyone ? errors.niche : undefined}
+        />
+      </fieldset>
+
+      <ChoiceCards
+        legend="How it runs"
+        choices={[
+          { value: "once", label: "One-off line", hint: "Offered down the line until every spot has a yes" },
+          { value: "rotation", label: "Rotation group", hint: "5 to 7 people take turns working paid stints" },
+        ]}
+        value={d.runs}
+        onChange={(v) => setRuns(v as Draft["runs"])}
+      />
+      {d.runs === "rotation" && (
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div data-field="rotation.groupSize">
+            <Select
+              label="People in the group"
+              value={d.groupSize}
+              onChange={(e) => set("groupSize", e.target.value)}
+              error={errors["rotation.groupSize"]}
+              hint="They each get a turn, in the order they have waited."
+              options={[5, 6, 7].map((n) => ({ value: String(n), label: `${n} people` }))}
+            />
+          </div>
+          <div data-field="rotation.stintWeeks">
+            <Select
+              label="Each stint lasts"
+              value={d.stintWeeks}
+              onChange={(e) => set("stintWeeks", e.target.value)}
+              error={errors["rotation.stintWeeks"]}
+              hint="One person at a time. The next starts the day after."
+              options={STINT_WEEKS.map((n) => ({
+                value: String(n),
+                label: n === 13 ? "13 weeks (3 months)" : `${n} weeks`,
+              }))}
+            />
+          </div>
+        </div>
+      )}
 
       <ChoiceCards
         legend="What kind of work is it?"
@@ -232,9 +326,17 @@ export function OpeningForm({
             { value: "part", label: "Part-time hours" },
           ]}
         />
-        <div data-field="spots">
-          <Input label="How many people?" type="number" min={1} max={50} inputMode="numeric" value={d.spots} onChange={(e) => set("spots", e.target.value)} error={errors.spots} />
-        </div>
+        {d.runs === "once" ? (
+          <div data-field="spots">
+            <Input label="How many people?" type="number" min={1} max={50} inputMode="numeric" value={d.spots} onChange={(e) => set("spots", e.target.value)} error={errors.spots} />
+          </div>
+        ) : (
+          errors.spots && (
+            <div data-field="spots">
+              <FormMessage status="error" message={errors.spots} />
+            </div>
+          )
+        )}
       </div>
 
       <ChoiceCards
@@ -297,7 +399,7 @@ export function OpeningForm({
           </Button>
         )}
         <Button type="submit" size="lg" disabled={busy}>
-          Post and start the rotation
+          {d.runs === "rotation" ? "Post and start the group" : "Post and start the rotation"}
         </Button>
       </div>
     </form>

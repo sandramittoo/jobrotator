@@ -1,14 +1,32 @@
 "use client";
 
-import { BellRing, Briefcase, CircleCheck, CircleSlash, Clock, Handshake, Mail, Megaphone, Plus, RefreshCw, Send, Siren, Users } from "lucide-react";
+import {
+  BellRing,
+  Briefcase,
+  CircleCheck,
+  CircleSlash,
+  Clock,
+  Handshake,
+  Mail,
+  Megaphone,
+  Plus,
+  RefreshCw,
+  Send,
+  Siren,
+  SkipForward,
+  Users,
+} from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState, type ReactNode } from "react";
+import { HiringSign } from "@/components/illustrations/Spots";
 import { Button } from "@/components/ui/Button";
 import { FormMessage } from "@/components/ui/FormMessage";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { remoteEnabled } from "@/lib/platform";
 import {
+  endStint,
   offerBuyout,
+  passOnNext,
   postOpening,
   setOpeningStatus,
   useMyBuyouts,
@@ -22,7 +40,7 @@ import {
 import { openingToApi, peopleFromPlaced, summaryToCard, toCents, toDollars } from "@/lib/platform/remoteViews";
 import { queueCounts } from "@/lib/platform/rotation";
 import { currentEmployer, platform, type NewOpening } from "@/lib/platform/store";
-import type { BuyoutStatus, Employer, Member, OpeningStatus, PlatformState } from "@/lib/platform/types";
+import type { BuyoutStatus, Employer, Member, OpeningStatus, PlatformState, RotationPlan } from "@/lib/platform/types";
 import { shortDate, timeLeft } from "@/lib/platform/format";
 import { ActivityFeed, ActivityList, type ActivityEvent } from "./ActivityFeed";
 import { BuyoutControl, BuyoutControlView, cleanRole } from "./BuyoutControl";
@@ -91,7 +109,7 @@ function Dashboard({ state }: { state: PlatformState }) {
         waiting
           ? {
               title: `${waiting.o.title}: offer out to candidate ${waiting.n}`,
-              meta: `If they pass or do not answer ${timeLeft(waiting.e.respondBy!)}, it moves to the next person.`,
+              meta: `If they say no or do not answer ${timeLeft(waiting.e.respondBy!)}, it moves to the next person.`,
             }
           : null
       }
@@ -232,7 +250,7 @@ function EmployerView({
               </p>
             )}
             {stats.openings === 0 ? (
-              <EmptyPanel icon={Briefcase} title="No openings yet">
+              <EmptyPanel icon={Briefcase} art={<HiringSign className="w-40 sm:w-44" />} title="No openings yet">
                 Post your first opening and it is offered to the best-matched person straight away.
               </EmptyPanel>
             ) : (
@@ -458,7 +476,15 @@ function RemoteEmployerDashboard() {
       opening={summaryToCard(o.opening)}
       counts={o.counts}
       defaultOpen={o.opening.id === justPosted}
-      line={<RemoteLine id={o.opening.id} status={o.opening.status} requiredCredentials={o.opening.requiredCredentials} />}
+      line={
+        <RemoteLine
+          id={o.opening.id}
+          status={o.opening.status}
+          requiredCredentials={o.opening.requiredCredentials}
+          rotation={o.opening.rotation ?? null}
+          openToAnyone={o.opening.openToAnyone}
+        />
+      }
       onSetStatus={(status) => setOpeningStatus(o.opening.id, status)}
     />
   );
@@ -471,7 +497,9 @@ function RemoteEmployerDashboard() {
       case "accepted":
         return { at: e.at, icon: CircleCheck, tone: "bg-[#e6f4ec] text-success", text: `${who} said yes`, detail: e.title };
       case "declined":
-        return { at: e.at, icon: CircleSlash, tone: "bg-surface text-ink-soft", text: `${who} passed, so it moved on`, detail: e.title };
+        return { at: e.at, icon: CircleSlash, tone: "bg-surface text-ink-soft", text: `${who} said no, so it moved on`, detail: e.title };
+      case "skipped":
+        return { at: e.at, icon: SkipForward, tone: "bg-surface text-ink-soft", text: `You passed on ${who}`, detail: e.title };
       case "expired":
         return { at: e.at, icon: Clock, tone: "bg-surface text-ink-soft", text: `No answer from ${who}, so it moved on`, detail: e.title };
       case "filled":
@@ -503,7 +531,7 @@ function RemoteEmployerDashboard() {
           next
             ? {
                 title: `${next.title}: offer out to candidate ${next.candidate}`,
-                meta: `If they pass or do not answer ${timeLeft(next.respondBy)}, it moves to the next person.`,
+                meta: `If they say no or do not answer ${timeLeft(next.respondBy)}, it moves to the next person.`,
               }
             : null
         }
@@ -544,19 +572,45 @@ function RemoteEmployerDashboard() {
   );
 }
 
-/** One opening's line from the API, fetched when its card is opened. */
-function RemoteLine({ id, status, requiredCredentials }: { id: string; status: OpeningStatus; requiredCredentials: string[] }) {
+/** One opening's line from the API, fetched when its card is opened, with the pass and end-stint controls. */
+function RemoteLine({
+  id,
+  status,
+  requiredCredentials,
+  rotation,
+  openToAnyone,
+}: {
+  id: string;
+  status: OpeningStatus;
+  requiredCredentials: string[];
+  rotation: RotationPlan | null;
+  openToAnyone: boolean;
+}) {
   const { data, error } = useOpeningLine(id);
   if (!data) return error ? <FormMessage status="error" message={errorText(error)} /> : <Skeleton className="h-28" />;
   const rows: LineRow[] = data.map((e, i) => ({
     key: `${i}`,
-    name: e.state === "accepted" ? e.firstName : `Candidate ${i + 1}`,
+    // The API sends a first name only once the person has said yes.
+    name: (e.state === "accepted" && e.firstName) || `Candidate ${i + 1}`,
     tier: e.tier,
     sameCity: e.sameCity,
     state: e.state,
     respondBy: e.respondBy,
+    stintStart: e.stintStart,
+    stintEnd: e.stintEnd,
   }));
-  return <RotationLineView rows={rows} status={status} requiredCredentials={requiredCredentials} view="employer" />;
+  return (
+    <RotationLineView
+      rows={rows}
+      status={status}
+      requiredCredentials={requiredCredentials}
+      view="employer"
+      rotation={rotation}
+      openToAnyone={openToAnyone}
+      onPass={(reason) => passOnNext(id, reason)}
+      onEndStint={() => endStint(id)}
+    />
+  );
 }
 
 function errorText(e: unknown) {

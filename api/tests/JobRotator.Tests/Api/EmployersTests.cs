@@ -4,6 +4,7 @@ using System.Text.Json;
 using JobRotator.Api.Data;
 using JobRotator.Api.Data.Entities;
 using JobRotator.Api.Domain;
+using JobRotator.Api.Services;
 using JobRotator.Tests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -70,6 +71,12 @@ public class EmployersTests(ApiFactory factory, PostgresFixture postgres) : ICla
         var id = Guid.NewGuid();
         db.Members.Add(new MemberEntity
         {
+            // Finished joining: signed, with a confirmed number of their own.
+            AgreementVersion = SampleAgreement.Version,
+            AgreementName = "Test Member",
+            AgreementSignedAt = Fixtures.Now,
+            PhoneE164 = TestJoining.NextE164(),
+            PhoneVerifiedAt = Fixtures.Now,
             Id = id,
             Name = name,
             Email = "ana@x.com",
@@ -94,12 +101,14 @@ public class EmployersTests(ApiFactory factory, PostgresFixture postgres) : ICla
     [Fact]
     public async Task Registering_creates_profile_and_sets_role()
     {
+        factory.Clerk.Contacts["user_sam"] = new ClerkContact("sam@lumen.test", []);
         var res = await As("user_sam").PostAsJsonAsync("/v1/employers",
             new { name = "Lumen Kitchens", contact = "Sam", email = "sam@lumen.test", location = "Toronto" }, Ct);
 
         Assert.Equal(HttpStatusCode.Created, res.StatusCode);
         var employer = (await Body(res)).GetProperty("employer");
         Assert.Equal("Lumen Kitchens", employer.GetProperty("name").GetString());
+        Assert.Equal("sam@lumen.test", employer.GetProperty("email").GetString());
         Assert.Equal(("user_sam", Role.Employer), Assert.Single(factory.Clerk.Roles));
 
         var again = await As("user_sam").GetAsync("/v1/me/employer", Ct);
@@ -149,9 +158,31 @@ public class EmployersTests(ApiFactory factory, PostgresFixture postgres) : ICla
     public async Task Duplicate_email_is_409()
     {
         await factory.SeedAccountAsync("user_first", Role.Employer);
+        factory.Clerk.Contacts["user_sam"] = new ClerkContact("USER_FIRST@example.test", []);
         var res = await As("user_sam").PostAsJsonAsync("/v1/employers",
-            new { name = "Lumen Kitchens", contact = "Sam", email = "USER_FIRST@example.test", location = "Toronto" }, Ct);
+            new { name = "Lumen Kitchens", contact = "Sam", email = "sam@lumen.test", location = "Toronto" }, Ct);
         Assert.Equal(HttpStatusCode.Conflict, res.StatusCode);
+    }
+
+    [Fact]
+    public async Task Registering_uses_the_email_clerk_verified_not_the_one_sent()
+    {
+        factory.Clerk.Contacts["user_sam"] = new ClerkContact("sam@lumen.test", []);
+        var res = await As("user_sam").PostAsJsonAsync("/v1/employers",
+            new { name = "Fake Corp", contact = "Sam", email = "hr@real-company.test", location = "Toronto" }, Ct);
+
+        Assert.Equal(HttpStatusCode.Created, res.StatusCode);
+        Assert.Equal("sam@lumen.test", (await Body(res)).GetProperty("employer").GetProperty("email").GetString());
+    }
+
+    [Fact]
+    public async Task Registering_without_a_verified_email_is_400()
+    {
+        factory.Clerk.Contacts["user_sam"] = new ClerkContact(null, []);
+        var res = await As("user_sam").PostAsJsonAsync("/v1/employers",
+            new { name = "Lumen Kitchens", contact = "Sam", email = "sam@lumen.test", location = "Toronto" }, Ct);
+        Assert.Equal(HttpStatusCode.BadRequest, res.StatusCode);
+        Assert.Empty(factory.Clerk.Roles);
     }
 
     [Fact]
@@ -207,10 +238,11 @@ public class EmployersTests(ApiFactory factory, PostgresFixture postgres) : ICla
 
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
         var text = await res.Content.ReadAsStringAsync(Ct);
-        foreach (var s in new[] { "ana@x.com", "416 555 0100", "fair-chance", "Ms Lee", "proof", "student", "referredBy", "plan", "Lopez", "Maria", "memberId" })
+        // Not even the first name while the person is only offered: a name leaves the API once they say yes.
+        foreach (var s in new[] { "ana@x.com", "416 555 0100", "fair-chance", "Ms Lee", "proof", "student", "referredBy", "plan", "Lopez", "Maria", "Ana", "memberId" })
             Assert.DoesNotContain(s, text);
         var line = Assert.Single(JsonDocument.Parse(text).RootElement.GetProperty("line").EnumerateArray());
-        Assert.Equal("Ana", line.GetProperty("firstName").GetString());
+        Assert.Equal(JsonValueKind.Null, line.GetProperty("firstName").ValueKind);
         Assert.Equal("Line cook", Assert.Single(line.GetProperty("skills").EnumerateArray()).GetProperty("title").GetString());
         Assert.Equal("offered", line.GetProperty("state").GetString());
     }

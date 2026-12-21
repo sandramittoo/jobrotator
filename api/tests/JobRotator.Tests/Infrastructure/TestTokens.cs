@@ -21,10 +21,11 @@ public static class TestTokens
     /// <summary>Public half only; this is what the API is given to verify with.</summary>
     public static RsaSecurityKey VerificationKey { get; } = new(Rsa.ExportParameters(false)) { KeyId = "test-key" };
 
+    /// <param name="azp">The site the token was issued to: ours unless a test says otherwise; null leaves it out.</param>
     public static string For(
         string clerkId,
         string? email = null,
-        string? azp = null,
+        string? azp = ApiFactory.AllowedOrigin,
         DateTimeOffset? expires = null,
         string alg = "RS256",
         string issuer = Issuer,

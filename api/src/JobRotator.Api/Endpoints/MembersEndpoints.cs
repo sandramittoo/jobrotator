@@ -20,7 +20,7 @@ public static class MembersEndpoints
         // Any signed-in person may join once; the role policies cannot apply until the account exists.
         v1.MapPost("/members", JoinAsync).RequireAuthorization().Validate<NewMemberInput>();
 
-        var me = v1.MapGroup("/me/member").RequireAuthorization(Policies.Member);
+        var me = v1.MapGroup("/me/member").RequireAuthorization(Policies.Member).RequireRateLimiting(RateLimiting.UserWrites);
         me.MapGet("", GetAsync);
         me.MapPatch("", PatchAsync).Validate<MemberPatchInput>();
         me.MapPost("/status", SetStatusAsync).Validate<MemberStatusInput>();
@@ -35,13 +35,23 @@ public static class MembersEndpoints
         var existing = await db.Accounts.AsNoTracking().Where(a => a.ClerkUserId == clerkId).Select(a => (Role?)a.Role).FirstOrDefaultAsync(ct);
         if (existing is not null) throw ExistingAccount(existing.Value);
 
+        // The email comes from Clerk, never from the body: anyone could type someone else's address there.
+        var contact = await ContactAsync(clerk, clerkId, log, ct);
+        var email = contact.VerifiedEmail
+            ?? throw ApiException.BadRequest("Confirm your email address first: Clerk sent you a code when you signed up.");
+        // A number Clerk has already confirmed (someone who signed up with their phone) counts straight away.
+        var e164 = PhoneNumbers.ToE164(input.Phone);
+        var confirmed = e164 is not null && contact.VerifiedPhones.Contains(e164);
+
         var id = Guid.NewGuid();
         var member = new MemberEntity
         {
             Id = id,
             Name = input.Name.Trim(),
-            Email = input.Email.Trim(),
+            Email = email,
             Phone = input.Phone.Trim(),
+            PhoneE164 = confirmed ? e164 : null,
+            PhoneVerifiedAt = confirmed ? time.GetUtcNow() : null,
             Location = input.Location,
             AnyLocation = input.AnyLocation,
             Headline = input.Headline.Trim(),
@@ -68,9 +78,12 @@ public static class MembersEndpoints
             }
             catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation } pg)
             {
-                throw pg.ConstraintName == EmailIndex
-                    ? ApiException.Conflict("Someone has already joined with that email address.")
-                    : ApiException.Conflict("You have already joined as a member.");
+                throw pg.ConstraintName switch
+                {
+                    EmailIndex => ApiException.Conflict("Someone has already joined with that email address."),
+                    TrustEndpoints.PhoneIndex => TrustEndpoints.DuplicatePhone(),
+                    _ => ApiException.Conflict("You have already joined as a member."),
+                };
             }
 
             try
@@ -89,10 +102,11 @@ public static class MembersEndpoints
         return Envelope.Created(new { member = await LoadAsync(db, id, ct) });
     }
 
-    private static async Task<IResult> GetAsync(CurrentUser user, AppDbContext db, CancellationToken ct)
+    private static async Task<IResult> GetAsync(CurrentUser user, AppDbContext db, TimeProvider time, CancellationToken ct)
     {
         var id = await user.MemberIdAsync();
-        return Envelope.Ok(new { member = await LoadAsync(db, id, ct), lines = await LinesAsync(db, id, ct) });
+        var (lines, stints) = await LinesAsync(db, time, id, ct);
+        return Envelope.Ok(new { member = await LoadAsync(db, id, ct), lines, stints });
     }
 
     private static async Task<IResult> PatchAsync(
@@ -103,6 +117,12 @@ public static class MembersEndpoints
         var row = await db.Members.Include(m => m.Skills).FirstOrDefaultAsync(m => m.Id == id, ct) ?? throw ApiException.NotFound();
 
         row.Name = input.Name?.Trim() ?? row.Name;
+        if (input.Phone is not null && PhoneNumbers.ToE164(input.Phone) != row.PhoneE164)
+        {
+            // A different number has to be confirmed by text again before the member is offered work.
+            row.PhoneE164 = null;
+            row.PhoneVerifiedAt = null;
+        }
         row.Phone = input.Phone?.Trim() ?? row.Phone;
         row.Location = input.Location ?? row.Location;
         row.AnyLocation = input.AnyLocation ?? row.AnyLocation;
@@ -147,6 +167,20 @@ public static class MembersEndpoints
         return Envelope.Ok(new { member = await LoadAsync(db, id, ct) });
     }
 
+    /// <summary>What Clerk has verified for the caller. A failure to reach Clerk is a 502 the person can retry.</summary>
+    internal static async Task<ClerkContact> ContactAsync(IClerkClient clerk, string clerkId, ILogger log, CancellationToken ct)
+    {
+        try
+        {
+            return await clerk.GetContactAsync(clerkId, ct) ?? throw ApiException.Unauthorized();
+        }
+        catch (Exception ex) when (ex is not (OperationCanceledException or ApiException))
+        {
+            log.LogError(ex, "Could not read a user's verified contact details from Clerk");
+            throw ApiException.Upstream("We could not finish setting up your account. Please try again.");
+        }
+    }
+
     private static ApiException ExistingAccount(Role role) => role == Role.Member
         ? ApiException.Conflict("You have already joined as a member.")
         : ApiException.Conflict("This sign-in already belongs to an employer or admin account, so it cannot also join as a member.");
@@ -170,7 +204,7 @@ public static class MembersEndpoints
     }
 
     /// <summary>The engine re-runs every line; whatever it offers is emailed once the change is saved. A failure here is logged, not raised: the worker's next run does the same re-run.</summary>
-    private static async Task RerunAndNotifyAsync(RotationEngine engine, OfferNotifier notifier, ILogger log, CancellationToken ct)
+    internal static async Task RerunAndNotifyAsync(RotationEngine engine, OfferNotifier notifier, ILogger log, CancellationToken ct)
     {
         try
         {
@@ -182,27 +216,42 @@ public static class MembersEndpoints
         }
     }
 
-    private static async Task<Member> LoadAsync(AppDbContext db, Guid id, CancellationToken ct) =>
+    internal static async Task<Member> LoadAsync(AppDbContext db, Guid id, CancellationToken ct) =>
         Mapping.ToDomain(await db.Members.AsNoTracking()
             .Include(m => m.Skills).Include(m => m.Credentials).Include(m => m.Placements)
             .AsSplitQuery().FirstAsync(m => m.Id == id, ct));
 
     /// <summary>Every open line the member is waiting in or holding an offer for, nearest first.</summary>
-    private static async Task<List<MemberLine>> LinesAsync(AppDbContext db, Guid memberId, CancellationToken ct)
+    /// <summary>The lines the member is waiting in (with their turn when in a rotation group), and the stints they have booked.</summary>
+    private static async Task<(List<MemberLine> Lines, List<MemberStint> Stints)> LinesAsync(AppDbContext db, TimeProvider time, Guid memberId, CancellationToken ct)
     {
-        var openings = await db.Openings.AsNoTracking()
-            .Where(o => o.Status == OpeningStatus.Open && o.QueueEntries.Any(q => q.MemberId == memberId))
-            .Include(o => o.QueueEntries).AsSplitQuery().ToListAsync(ct);
+        var now = time.GetUtcNow();
+        var today = BusinessClock.Today(now);
+        var openings = (await db.Openings.AsNoTracking()
+            .Where(o => o.QueueEntries.Any(q => q.MemberId == memberId
+                && (o.Status == OpeningStatus.Open || (q.State == QueueState.Accepted && q.StintEnd >= today))))
+            .Include(o => o.QueueEntries).AsSplitQuery().ToListAsync(ct)).Select(Mapping.ToDomain).ToList();
         var employerIds = openings.Select(o => o.EmployerId).Distinct().ToArray();
         var names = await db.Employers.AsNoTracking().Where(e => employerIds.Contains(e.Id)).ToDictionaryAsync(e => e.Id, e => e.Name, ct);
 
-        return [.. openings
-            .Select(Mapping.ToDomain)
+        MemberTurn? TurnIn(Opening o)
+        {
+            var group = Queue.Group(o, now);
+            var i = group.ToList().FindIndex(e => e.MemberId == memberId);
+            return i < 0 ? null : new MemberTurn(i + 1, group.Count, o.Rotation!.StintWeeks);
+        }
+
+        List<MemberLine> lines = [.. openings
             .Select(o => (Opening: o, Place: Queue.PlaceInLine(o, memberId)))
             .Where(x => x.Place is not null)
             .OrderBy(x => x.Place).ThenBy(x => x.Opening.Title)
             .Select(x => new MemberLine(
                 x.Opening.Id, x.Opening.Title, names.GetValueOrDefault(x.Opening.EmployerId, ""), x.Place!.Value,
-                x.Opening.Queue.First(e => e.MemberId == memberId).State))];
+                x.Opening.Queue.First(e => e.MemberId == memberId).State, TurnIn(x.Opening)))];
+        List<MemberStint> stints = [.. openings
+            .SelectMany(o => o.Queue.Where(e => e.MemberId == memberId && e.State == QueueState.Accepted && e.StintEnd >= today)
+                .Select(e => new MemberStint(o.Id, o.Title, names.GetValueOrDefault(o.EmployerId, ""), e.StintStart!.Value, e.StintEnd!.Value)))
+            .OrderBy(s => s.Start)];
+        return (lines, stints);
     }
 }

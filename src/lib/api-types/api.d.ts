@@ -142,6 +142,179 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/agreement": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agreements/{version}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    version: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/cards/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    token: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/agreement": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["PublishAgreementInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/niches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/buyouts/{id}/paid": {
         parameters: {
             query?: never;
@@ -524,6 +697,377 @@ export interface paths {
             requestBody: {
                 content: {
                     "application/json": components["schemas"]["MemberStatusInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/member/agreement": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["SignAgreementInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/member/phone": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ConfirmPhoneInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/member/card": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/member/card/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/member/roles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/member/applications/{openingId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    openingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    openingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/openings/{id}/pass": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["PassInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/openings/{id}/end-stint": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/passes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/niches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["NewNicheInput"];
                 };
             };
             responses: {
@@ -1487,7 +2031,24 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
         put?: never;
         post: {
             parameters: {
@@ -1512,6 +2073,41 @@ export interface paths {
             };
         };
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/admins/{clerkId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    clerkId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
         options?: never;
         head?: never;
         patch?: never;
@@ -1823,6 +2419,10 @@ export interface components {
             offeredAt: null | string;
             /** Format: date-time */
             respondBy: null | string;
+            /** Format: date */
+            stintStart: null | string;
+            /** Format: date */
+            stintEnd: null | string;
         };
         AdminMemberStatusInput: {
             status: components["schemas"]["MemberStatus"];
@@ -1847,11 +2447,21 @@ export interface components {
             requiredCredentials: string[];
             /** Format: int32 */
             spots: number;
+            rotation?: null | components["schemas"]["RotationPlan"];
+            niche?: null | string;
+            /** @default false */
+            openToAnyone: boolean;
         };
         AdvertCheckoutInput: {
             planId: null | string;
             /** Format: uuid */
             openingId: null | string;
+        };
+        Application: {
+            /** Format: uuid */
+            memberId: string;
+            /** Format: date-time */
+            appliedAt: string;
         };
         Buyout: {
             /** Format: uuid */
@@ -1881,6 +2491,9 @@ export interface components {
         BuyoutStatus: "offered" | "accepted" | "declined" | "paid";
         /** @enum {string} */
         Category: "Tech" | "Finance" | "Culinary" | "Hospitality" | "Healthcare" | "Administrative" | "Construction" | "Customer Service";
+        ConfirmPhoneInput: {
+            phone: string;
+        };
         ContactInput: {
             name: null | string;
             email: null | string;
@@ -1976,7 +2589,7 @@ export interface components {
         /** @enum {string} */
         JobType: "Full-time" | "Part-time" | "Contract" | "Rotational";
         LineEntry: {
-            firstName: string;
+            firstName: null | string;
             skills: components["schemas"]["Skill"][];
             /** Format: int32 */
             tier: number;
@@ -1986,6 +2599,10 @@ export interface components {
             offeredAt: null | string;
             /** Format: date-time */
             respondBy: null | string;
+            /** Format: date */
+            stintStart: null | string;
+            /** Format: date */
+            stintEnd: null | string;
         };
         /** @enum {string} */
         Location: "Toronto" | "Ottawa" | "Mississauga" | "Hamilton" | "Kitchener-Waterloo" | "London" | "Remote";
@@ -2014,6 +2631,9 @@ export interface components {
             /** Format: date-time */
             lastPlaced: null | string;
             placements: components["schemas"]["Placement"][];
+            agreement: null | components["schemas"]["SignedAgreement"];
+            /** Format: date-time */
+            phoneVerifiedAt: null | string;
         };
         MemberPatchInput: {
             name: null | string;
@@ -2071,6 +2691,10 @@ export interface components {
             referredBy: string;
             plan: components["schemas"]["MembershipId"];
         };
+        NewNicheInput: {
+            field: components["schemas"]["Category"];
+            name: string;
+        };
         NewOpeningInput: {
             title: string;
             field: components["schemas"]["Category"];
@@ -2089,6 +2713,10 @@ export interface components {
             requiredCredentials: string[];
             /** Format: int32 */
             spots: number;
+            rotation?: null | components["schemas"]["RotationPlan"];
+            niche?: null | string;
+            /** @default false */
+            openToAnyone: boolean;
         };
         NextOffer: {
             /** Format: uuid */
@@ -2131,6 +2759,11 @@ export interface components {
             posted: string;
             origin: components["schemas"]["Origin"];
             queue: components["schemas"]["QueueEntry"][];
+            rotation?: null | components["schemas"]["RotationPlan"];
+            niche?: null | string;
+            /** @default false */
+            openToAnyone: boolean;
+            applicants?: null | components["schemas"]["Application"][];
         };
         /** @enum {string} */
         OpeningHours: "full" | "part";
@@ -2141,6 +2774,9 @@ export interface components {
         };
         /** @enum {string} */
         Origin: "seed" | "posted";
+        PassInput: {
+            reason: string;
+        };
         Pay: {
             /** Format: int64 */
             amount: number;
@@ -2180,6 +2816,11 @@ export interface components {
             /** Format: date-time */
             uploadedAt: string;
         };
+        PublishAgreementInput: {
+            title: string;
+            body: string;
+            everyoneSignsAgain: boolean;
+        };
         QueueEntry: {
             /** Format: uuid */
             memberId: string;
@@ -2193,11 +2834,33 @@ export interface components {
             respondBy: null | string;
             /** Format: date-time */
             respondedAt: null | string;
+            /** Format: date */
+            stintStart?: null | string;
+            /** Format: date */
+            stintEnd?: null | string;
         };
         /** @enum {string} */
-        QueueState: "waiting" | "offered" | "accepted" | "declined" | "expired";
+        QueueState: "waiting" | "offered" | "accepted" | "declined" | "expired" | "skipped";
         /** @enum {string} */
         Role: "member" | "employer" | "admin";
+        RotationPlan: {
+            /** Format: int32 */
+            groupSize: number;
+            /** Format: int32 */
+            stintWeeks: number;
+        };
+        SignAgreementInput: {
+            /** Format: int32 */
+            version: number;
+            signedName: string;
+        };
+        SignedAgreement: {
+            /** Format: int32 */
+            version: number;
+            signedName: string;
+            /** Format: date-time */
+            signedAt: string;
+        };
         Skill: {
             field: components["schemas"]["Category"];
             title: string;

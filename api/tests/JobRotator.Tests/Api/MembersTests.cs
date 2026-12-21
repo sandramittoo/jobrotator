@@ -4,6 +4,7 @@ using System.Text.Json;
 using JobRotator.Api.Data;
 using JobRotator.Api.Data.Entities;
 using JobRotator.Api.Domain;
+using JobRotator.Api.Services;
 using JobRotator.Tests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -48,11 +49,14 @@ public class MembersTests(ApiFactory factory, PostgresFixture postgres) : IClass
     private static async Task<JsonElement> Body(HttpResponseMessage res) =>
         JsonDocument.Parse(await res.Content.ReadAsStringAsync(Ct)).RootElement;
 
+    /// <summary>Joins through the API and finishes joining: Clerk vouches for the email and a fresh phone, and the agreement is signed.</summary>
     private async Task<JsonElement> JoinAs(string clerkId, string email)
     {
-        var res = await As(clerkId).PostAsJsonAsync("/v1/members", Join(email), Ct);
+        var phone = TestJoining.NextPhone();
+        factory.Clerk.Vouch(clerkId, email, phone);
+        var res = await As(clerkId).PostAsJsonAsync("/v1/members", Join(email, phone), Ct);
         Assert.Equal(HttpStatusCode.Created, res.StatusCode);
-        return (await Body(res)).GetProperty("member");
+        return await As(clerkId).SignAgreementAsync("Ada Member", Ct);
     }
 
     /// <summary>An open Culinary opening in Toronto, a few days out, for members to line up behind.</summary>
@@ -88,6 +92,7 @@ public class MembersTests(ApiFactory factory, PostgresFixture postgres) : IClass
     [Fact]
     public async Task Joining_creates_profile_and_sets_role()
     {
+        factory.Clerk.Contacts["user_ada"] = new ClerkContact("ada@example.test", []);
         var res = await As("user_ada").PostAsJsonAsync("/v1/members", Join(), Ct);
 
         Assert.Equal(HttpStatusCode.Created, res.StatusCode);
@@ -156,8 +161,10 @@ public class MembersTests(ApiFactory factory, PostgresFixture postgres) : IClass
     public async Task Someone_elses_email_is_409()
     {
         await JoinAs("user_ada", "ada@example.test");
+        // Clerk lets each address be verified once, but the table is the backstop: case does not make it new.
+        factory.Clerk.Contacts["user_bob"] = new ClerkContact("ADA@example.test", []);
 
-        var res = await As("user_bob").PostAsJsonAsync("/v1/members", Join("ADA@example.test"), Ct);
+        var res = await As("user_bob").PostAsJsonAsync("/v1/members", Join("bob@example.test"), Ct);
 
         Assert.Equal(HttpStatusCode.Conflict, res.StatusCode);
         Assert.DoesNotContain(factory.Clerk.Roles, r => r.ClerkId == "user_bob");

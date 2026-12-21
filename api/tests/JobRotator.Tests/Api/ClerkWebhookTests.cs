@@ -59,6 +59,12 @@ public sealed class ClerkWebhookTests : IClassFixture<ApiFactory>, IAsyncLifetim
         {
             db.Members.Add(new MemberEntity
             {
+                // Finished joining: signed, with a confirmed number of their own.
+                AgreementVersion = SampleAgreement.Version,
+                AgreementName = "Test Member",
+                AgreementSignedAt = Fixtures.Now,
+                PhoneE164 = TestJoining.NextE164(),
+                PhoneVerifiedAt = Fixtures.Now,
                 Id = id,
                 Name = $"Member{n} Test",
                 Email = $"m{n}@example.test",

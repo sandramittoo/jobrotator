@@ -44,9 +44,10 @@ public static class ClerkAuth
                 {
                     OnTokenValidated = ctx =>
                     {
-                        // Clerk sets azp to the origin that asked for the token. When present it must be one of ours.
-                        if (ctx.Principal?.FindFirst(AuthorizedPartyClaim)?.Value is { } azp
-                            && !IsAllowedParty(azp, allowedParties))
+                        // Clerk sets azp to the origin that asked for the token, and every token this API serves comes from
+                        // the site in a browser. So it must be there and be one of ours: a token minted for another app on
+                        // the same Clerk instance, or without an origin at all, is refused.
+                        if (ctx.Principal?.FindFirst(AuthorizedPartyClaim)?.Value is not { } azp || !IsAllowedParty(azp, allowedParties))
                             ctx.Fail("The token was issued to a different site.");
                         return Task.CompletedTask;
                     },

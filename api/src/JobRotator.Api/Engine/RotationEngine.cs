@@ -51,7 +51,8 @@ public class RotationEngine(AppDbContext db, TimeProvider clock)
             var opening = new Opening(
                 id, input.EmployerId, input.Title, input.Field, input.Kind, input.CoverReason, input.Location,
                 input.Workplace, input.Hours, input.Start, input.End, input.Pay, input.Summary, input.Requirements,
-                input.RequiredCredentials, input.Spots, OpeningStatus.Open, u.Now, origin, []);
+                input.RequiredCredentials, input.Spots, OpeningStatus.Open, u.Now, origin, [],
+                input.Rotation, input.Niche, input.OpenToAnyone);
             var row = Mapping.ToEntity(opening);
             db.Openings.Add(row);
             u.OpeningRows[id] = row;
@@ -92,8 +93,11 @@ public class RotationEngine(AppDbContext db, TimeProvider clock)
 
             WithdrawOffers(u, memberId, except: openingId);
             var member = u.Members[memberId];
+            // A rotation stint has its own dates; a one-off placement runs for the opening's.
+            var booked = u.Openings[openingId].Queue.First(e => e.MemberId == memberId);
             var placement = new Placement(
-                Guid.NewGuid(), openingId, opening.Title, u.EmployerNames[opening.EmployerId], opening.Start, opening.End,
+                Guid.NewGuid(), openingId, opening.Title, u.EmployerNames[opening.EmployerId],
+                booked.StintStart ?? opening.Start, booked.StintStart is null ? opening.End : booked.StintEnd,
                 Reference: false, Hired: false);
             u.Members[memberId] = member with
             {
@@ -103,6 +107,86 @@ public class RotationEngine(AppDbContext db, TimeProvider clock)
             };
         }, ct);
         return result.Offers;
+    }
+
+    /// <summary>
+    /// A member applies to one role, which puts them in its line even outside their niche or usual kinds of work, as
+    /// long as they meet its hard requirements. Applying never moves them ahead of anyone who has waited longer.
+    /// </summary>
+    public async Task<IReadOnlyList<OfferEvent>> ApplyAsync(Guid openingId, Guid memberId, CancellationToken ct)
+    {
+        var result = await RunAsync(NoMembers, [openingId], u =>
+        {
+            if (!u.Openings.TryGetValue(openingId, out var opening) || !u.Members.TryGetValue(memberId, out var member))
+                throw new EngineException(EngineError.NotFound);
+            if (Eligibility.Applied(member, opening)) return;
+            if (!Eligibility.CanApply(member, opening)) throw new EngineException(EngineError.CannotApply);
+            u.Openings[openingId] = opening with { Applicants = [.. opening.Applicants, new Application(memberId, u.Now)] };
+        }, ct);
+        return result.Offers;
+    }
+
+    /// <summary>Takes an application back. Someone who only matched by applying leaves the line, unless they already hold an offer or a stint.</summary>
+    public async Task<IReadOnlyList<OfferEvent>> WithdrawApplicationAsync(Guid openingId, Guid memberId, CancellationToken ct)
+    {
+        var result = await RunAsync(NoMembers, [openingId], u =>
+        {
+            if (!u.Openings.TryGetValue(openingId, out var opening)) throw new EngineException(EngineError.NotFound);
+            u.Openings[openingId] = opening with { Applicants = [.. opening.Applicants.Where(a => a.MemberId != memberId)] };
+        }, ct);
+        return result.Offers;
+    }
+
+    /// <summary>
+    /// The employer passes on the next person in line, with a reason that is kept for admins. Returns who was passed
+    /// over. Throws <see cref="EngineError.NotFound"/> unless the opening is the employer's, and
+    /// <see cref="EngineError.NotOffered"/> when nobody is next.
+    /// </summary>
+    public async Task<(Guid Skipped, IReadOnlyList<OfferEvent> Offers)> PassAsync(Guid openingId, Guid employerId, string reason, CancellationToken ct)
+    {
+        Guid skipped = default;
+        var result = await RunAsync(NoMembers, [openingId], u =>
+        {
+            if (!u.Openings.TryGetValue(openingId, out var opening) || opening.EmployerId != employerId) throw new EngineException(EngineError.NotFound);
+            var (next, who) = Queue.Skip(opening, u.Now);
+            skipped = who ?? throw new EngineException(EngineError.NotOffered);
+            u.Openings[openingId] = next;
+            db.Passes.Add(new PassEntity { Id = Guid.NewGuid(), OpeningId = openingId, EmployerId = employerId, MemberId = skipped, Reason = reason, At = u.Now });
+        }, ct);
+        return (skipped, result.Offers);
+    }
+
+    /// <summary>
+    /// The employer ends the stint under way: it finishes today, and the member is free from tomorrow. Throws
+    /// <see cref="EngineError.NotFound"/> unless the opening is the employer's, <see cref="EngineError.NotOffered"/>
+    /// when no stint is under way, and <see cref="EngineError.AlreadyAnswered"/> when it already ends today.
+    /// </summary>
+    public async Task<(Guid MemberId, IReadOnlyList<OfferEvent> Offers)> EndStintAsync(Guid openingId, Guid employerId, CancellationToken ct)
+    {
+        var today = BusinessClock.Today(clock.GetUtcNow());
+        var owner = await db.Openings.AsNoTracking().Where(o => o.Id == openingId).Select(o => (Guid?)o.EmployerId).FirstOrDefaultAsync(ct);
+        if (owner != employerId) throw new EngineException(EngineError.NotFound);
+        var holder = await db.QueueEntries.AsNoTracking()
+            .Where(q => q.OpeningId == openingId && q.State == QueueState.Accepted && q.StintStart <= today && q.StintEnd >= today)
+            .Select(q => (Guid?)q.MemberId).FirstOrDefaultAsync(ct) ?? throw new EngineException(EngineError.NotOffered);
+
+        var result = await RunAsync(Lock([holder]), [openingId], u =>
+        {
+            var now = BusinessClock.Today(u.Now);
+            var opening = u.Openings[openingId];
+            var stint = opening.Queue.FirstOrDefault(e => e.MemberId == holder && e.State == QueueState.Accepted && e.StintStart <= now && e.StintEnd >= now)
+                ?? throw new EngineException(EngineError.NotOffered);
+            if (stint.StintEnd == now) throw new EngineException(EngineError.AlreadyAnswered);
+            u.Openings[openingId] = opening with { Queue = [.. opening.Queue.Select(e => e == stint ? e with { StintEnd = now } : e)] };
+            if (u.Members.TryGetValue(holder, out var member))
+            {
+                var placements = member.Placements.ToList();
+                var at = placements.FindLastIndex(p => p.OpeningId == openingId && p.Start == stint.StintStart);
+                if (at >= 0) placements[at] = placements[at] with { End = now };
+                u.Members[holder] = member with { Placements = placements };
+            }
+        }, ct);
+        return (holder, result.Offers);
     }
 
     /// <summary>Changes a member's status. Pausing or hiring passes their outstanding offers on at once.</summary>
@@ -291,6 +375,7 @@ public class RotationEngine(AppDbContext db, TimeProvider clock)
             .ToListAsync(ct);
         var openingIds = openingRows.Select(o => o.Id).ToArray();
         await db.QueueEntries.Where(q => openingIds.Contains(q.OpeningId)).LoadAsync(ct);
+        await db.RoleApplications.Where(a => openingIds.Contains(a.OpeningId)).LoadAsync(ct);
 
         // 3. Everything else is read after the locks, so it includes whatever the last holder committed.
         var everyone = await db.Members.AsNoTracking()
@@ -309,6 +394,7 @@ public class RotationEngine(AppDbContext db, TimeProvider clock)
         var before = u.Openings.Values
             .SelectMany(o => o.Queue.Select(e => (o.Id, e.MemberId, e.State)))
             .ToDictionary(x => (x.Id, x.MemberId), x => x.State);
+        var groupsBefore = u.Openings.Values.ToDictionary(o => o.Id, o => Queue.Group(o, u.Now).Select(e => e.MemberId).ToHashSet());
 
         // 4. The action, then the demo's rerun over every open opening. Offers held by anyone no longer
         // available (for example a status written outside the engine) are passed on first.
@@ -323,7 +409,11 @@ public class RotationEngine(AppDbContext db, TimeProvider clock)
         }
         var pool = u.Members.Values.ToList();
         foreach (var (id, opening) in u.Openings.Where(x => x.Value.Status == OpeningStatus.Open).ToList())
-            u.Openings[id] = Queue.Advance(opening with { Queue = Queue.Build(opening, pool) }, u.Now);
+        {
+            // A finished stint starts a new round of a rotation role before the line is rebuilt.
+            var round = Queue.EndStints(opening, u.Now);
+            u.Openings[id] = Queue.Advance(round with { Queue = Queue.Build(round, pool) }, u.Now);
+        }
 
         // 5. Write back, commit, report.
         foreach (var (id, row) in u.MemberRows) Mapping.Apply(u.Members[id], row);
@@ -342,10 +432,38 @@ public class RotationEngine(AppDbContext db, TimeProvider clock)
                     offers.Add(new OfferEvent(e.MemberId, opening.Id, e.RespondBy!.Value));
                 if (e.State == QueueState.Expired && was == QueueState.Offered) expired++;
             }
+            if (opening.Rotation is not null) offers.AddRange(RotationNotices(u, opening, before, groupsBefore.GetValueOrDefault(opening.Id) ?? [], offers));
         }
 
         if (u.ErrorAfterCommit is { } error) throw new EngineException(error, offers);
         return new Outcome(u, offers, expired);
+    }
+
+    /// <summary>
+    /// Who joined the rotation group, and who is back in the line after working a stint here. Someone with a new offer
+    /// is told about that instead, and someone back from a stint gets that email rather than a second one about the group.
+    /// </summary>
+    private static IEnumerable<OfferEvent> RotationNotices(
+        Unit u, Opening opening, Dictionary<(Guid, Guid), QueueState> before, HashSet<Guid> groupBefore, List<OfferEvent> offers)
+    {
+        var offered = offers.Where(o => o.OpeningId == opening.Id && o.Kind == NoticeKind.Offer).Select(o => o.MemberId).ToHashSet();
+        var group = Queue.Group(opening, u.Now);
+        // Back in line: waiting now, and before this run either out of the line or holding the stint that just ended.
+        foreach (var e in opening.Queue.Where(e => e.State == QueueState.Waiting
+            && (!before.TryGetValue((opening.Id, e.MemberId), out var was) || was == QueueState.Accepted)))
+        {
+            if (u.Members.TryGetValue(e.MemberId, out var m) && m.Placements.LastOrDefault()?.OpeningId == opening.Id && !offered.Contains(e.MemberId))
+            {
+                offered.Add(e.MemberId);
+                yield return new OfferEvent(e.MemberId, opening.Id, default, NoticeKind.BackInLine);
+            }
+        }
+        for (var i = 0; i < group.Count; i++)
+        {
+            var id = group[i].MemberId;
+            if (!groupBefore.Contains(id) && !offered.Contains(id) && group[i].State == QueueState.Waiting)
+                yield return new OfferEvent(id, opening.Id, default, NoticeKind.InGroup, i + 1, group.Count);
+        }
     }
 
     /// <summary>Takes back every offer the member holds (the same as them declining), except on one opening.</summary>

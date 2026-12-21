@@ -14,6 +14,10 @@ import { useEffect } from "react";
 import useSWR from "swr";
 import { apiFetch, setTokenGetter } from "@/lib/apiClient";
 import type {
+  RoleToApply,
+  PassView,
+  FieldNiches,
+  AdminAccess,
   AdminLineEntry,
   AdminMemberFilter,
   AdminOpening,
@@ -25,11 +29,13 @@ import type {
   BuyoutView,
   EmployerActivity,
   LineEntry,
+  MemberCardView,
   MyMember,
   Offer,
   OpeningWithCounts,
   PlacedPerson,
 } from "./remoteTypes";
+import type { Agreement } from "./types";
 
 export * from "./remoteActions";
 export type * from "./remoteTypes";
@@ -61,7 +67,11 @@ function pick<T, K extends keyof T>(res: ReturnType<typeof useApi<T>>, k: K) {
 /* ---------- member ---------- */
 
 export const useMyMember = () => useApi<MyMember>("/v1/me/member");
-export const useMyOffers = () => pick(useApi<{ offers: Offer[] }>("/v1/me/offers"), "offers");
+export const useMyOffers = () =>
+  pick(useApi<{ offers: Offer[] }>("/v1/me/offers"), "offers");
+/** The member's QR card code, made the first time it is asked for. */
+export const useMyCard = () =>
+  pick(useApi<{ token: string }>("/v1/me/member/card", false), "token");
 /** Buyouts sent to a member, or (for an employer) the ones they sent. */
 export const useMyBuyouts = () => pick(useApi<{ buyouts: BuyoutView[] }>("/v1/me/buyouts"), "buyouts");
 
@@ -91,11 +101,56 @@ export function useAdminMembers(filter: AdminMemberFilter = {}) {
   return pick(useApi<{ members: ApiMember[] }>(`/v1/admin/members${query ? `?${query}` : ""}`), "members");
 }
 
-export const useAdminEmployers = () => pick(useApi<{ employers: ApiEmployer[] }>("/v1/admin/employers"), "employers");
-export const useAdminOpenings = () => pick(useApi<{ openings: AdminOpening[] }>("/v1/admin/openings"), "openings");
-export const useAdminBuyouts = () => pick(useApi<{ buyouts: BuyoutView[] }>("/v1/admin/buyouts"), "buyouts");
+export const useAdminEmployers = () =>
+  pick(
+    useApi<{ employers: ApiEmployer[] }>("/v1/admin/employers"),
+    "employers",
+  );
+export const useAdminOpenings = () =>
+  pick(useApi<{ openings: AdminOpening[] }>("/v1/admin/openings"), "openings");
+/** Everyone with admin access, oldest first. */
+export const useAdminPasses = () =>
+  pick(useApi<{ passes: PassView[] }>("/v1/admin/passes"), "passes");
+/** Open roles the member can apply to, and the ones they applied to. */
+export const useRolesToApply = () =>
+  pick(useApi<{ roles: RoleToApply[] }>("/v1/me/member/roles"), "roles");
+export const useAdmins = () =>
+  pick(useApi<{ admins: AdminAccess[] }>("/v1/admin/admins", false), "admins");
+export const useAdminBuyouts = () =>
+  pick(useApi<{ buyouts: BuyoutView[] }>("/v1/admin/buyouts"), "buyouts");
 
 /* ---------- public ---------- */
+
+function usePublic<T>(key: string | null) {
+  return useSWR<T>(key, (path: string) => apiFetch<T>(path, { auth: false }), {
+    refreshInterval: 0,
+  });
+}
+
+/** The current member agreement, or one version of it. */
+export const useAgreement = (version?: number) =>
+  pick(
+    usePublic<{ agreement: Agreement }>(
+      version ? `/v1/agreements/${version}` : "/v1/agreement",
+    ),
+    "agreement",
+  );
+
+/** Every field's niches, admin additions included. Null key (no request) when the site runs without the API. */
+export const useNiches = (enabled: boolean) =>
+  pick(
+    usePublic<{ niches: FieldNiches[] }>(enabled ? "/v1/niches" : null),
+    "niches",
+  );
+
+/** A member card, as whoever scanned its QR code sees it. */
+export const useCard = (token: string) =>
+  pick(
+    usePublic<{ card: MemberCardView }>(
+      `/v1/cards/${encodeURIComponent(token)}`,
+    ),
+    "card",
+  );
 
 /**
  * The API's job listings only. The labelled sample listings are merged in by

@@ -85,7 +85,7 @@ export function Footer() {
               Your next move
             </p>
             <h2 className="mt-5 max-w-md font-display text-[clamp(2rem,4vw,3.25rem)] leading-[1.02] font-bold tracking-[-0.04em] text-balance">
-              Ready for what comes next?
+              Ready to be in rotation?
             </h2>
             <p className="mt-4 max-w-md text-base leading-relaxed text-ink-soft">
               Whether you are looking for work or looking for people, we are

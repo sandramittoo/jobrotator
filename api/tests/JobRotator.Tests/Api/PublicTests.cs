@@ -99,7 +99,7 @@ public class PublicTests(ApiFactory factory, PostgresFixture postgres) : IClassF
         await SeedAsync();
         using var scope = factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        db.Members.Add(new MemberEntity { Id = Fixtures.Id(1), Name = "Ada Secret", Email = "ada@secret.example.test", Location = Location.Toronto, Kinds = [WorkKind.Cover], Hours = Hours.Either, AvailableFrom = Fixtures.Today, Plan = MembershipId.Standard, Status = MemberStatus.Available, Joined = Fixtures.Now });
+        db.Members.Add(new MemberEntity { AgreementVersion = SampleAgreement.Version, AgreementName = "Test Member", AgreementSignedAt = Fixtures.Now, PhoneE164 = TestJoining.NextE164(), PhoneVerifiedAt = Fixtures.Now, Id = Fixtures.Id(1), Name = "Ada Secret", Email = "ada@secret.example.test", Location = Location.Toronto, Kinds = [WorkKind.Cover], Hours = Hours.Either, AvailableFrom = Fixtures.Today, Plan = MembershipId.Standard, Status = MemberStatus.Available, Joined = Fixtures.Now });
         db.QueueEntries.Add(new QueueEntryEntity { OpeningId = Plain, MemberId = Fixtures.Id(1), State = QueueState.Waiting });
         await db.SaveChangesAsync(Ct);
 

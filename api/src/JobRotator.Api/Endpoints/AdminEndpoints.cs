@@ -35,7 +35,58 @@ public static class AdminEndpoints
         g.MapPost("/openings", PostOpeningAsync).Validate<AdminOpeningInput>();
         g.MapPatch("/openings/{id:guid}/status", SetOpeningStatusAsync).Validate<OpeningStatusInput>();
         g.MapGet("/buyouts", ListBuyoutsAsync);
+        g.MapGet("/admins", ListAdminsAsync);
         g.MapPost("/admins", GrantAdminAsync).Validate<GrantAdminInput>();
+        g.MapDelete("/admins/{clerkId}", RevokeAdminAsync);
+    }
+
+    /// <summary>Everyone with admin access, with the email Clerk has verified for each (null when Clerk cannot say).</summary>
+    private static async Task<IResult> ListAdminsAsync(
+        CurrentUser user, AppDbContext db, IClerkClient clerk, ILogger<RotationEngine> log, CancellationToken ct)
+    {
+        var rows = await db.Accounts.AsNoTracking().Where(a => a.Role == Role.Admin).OrderBy(a => a.CreatedAt).ToListAsync(ct);
+        var admins = new List<AdminAccess>(rows.Count);
+        foreach (var row in rows)
+        {
+            string? email = null;
+            try
+            {
+                email = (await clerk.GetContactAsync(row.ClerkUserId, ct))?.VerifiedEmail;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                log.LogWarning(ex, "Could not read an admin's email from Clerk");
+            }
+            admins.Add(new AdminAccess(row.ClerkUserId, email, row.CreatedAt, row.ClerkUserId == user.ClerkId));
+        }
+        return Envelope.Ok(new { admins });
+    }
+
+    /// <summary>
+    /// Takes admin access away. It ends at once: the API checks its own accounts table on every request. Nobody can
+    /// remove themselves, so there is always at least one admin left.
+    /// </summary>
+    private static async Task<IResult> RevokeAdminAsync(
+        string clerkId, CurrentUser user, AppDbContext db, IClerkClient clerk, TimeProvider time, ILogger<RotationEngine> log, CancellationToken ct)
+    {
+        if (clerkId == user.ClerkId)
+            throw ApiException.Conflict("You cannot remove your own admin access. Ask another admin to do it.");
+        var row = await db.Accounts.FirstOrDefaultAsync(a => a.ClerkUserId == clerkId && a.Role == Role.Admin, ct)
+            ?? throw ApiException.NotFound();
+        db.Accounts.Remove(row);
+        db.Record(time, user.ClerkId, "admin.revoke", clerkId);
+        await db.SaveChangesAsync(ct);
+
+        // Access is already gone; the Clerk label only steers the site's menus, so a failure here is logged, not shown.
+        try
+        {
+            await clerk.ClearRoleAsync(clerkId, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            log.LogError(ex, "Admin access was removed but Clerk still labels the user an admin");
+        }
+        return Envelope.Ok(new { removed = clerkId });
     }
 
     /// <summary>Gives someone who has already signed up admin access. Members and employers cannot also be admins.</summary>
@@ -155,7 +206,7 @@ public static class AdminEndpoints
     /// Writes the audit row for an engine change that has already committed. The mail has gone first, so a failed save is
     /// logged instead of failing a request whose change is real; the row is lost only if the database is failing too.
     /// </summary>
-    private static async Task RecordAfterCommitAsync(
+    internal static async Task RecordAfterCommitAsync(
         AppDbContext db, TimeProvider time, ILogger log, string actor, string action, string target, CancellationToken ct)
     {
         try
@@ -247,7 +298,7 @@ public static class AdminEndpoints
         var memberIds = entries.Select(q => q.MemberId).ToArray();
         var names = await db.Members.AsNoTracking().Where(m => memberIds.Contains(m.Id)).ToDictionaryAsync(m => m.Id, m => m.Name, ct);
         var line = entries.Where(q => names.ContainsKey(q.MemberId))
-            .Select(q => new AdminLineEntry(q.MemberId, names[q.MemberId], q.Position, q.Tier, q.SameCity, q.State, q.OfferedAt, q.RespondBy))
+            .Select(q => new AdminLineEntry(q.MemberId, names[q.MemberId], q.Position, q.Tier, q.SameCity, q.State, q.OfferedAt, q.RespondBy, q.StintStart, q.StintEnd))
             .ToList();
         return Envelope.Ok(new { line });
     }
@@ -257,13 +308,10 @@ public static class AdminEndpoints
         ILogger<RotationEngine> log, CancellationToken ct)
     {
         (Opening opening, IReadOnlyList<OfferEvent> offers) posted;
+        await RotationEndpoints.CheckNicheAsync(db, input.Field, input.Niche, ct);
         try
         {
-            posted = await engine.PostOpeningAsync(new NewOpening(
-                input.EmployerId!.Value, input.Title.Trim(), input.Field, input.Kind, input.CoverReason, input.Location, input.Workplace,
-                input.Hours, input.Start, input.End, input.Pay, input.Summary.Trim(),
-                [.. input.Requirements.Select(r => r.Trim())], [.. input.RequiredCredentials.Select(r => r.Trim())], input.Spots),
-                Origin.Posted, ct);
+            posted = await engine.PostOpeningAsync(input.ToOpening().ToNewOpening(input.EmployerId!.Value), Origin.Posted, ct);
         }
         catch (EngineException e) when (e.Error == EngineError.NotFound)
         {

@@ -13,12 +13,14 @@ import {
   MapPin,
   PartyPopper,
   Pause,
+  PenLine,
   Sparkles,
   Users,
 } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useState, type FormEvent, type ReactNode } from "react";
+import { Hourglass as HourglassArt } from "@/components/illustrations/Spots";
 import { Button } from "@/components/ui/Button";
 import { FormMessage } from "@/components/ui/FormMessage";
 import { CategoryIcon } from "@/components/jobs/CategoryIcon";
@@ -28,7 +30,16 @@ import { cn } from "@/lib/format";
 import { remoteEnabled } from "@/lib/platform";
 import { dateRange, duration, formatPay, ordinal, shortDate, TIER_LABELS, timeLeft } from "@/lib/platform/format";
 import { getMembership } from "@/lib/platform/membership";
-import { eligibleButForCredentials, matchTier, missingCredentials, placeInLine } from "@/lib/platform/rotation";
+import {
+  applied,
+  businessDay,
+  canApply,
+  eligibleButForCredentials,
+  matchTier,
+  missingCredentials,
+  placeInLine,
+  rotationGroup,
+} from "@/lib/platform/rotation";
 import {
   issues,
   memberAvailabilitySchema,
@@ -39,6 +50,8 @@ import {
 } from "@/lib/platform/schemas";
 import {
   addCredential,
+  applyToRole,
+  withdrawApplication,
   deleteCredential,
   editCredential,
   respondToBuyout,
@@ -49,6 +62,7 @@ import {
   useJobs,
   useMyBuyouts,
   useMyMember,
+  useRolesToApply,
   useMyOffers,
   type MyMember,
 } from "@/lib/platform/remote";
@@ -65,8 +79,37 @@ import {
   SkillsSection,
   type MemberDraft,
 } from "./MemberFields";
-import { DashboardSkeleton, PlatformShell, RemoteShell, SignOutButton } from "./PlatformShell";
-import { Chip, DashboardHero, EmptyPanel, initialsOf, type HeroFocus, KindChip, Panel, PanelTitle, StatTile, Tabs } from "./ui";
+import {
+  DemoFinishJoining,
+  finishedJoining,
+  RemoteFinishJoining,
+} from "./FinishJoining";
+import { DemoMemberCardPanel, RemoteMemberCardPanel } from "./MemberCard";
+import {
+  ApplyPanel,
+  RotationBanner,
+  type ApplyItem,
+  type StintItem,
+  type TurnItem,
+} from "./RotationNotice";
+import {
+  DashboardSkeleton,
+  PlatformShell,
+  RemoteShell,
+  SignOutButton,
+} from "./PlatformShell";
+import {
+  Chip,
+  DashboardHero,
+  EmptyPanel,
+  initialsOf,
+  type HeroFocus,
+  KindChip,
+  Panel,
+  PanelTitle,
+  StatTile,
+  Tabs,
+} from "./ui";
 
 export function MemberDashboard() {
   // Decided at build time: the API when Clerk is on, the demo store otherwise.
@@ -76,13 +119,34 @@ export function MemberDashboard() {
         <RemoteMemberDashboard />
       </RemoteShell>
     );
-  return <PlatformShell role="member">{(state) => <Dashboard state={state} />}</PlatformShell>;
+  return (
+    <PlatformShell role="member">
+      {(state) => <Dashboard state={state} />}
+    </PlatformShell>
+  );
+}
+
+/**
+ * Whether a member who has not finished joining chose to look around first.
+ * Switching between the steps and the dashboard starts at the top of the page.
+ */
+function useFinishLater() {
+  const [later, set] = useState(false);
+  const setLater = (value: boolean) => {
+    set(value);
+    window.scrollTo({ top: 0 });
+  };
+  return [later, setLater] as const;
 }
 
 /** Demo: everything comes from the browser store. */
 function Dashboard({ state }: { state: PlatformState }) {
+  const [later, setLater] = useFinishLater();
   const member = currentMember(state);
   if (!member) return null;
+  const finished = finishedJoining(member);
+  if (!finished && !later)
+    return <DemoFinishJoining member={member} onLater={() => setLater(true)} />;
 
   const open = state.openings.filter((o) => o.status === "open");
   const offers = open.filter((o) => o.queue.some((e) => e.memberId === member.id && e.state === "offered"));
@@ -94,6 +158,57 @@ function Dashboard({ state }: { state: PlatformState }) {
   const myBuyouts = state.buyouts.filter(
     (b) => b.memberId === member.id && (b.status === "offered" || ((b.status === "accepted" || b.status === "paid") && member.status === "hired")),
   );
+  // Rotation: stints booked or under way, and this member's turn in each rotation group.
+  const now = new Date();
+  const today = businessDay(now);
+  const stints: StintItem[] = state.openings.flatMap((o) =>
+    o.queue
+      .filter(
+        (e) =>
+          e.memberId === member.id &&
+          e.state === "accepted" &&
+          e.stintStart &&
+          e.stintEnd &&
+          e.stintEnd >= today,
+      )
+      .map((e) => ({
+        openingId: o.id,
+        title: o.title,
+        employer: employerName(state, o.employerId),
+        start: e.stintStart!,
+        end: e.stintEnd!,
+      })),
+  );
+  const turns: TurnItem[] = open.flatMap((o) => {
+    const group = rotationGroup(o, now);
+    const i = group.findIndex(
+      (e) =>
+        e.memberId === member.id &&
+        (e.state === "waiting" || e.state === "offered"),
+    );
+    return i < 0 || !o.rotation
+      ? []
+      : [
+          {
+            openingId: o.id,
+            title: o.title,
+            employer: employerName(state, o.employerId),
+            turn: i + 1,
+            of: group.length,
+            stintWeeks: o.rotation.stintWeeks,
+            offered: group[i].state === "offered",
+          },
+        ];
+  });
+  const roles: ApplyItem[] = open
+    .filter((o) => applied(member, o) || canApply(member, o))
+    .map((o) => ({
+      opening: o,
+      employer: employerName(state, o.employerId),
+      applied: applied(member, o),
+      inLine: o.queue.some((e) => e.memberId === member.id),
+    }));
+
   // Openings that fit except for a certificate: show which one would open the door.
   const unlock = member.status === "available"
     ? open
@@ -143,6 +258,23 @@ function Dashboard({ state }: { state: PlatformState }) {
       offerCount={offers.length}
       lineCount={inLine.length}
       focus={memberFocus}
+      onFinish={finished ? undefined : () => setLater(false)}
+      card={finished && <DemoMemberCardPanel member={member} />}
+      rotation={<RotationBanner stints={stints} turns={turns} today={today} />}
+      apply={
+        <ApplyPanel
+          roles={roles}
+          onApply={async (id) =>
+            platform.applyToRole(id, member.id)
+              ? null
+              : "You are already in this line, or the role needs something your profile does not show yet."
+          }
+          onWithdraw={async (id) => {
+            platform.withdrawApplication(id, member.id);
+            return null;
+          }}
+        />
+      }
       availability={
         <AvailabilitySwitch
           status={member.status}
@@ -184,7 +316,9 @@ function Dashboard({ state }: { state: PlatformState }) {
                         {renew ? "Renew" : "Get"} {missing.join(" and ")} to join the line for {opening.title}
                       </p>
                       <p className="text-sm text-ink-soft">
-                        {employerName(state, opening.employerId)} · {opening.location} · {dateRange(opening.start, opening.end)}
+                        {employerName(state, opening.employerId)} ·{" "}
+                        {opening.location} ·{" "}
+                        {dateRange(opening.start, opening.end)}
                       </p>
                     </div>
                     <Button size="sm" variant="outline" onClick={() => setTab("profile")}>
@@ -214,7 +348,10 @@ function Dashboard({ state }: { state: PlatformState }) {
 
 type Tab = "overview" | "profile" | "record" | "membership";
 
-type FocusTools = { jump: (id: string, toTab?: Tab) => void; setTab: (tab: Tab) => void };
+type FocusTools = {
+  jump: (id: string, toTab?: Tab) => void;
+  setTab: (tab: Tab) => void;
+};
 
 /** The fallback nudge when nothing else needs doing. */
 function skillsFocus(member: { skills: unknown[] }, setTab: (tab: Tab) => void): HeroFocus | null {
@@ -229,8 +366,19 @@ function skillsFocus(member: { skills: unknown[] }, setTab: (tab: Tab) => void):
 }
 
 /** What every member screen shows about the member, from either store. */
-type MemberLike = Omit<Member, "id" | "placements" | "email" | "phone" | "lastPlaced"> & {
-  placements: { id: string; title: string; employer: string; start: string; end: string | null; reference: boolean; hired?: boolean }[];
+type MemberLike = Omit<
+  Member,
+  "id" | "placements" | "email" | "phone" | "lastPlaced"
+> & {
+  placements: {
+    id: string;
+    title: string;
+    employer: string;
+    start: string;
+    end: string | null;
+    reference: boolean;
+    hired?: boolean;
+  }[];
 };
 
 /**
@@ -249,11 +397,23 @@ function MemberView({
   unlock,
   profile,
   membership,
+  onFinish,
+  card,
+  rotation,
+  apply,
 }: {
   member: MemberLike;
   offerCount: number;
   lineCount: number;
   focus: (tools: FocusTools) => HeroFocus | null;
+  /** Set while the member has not finished joining: brings back the phone and agreement steps. */
+  onFinish?: () => void;
+  /** The check marks and QR card, once the member has finished joining. */
+  card?: ReactNode;
+  /** "You are in rotation": booked stints and turns in rotation groups. */
+  rotation?: ReactNode;
+  /** Roles outside their niche that they can apply to. */
+  apply?: ReactNode;
   availability: ReactNode;
   buyouts: ReactNode[];
   offers: ReactNode[];
@@ -288,17 +448,38 @@ function MemberView({
         initials={initialsOf(member.name)}
         eyebrow={`${greeting()}, welcome back`}
         title={member.name.split(" ")[0]}
+        badge={
+          !onFinish && (
+            <BadgeCheck
+              role="img"
+              aria-label="Verified member: agreement signed and phone confirmed"
+              className="size-[0.8em] shrink-0 text-[#8fe0b0]"
+            />
+          )
+        }
         subtitle={
-          member.status === "available"
-            ? `You are in line for ${lineCount} ${lineCount === 1 ? "opening" : "openings"}${offerCount ? ` and have ${offerCount} ${offerCount === 1 ? "offer" : "offers"} to answer` : ""}. We tell you the moment one is yours.`
-            : member.status === "placed"
-              ? "You are on a placement, so you are out of the lines until it ends."
-              : member.status === "hired"
-                ? "You were hired permanently. You are out of the lines, and welcome back any time."
-                : "You are paused, so nothing is offered to you until you switch back on."
+          onFinish
+            ? "You are not in any line yet. Confirm your phone and sign the member agreement, and you join every line that matches your skills."
+            : member.status === "available"
+              ? `You are in line for ${lineCount} ${lineCount === 1 ? "opening" : "openings"}${offerCount ? ` and have ${offerCount} ${offerCount === 1 ? "offer" : "offers"} to answer` : ""}. We tell you the moment one is yours.`
+              : member.status === "placed"
+                ? "You are on a placement, so you are out of the lines until it ends."
+                : member.status === "hired"
+                  ? "You were hired permanently. You are out of the lines, and welcome back any time."
+                  : "You are paused, so nothing is offered to you until you switch back on."
         }
         actions={<SignOutButton />}
-        focus={focus({ jump, setTab })}
+        focus={
+          onFinish
+            ? {
+                label: "Next step",
+                icon: PenLine,
+                title: "Finish joining to get into line",
+                meta: "Confirm your phone and sign the member agreement",
+                action: { label: "Finish joining", onClick: onFinish },
+              }
+            : focus({ jump, setTab })
+        }
         stats={[
           { label: "Offers to answer", value: offerCount, hint: offerCount ? "answer soon" : undefined, icon: BellRing },
           { label: "In line for", value: lineCount, hint: lineCount === 1 ? "opening" : "openings", icon: Users },
@@ -326,39 +507,75 @@ function MemberView({
         {tab === "overview" && (
           <div className="flex flex-col gap-6">
             <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_21rem]">
-            <div className="flex min-w-0 flex-col gap-6">
-            {buyouts}
-            {offers.length > 0 && (
-              <section aria-labelledby="offers-title">
-                <h2 id="offers-title" className="mb-3 scroll-mt-24 font-display text-2xl font-bold tracking-[-0.03em]">
-                  {offers.length === 1 ? "This one is yours to accept" : "These are yours to accept"}
-                </h2>
-                <div className="flex flex-col gap-3">{offers}</div>
-              </section>
-            )}
+              <div className="flex min-w-0 flex-col gap-6">
+                {onFinish && (
+                  <div className="flex flex-wrap items-center gap-4 rounded-[0.875rem] border border-ink/15 bg-accent/30 p-5">
+                    <span className="grid size-10 shrink-0 place-items-center rounded-full bg-ink text-paper">
+                      <PenLine aria-hidden className="size-4" />
+                    </span>
+                    <p className="min-w-0 flex-1 text-fg">
+                      <strong className="font-semibold">
+                        You are not offered work yet.
+                      </strong>{" "}
+                      Two quick steps put you in line: confirm your phone and
+                      sign the member agreement.
+                    </p>
+                    <Button size="sm" onClick={onFinish}>
+                      Finish joining
+                    </Button>
+                  </div>
+                )}
+                {rotation}
+                {buyouts}
+                {offers.length > 0 && (
+                  <section aria-labelledby="offers-title">
+                    <h2
+                      id="offers-title"
+                      className="mb-3 scroll-mt-24 font-display text-2xl font-bold tracking-[-0.03em]"
+                    >
+                      {offers.length === 1
+                        ? "This one is yours to accept"
+                        : "These are yours to accept"}
+                    </h2>
+                    <div className="flex flex-col gap-3">{offers}</div>
+                  </section>
+                )}
 
-            <Panel>
-              <PanelTitle id="line-title">Your place in line</PanelTitle>
-              {lines.length === 0 ? (
-                <EmptyPanel icon={Hourglass} title="Nothing in line right now">
-                  {member.status === "available"
-                    ? "When an opening matches one of your three skills, you join its line automatically."
-                    : "You are not available, so you are not in any lines. Switch to available above when you are ready."}
-                </EmptyPanel>
-              ) : (
-                <ul className="flex flex-col divide-y divide-line">{lines}</ul>
-              )}
-              <p className="mt-5 text-sm text-mute">
-                Places are set by skill match, then city, then who has waited longest. Nobody can be moved
-                ahead by hand, and your plan never changes your place.
-              </p>
-            </Panel>
-            {unlock?.(setTab)}
-            </div>
-            <aside aria-label="Your profile at a glance" className="flex flex-col gap-4 lg:sticky lg:top-24">
-              <ProfileCard member={member} onEdit={() => setTab("profile")} />
-              <HowTheLineWorks />
-            </aside>
+                <Panel>
+                  <PanelTitle id="line-title">Your place in line</PanelTitle>
+                  {lines.length === 0 ? (
+                    <EmptyPanel
+                      icon={Hourglass}
+                      art={<HourglassArt className="w-40 sm:w-44" />}
+                      title="Nothing in line right now"
+                    >
+                      {member.status === "available"
+                        ? "When an opening matches one of your three skills, you join its line automatically."
+                        : "You are not available, so you are not in any lines. Switch to available above when you are ready."}
+                    </EmptyPanel>
+                  ) : (
+                    <ul className="flex flex-col divide-y divide-line">
+                      {lines}
+                    </ul>
+                  )}
+                  <p className="mt-5 text-sm text-mute">
+                    Places are set by skill match, then city, then who has
+                    waited longest. In a rotation role, whoever has waited
+                    longest goes first, so everyone gets a turn. Nobody can be
+                    moved ahead by hand, and your plan never changes your place.
+                  </p>
+                </Panel>
+                {apply}
+                {unlock?.(setTab)}
+              </div>
+              <aside
+                aria-label="Your profile at a glance"
+                className="flex flex-col gap-4 lg:sticky lg:top-24"
+              >
+                <ProfileCard member={member} onEdit={() => setTab("profile")} />
+                {card}
+                <HowTheLineWorks />
+              </aside>
             </div>
           </div>
         )}
@@ -379,14 +596,36 @@ function initials(name: string) {
     .toUpperCase();
 }
 
-function ProfileCard({ member, onEdit }: { member: MemberLike; onEdit: () => void }) {
+function ProfileCard({
+  member,
+  onEdit,
+}: {
+  member: MemberLike;
+  onEdit: () => void;
+}) {
   const plan = getMembership(member.plan);
   return (
     <div className="overflow-hidden rounded-[1rem] border border-line bg-paper">
       <div className="on-ink relative bg-ink px-6 pt-6 pb-14 text-paper">
         <p className="text-sm text-white/75">{plan.name} member</p>
-        <p className="mt-0.5 font-display text-xl font-bold tracking-[-0.03em]">{member.name}</p>
-        {member.headline && <p className="mt-1 text-sm text-white/80">{member.headline}</p>}
+        <p className="mt-0.5 flex items-center gap-1.5 font-display text-xl font-bold tracking-[-0.03em]">
+          {member.name}
+          {member.agreement && member.phoneVerifiedAt && (
+            <BadgeCheck
+              role="img"
+              aria-label="Verified member"
+              className="size-5 shrink-0 text-[#8fe0b0]"
+            />
+          )}
+        </p>
+        {member.agreement && (
+          <p className="mt-1 text-xs text-white/75">
+            Agreement signed {shortDate(member.agreement.signedAt, true)}
+          </p>
+        )}
+        {member.headline && (
+          <p className="mt-1 text-sm text-white/80">{member.headline}</p>
+        )}
       </div>
       <div className="relative px-6 pb-6">
         <span className="absolute -top-9 right-6 grid size-[4.5rem] place-items-center rounded-full border-4 border-paper bg-accent font-display text-2xl font-bold text-fg">
@@ -535,7 +774,11 @@ function AvailabilitySwitch({
     return (
       <>
         <span className="inline-flex items-center gap-2 rounded-full bg-white/15 px-3 py-1.5 text-sm font-medium">
-          {status === "placed" ? <Briefcase aria-hidden className="size-4" /> : <PartyPopper aria-hidden className="size-4" />}
+          {status === "placed" ? (
+            <Briefcase aria-hidden className="size-4" />
+          ) : (
+            <PartyPopper aria-hidden className="size-4" />
+          )}
           {status === "placed" ? "On a placement" : "Hired permanently"}
           {onReturn && (
             <button type="button" onClick={comeBack} className="ml-1 underline underline-offset-4 hover:text-white">
@@ -587,7 +830,15 @@ function AvailabilitySwitch({
   );
 }
 
-function OfferCard({ opening, member, state }: { opening: Opening; member: Member; state: PlatformState }) {
+function OfferCard({
+  opening,
+  member,
+  state,
+}: {
+  opening: Opening;
+  member: Member;
+  state: PlatformState;
+}) {
   const entry = opening.queue.find((e) => e.memberId === member.id)!;
   return (
     <OfferCardView
@@ -667,12 +918,20 @@ function OfferCardView({
           <Clock aria-hidden className="size-4 text-accent-deep" />
           Answer {respondBy ? timeLeft(respondBy) : "soon"}
         </p>
-        {tier !== undefined && TIER_LABELS[tier] && <Chip tone="ink">Matched on your {TIER_LABELS[tier].toLowerCase()}</Chip>}
+        {tier !== undefined && TIER_LABELS[tier] && (
+          <Chip tone="ink">
+            Matched on your {TIER_LABELS[tier].toLowerCase()}
+          </Chip>
+        )}
       </div>
       <div className="p-5 sm:p-6">
         <div className="flex items-start gap-4">
           <span className="grid size-12 shrink-0 place-items-center rounded-xl bg-ink text-paper">
-            {field ? <CategoryIcon category={field} className="size-5" /> : <Briefcase aria-hidden className="size-5" />}
+            {field ? (
+              <CategoryIcon category={field} className="size-5" />
+            ) : (
+              <Briefcase aria-hidden className="size-5" />
+            )}
           </span>
           <div className="min-w-0">
             <h3 className="font-display text-2xl leading-tight font-bold tracking-[-0.03em]">{title}</h3>
@@ -685,11 +944,14 @@ function OfferCardView({
           <Fact icon={MapPin} label="Where" value={where} />
           <Fact icon={Sparkles} label="Pay" value={pay} />
         </dl>
-        {summary && <p className="mt-5 leading-relaxed text-ink-soft">{summary}</p>}
+        {summary && (
+          <p className="mt-5 leading-relaxed text-ink-soft">{summary}</p>
+        )}
         {coverReason && (
           <p className="mt-3 text-sm text-ink-soft">
-            <strong className="font-medium text-fg">Cover for:</strong> {coverReason.toLowerCase()}. The
-            regular person keeps their job and returns when this ends.
+            <strong className="font-medium text-fg">Cover for:</strong>{" "}
+            {coverReason.toLowerCase()}. The regular person keeps their job and
+            returns when this ends.
           </p>
         )}
         {requiredCredentials.length > 0 && (
@@ -748,7 +1010,15 @@ function OfferCardView({
   );
 }
 
-function Fact({ icon: Icon, label, value }: { icon: typeof Clock; label: string; value: string }) {
+function Fact({
+  icon: Icon,
+  label,
+  value,
+}: {
+  icon: typeof Clock;
+  label: string;
+  value: string;
+}) {
   return (
     <div className="rounded-xl bg-surface px-3.5 py-3">
       <dt className="flex items-center gap-1.5 text-xs text-mute">
@@ -760,7 +1030,17 @@ function Fact({ icon: Icon, label, value }: { icon: typeof Clock; label: string;
   );
 }
 
-function LineRow({ opening, place, member, state }: { opening: Opening; place: number; member: Member; state: PlatformState }) {
+function LineRow({
+  opening,
+  place,
+  member,
+  state,
+}: {
+  opening: Opening;
+  place: number;
+  member: Member;
+  state: PlatformState;
+}) {
   const tier = matchTier(member, opening) ?? 0;
   return (
     <LineRowView
@@ -778,7 +1058,17 @@ function LineRow({ opening, place, member, state }: { opening: Opening; place: n
   );
 }
 
-function LineRowView({ place, title, meta, chips }: { place: number; title: string; meta: string; chips?: ReactNode }) {
+function LineRowView({
+  place,
+  title,
+  meta,
+  chips,
+}: {
+  place: number;
+  title: string;
+  meta: string;
+  chips?: ReactNode;
+}) {
   const ahead = place - 1;
   return (
     <li className="flex flex-wrap items-center gap-4 py-4 first:pt-0 last:pb-0">
@@ -871,7 +1161,12 @@ function ProfileEditor({
     <form noValidate onSubmit={save} className="flex flex-col gap-4">
       <Panel>
         <PanelTitle>About you</PanelTitle>
-        <BasicsSection {...props} lockEmail={api} phoneRequired={api} />
+        <BasicsSection
+          {...props}
+          lockEmail={api}
+          phoneRequired={api}
+          phoneHint="A new number has to be confirmed by text before your next offer. Companies see it only after you say yes."
+        />
       </Panel>
       <Panel>
         <PanelTitle>Your three skills</PanelTitle>
@@ -901,7 +1196,10 @@ function ProfileEditor({
 function Record({ member }: { member: MemberLike }) {
   const months = member.placements.reduce((sum, p) => {
     if (!p.end) return sum;
-    return sum + Math.max(0, (Date.parse(p.end) - Date.parse(p.start)) / (30 * 86_400_000));
+    return (
+      sum +
+      Math.max(0, (Date.parse(p.end) - Date.parse(p.start)) / (30 * 86_400_000))
+    );
   }, 0);
   return (
     <div className="flex flex-col gap-6">
@@ -923,11 +1221,22 @@ function Record({ member }: { member: MemberLike }) {
                 <span aria-hidden className="absolute top-1.5 -left-[31px] size-3 rounded-full border-2 border-paper bg-ink ring-2 ring-line" />
                 <p className="font-medium text-fg">{p.title}</p>
                 <p className="text-sm text-ink-soft">
-                  {p.employer} · {p.start === p.end ? shortDate(p.start, true) : `${shortDate(p.start, true)} to ${p.end ? shortDate(p.end, true) : "now"}`}
+                  {p.employer} ·{" "}
+                  {p.start === p.end
+                    ? shortDate(p.start, true)
+                    : `${shortDate(p.start, true)} to ${p.end ? shortDate(p.end, true) : "now"}`}
                 </p>
                 <p className="mt-1.5">
-                  {p.hired && <Chip tone="ink" className="mr-1.5">Hired permanently</Chip>}
-                  {p.reference ? <Chip tone="success">Reference given</Chip> : <Chip>Reference pending</Chip>}
+                  {p.hired && (
+                    <Chip tone="ink" className="mr-1.5">
+                      Hired permanently
+                    </Chip>
+                  )}
+                  {p.reference ? (
+                    <Chip tone="success">Reference given</Chip>
+                  ) : (
+                    <Chip>Reference pending</Chip>
+                  )}
                 </p>
               </li>
             ))}
@@ -1069,7 +1378,11 @@ function BuyoutCard({
           {employer} wants to hire you permanently
         </h3>
         <p className="mt-1 text-ink-soft">As {role}</p>
-        {message && <p className="mt-4 rounded-xl bg-surface px-4 py-3 text-fg">&ldquo;{message}&rdquo;</p>}
+        {message && (
+          <p className="mt-4 rounded-xl bg-surface px-4 py-3 text-fg">
+            &ldquo;{message}&rdquo;
+          </p>
+        )}
         <div className="mt-5 flex flex-wrap items-center gap-4 rounded-xl border border-line p-4">
           <span className="font-display text-3xl font-bold tracking-[-0.04em] text-ink tabular-nums">{amount}</span>
           <span className="max-w-sm text-sm text-ink-soft">
@@ -1108,10 +1421,12 @@ const REQUIRED = " (required)";
  * fills in the field, workplace and summary when it is there.
  */
 function RemoteMemberDashboard() {
+  const [later, setLater] = useFinishLater();
   const mine = useMyMember();
   const offers = useMyOffers();
   const buyouts = useMyBuyouts();
   const jobs = useJobs();
+  const roles = useRolesToApply();
   const failed = mine.error ?? offers.error ?? buyouts.error;
 
   if (!mine.data) {
@@ -1124,7 +1439,12 @@ function RemoteMemberDashboard() {
     );
   }
 
-  const { member, lines } = mine.data;
+  const { member, lines, stints = [] } = mine.data;
+  const finished = finishedJoining(member);
+  if (!finished && !later)
+    return (
+      <RemoteFinishJoining member={member} onLater={() => setLater(true)} />
+    );
   const myOffers = offers.data ?? [];
   const allBuyouts = buyouts.data ?? [];
   const jobById = new Map((jobs.data ?? []).map((j) => [j.id, j]));
@@ -1195,6 +1515,15 @@ function RemoteMemberDashboard() {
         offerCount={myOffers.length}
         lineCount={inLine.length}
         focus={focus}
+        onFinish={finished ? undefined : () => setLater(false)}
+        card={
+          finished && (
+            <RemoteMemberCardPanel
+              agreement={member.agreement!}
+              phoneVerifiedAt={member.phoneVerifiedAt!}
+            />
+          )
+        }
         availability={
           <AvailabilitySwitch
             status={member.status}
@@ -1249,13 +1578,41 @@ function RemoteMemberDashboard() {
                 job && (
                   <>
                     {tier !== undefined && <Chip>{TIER_LABELS[tier]}</Chip>}
-                    {job.salary && <Chip>{formatPay(payFromApi({ amount: job.salary.minCents, period: job.salary.period }))}</Chip>}
+                    {job.salary && (
+                      <Chip>
+                        {formatPay(
+                          payFromApi({
+                            amount: job.salary.minCents,
+                            period: job.salary.period,
+                          }),
+                        )}
+                      </Chip>
+                    )}
                   </>
                 )
               }
             />
           );
         })}
+        rotation={
+          <RotationBanner
+            stints={stints}
+            turns={lines.flatMap((l) =>
+              l.turn ? [{ openingId: l.openingId, title: l.title, employer: l.employer, ...l.turn, offered: l.state === "offered" }] : [],
+            )}
+            today={businessDay(new Date())}
+          />
+        }
+        apply={
+          <ApplyPanel
+            roles={(roles.data ?? []).map((r) => ({
+              ...r,
+              opening: { ...r.opening, pay: payFromApi(r.opening.pay) },
+            }))}
+            onApply={(id) => attempt(() => applyToRole(id))}
+            onWithdraw={(id) => attempt(() => withdrawApplication(id))}
+          />
+        }
         profile={<ProfileEditor member={member} onSave={saveProfile} api />}
         membership={<Membership member={member} onSave={(plan) => updateMember({ plan })} />}
       />
@@ -1265,4 +1622,14 @@ function RemoteMemberDashboard() {
 
 function errorText(e: unknown) {
   return e instanceof Error && e.message ? e.message : "Something went wrong. Please try again.";
+}
+
+/** Runs an API action for a button: null when it worked, else the message to show. */
+async function attempt(action: () => Promise<unknown>) {
+  try {
+    await action();
+    return null;
+  } catch (e) {
+    return errorText(e);
+  }
 }

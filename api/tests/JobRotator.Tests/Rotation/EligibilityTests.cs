@@ -16,6 +16,15 @@ public class EligibilityTests
         Fixtures.Member(m => m with { Credentials = [Fixtures.Credential(name, expires)] });
 
     [Fact]
+    public void Nobody_is_eligible_before_signing_and_confirming_their_phone()
+    {
+        var opening = Fixtures.Opening();
+        Assert.True(Eligibility.IsEligible(Fixtures.Member(), opening));
+        Assert.False(Eligibility.IsEligible(Fixtures.Member(m => m with { Agreement = null }), opening));
+        Assert.False(Eligibility.IsEligible(Fixtures.Member(m => m with { PhoneVerifiedAt = null }), opening));
+    }
+
+    [Fact]
     public void Tiers_follow_skill_order()
     {
         var member = Fixtures.Member(m => m with

@@ -19,6 +19,7 @@ public class JsonShapeTests
         Assert.Equal("\"placement\"", Ser(PayPeriod.Placement));
         Assert.Equal("\"either\"", Ser(Hours.Either));
         Assert.Equal("\"seed\"", Ser(Origin.Seed));
+        Assert.Equal("\"skipped\"", Ser(QueueState.Skipped));
         Assert.Equal(Group.FairChance, JsonSerializer.Deserialize<Group>("\"fair-chance\"", Json.Options));
     }
 
@@ -48,7 +49,8 @@ public class JsonShapeTests
                 new DateOnly(2027, 1, 31), true, new ProofMeta("p.pdf", 1234, "application/pdf", DateTimeOffset.Parse("2026-01-02T03:04:05Z")))],
             [WorkKind.Cover], Hours.Either, new DateOnly(2026, 12, 20), [Group.Student], "A friend",
             MembershipId.Standard, MemberStatus.Available, DateTimeOffset.Parse("2026-01-01T00:00:00Z"), null,
-            [new Placement(Guid.NewGuid(), Guid.NewGuid(), "Cook", "Cafe", new DateOnly(2026, 2, 1), null, false, false)]);
+            [new Placement(Guid.NewGuid(), Guid.NewGuid(), "Cook", "Cafe", new DateOnly(2026, 2, 1), null, false, false)],
+            new SignedAgreement(1, "Ada Lovelace", DateTimeOffset.Parse("2026-01-01T00:05:00Z")), null);
 
         var json = Ser(member);
 
@@ -59,16 +61,18 @@ public class JsonShapeTests
         Assert.Contains("\"expires\":\"2027-01-31\"", json);
         Assert.Contains("\"uploadedAt\":\"2026-01-02T03:04:05+00:00\"", json);
         Assert.Contains("\"hours\":\"either\"", json);
+        Assert.Contains("\"agreement\":{\"version\":1,\"signedName\":\"Ada Lovelace\",\"signedAt\":\"2026-01-01T00:05:00+00:00\"}", json);
+        Assert.Contains("\"phoneVerifiedAt\":null", json);
         Assert.Equal(json, Ser(JsonSerializer.Deserialize<Member>(json, Json.Options)));
     }
 
     [Fact]
     public void Employer_facing_line_entry_has_no_member_identity()
     {
-        var json = Ser(new LineEntry("Ada", [new Skill(Category.Tech, "Dev", 2)], 0, true, QueueState.Offered, null, null));
+        var json = Ser(new LineEntry("Ada", [new Skill(Category.Tech, "Dev", 2)], 0, true, QueueState.Offered, null, null, null, null));
 
         Assert.Equal(
-            ["firstName", "skills", "tier", "sameCity", "state", "offeredAt", "respondBy"],
+            ["firstName", "skills", "tier", "sameCity", "state", "offeredAt", "respondBy", "stintStart", "stintEnd"],
             JsonDocument.Parse(json).RootElement.EnumerateObject().Select(p => p.Name));
     }
 }

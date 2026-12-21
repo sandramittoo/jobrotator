@@ -34,10 +34,51 @@ public class MemberEntity
     public DateTimeOffset Joined { get; set; }
     public DateTimeOffset? LastPlaced { get; set; }
 
+    /// <summary>The agreement version signed, the name typed as the signature, and when. All null until the member signs.</summary>
+    public int? AgreementVersion { get; set; }
+    public string? AgreementName { get; set; }
+    public DateTimeOffset? AgreementSignedAt { get; set; }
+    /// <summary>Where the signature came from, kept as evidence for staff. Never sent to the site.</summary>
+    public string? AgreementIp { get; set; }
+    public string? AgreementUserAgent { get; set; }
+
+    /// <summary>The number Clerk confirmed by text message, in E.164. Unique, so one person cannot hold two accounts.</summary>
+    public string? PhoneE164 { get; set; }
+    public DateTimeOffset? PhoneVerifiedAt { get; set; }
+
+    /// <summary>The random code in the member's QR card link. Unique; the member can swap it for a new one.</summary>
+    public string? CardToken { get; set; }
+
     public List<MemberSkillEntity> Skills { get; set; } = [];
     public List<CredentialEntity> Credentials { get; set; } = [];
     public List<PlacementEntity> Placements { get; set; } = [];
     public List<QueueEntryEntity> QueueEntries { get; set; } = [];
+}
+
+/// <summary>One published version of the member agreement. Rows are only ever added, so a signature always points at the text that was signed.</summary>
+public class AgreementEntity
+{
+    public int Version { get; set; }
+    public string Title { get; set; } = "";
+    public string Body { get; set; } = "";
+    public DateTimeOffset PublishedAt { get; set; }
+    /// <summary>The Clerk id of the admin who published it; empty for the sample the first migration adds.</summary>
+    public string PublishedBy { get; set; } = "";
+}
+
+/// <summary>
+/// Every signature a member has given, kept for good. The member row holds only the one that counts now, which
+/// staff clear when they publish a version everyone has to sign again; this table is the lasting record.
+/// </summary>
+public class AgreementSignatureEntity
+{
+    public Guid Id { get; set; }
+    public Guid MemberId { get; set; }
+    public int Version { get; set; }
+    public string SignedName { get; set; } = "";
+    public DateTimeOffset SignedAt { get; set; }
+    public string? Ip { get; set; }
+    public string? UserAgent { get; set; }
 }
 
 public class MemberSkillEntity
@@ -113,8 +154,41 @@ public class OpeningEntity
     public DateTimeOffset Posted { get; set; }
     public Origin Origin { get; set; }
     public DateTimeOffset? FeaturedUntil { get; set; }
+    /// <summary>Both set for a rotation role, both null for a one-off line.</summary>
+    public int? GroupSize { get; set; }
+    public int? StintWeeks { get; set; }
+    public string? Niche { get; set; }
+    public bool OpenToAnyone { get; set; }
 
     public List<QueueEntryEntity> QueueEntries { get; set; } = [];
+    public List<RoleApplicationEntity> Applications { get; set; } = [];
+}
+
+/// <summary>A member's request to join one role's line (see <see cref="JobRotator.Api.Domain.Application"/>).</summary>
+public class RoleApplicationEntity
+{
+    public Guid OpeningId { get; set; }
+    public Guid MemberId { get; set; }
+    public DateTimeOffset AppliedAt { get; set; }
+}
+
+/// <summary>A company passing on the next person in a line, with its reason. Admins read these to spot unfair patterns.</summary>
+public class PassEntity
+{
+    public Guid Id { get; set; }
+    public Guid OpeningId { get; set; }
+    public Guid EmployerId { get; set; }
+    public Guid MemberId { get; set; }
+    public string Reason { get; set; } = "";
+    public DateTimeOffset At { get; set; }
+}
+
+/// <summary>A niche an admin added to a field, on top of the fixed list in <see cref="JobRotator.Api.Rotation.Niches"/>.</summary>
+public class NicheEntity
+{
+    public Category Field { get; set; }
+    public string Name { get; set; } = "";
+    public DateTimeOffset CreatedAt { get; set; }
 }
 
 public class QueueEntryEntity
@@ -128,6 +202,10 @@ public class QueueEntryEntity
     public DateTimeOffset? RespondBy { get; set; }
     public DateTimeOffset? RespondedAt { get; set; }
     public DateTimeOffset? RemindedAt { get; set; }
+    public DateOnly? StintStart { get; set; }
+    public DateOnly? StintEnd { get; set; }
+    /// <summary>When the "your stint starts soon" email was claimed, so it goes out once.</summary>
+    public DateTimeOffset? StintRemindedAt { get; set; }
     /// <summary>Order in the line, 0 first.</summary>
     public int Position { get; set; }
 }

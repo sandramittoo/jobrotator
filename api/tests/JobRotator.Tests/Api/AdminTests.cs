@@ -52,13 +52,16 @@ public class AdminTests(ApiFactory factory, PostgresFixture postgres) : IClassFi
         await db.SaveChangesAsync(Ct);
     }
 
-    private async Task JoinAs(string clerkId, string name, string email, string skill = "Line cook")
+    /// <summary>Joins through the API and finishes joining: Clerk vouches for the email and phone, and the agreement is signed.</summary>
+    private async Task JoinAs(string clerkId, string name, string email, string skill = "Line cook", string? phone = null)
     {
+        phone ??= TestJoining.NextPhone();
+        factory.Clerk.Vouch(clerkId, email, phone);
         var res = await As(clerkId).PostAsJsonAsync("/v1/members", new
         {
             name,
             email,
-            phone = "416-555-0100",
+            phone,
             location = "Toronto",
             anyLocation = false,
             headline = skill,
@@ -72,6 +75,7 @@ public class AdminTests(ApiFactory factory, PostgresFixture postgres) : IClassFi
             plan = "standard",
         }, Ct);
         Assert.Equal(HttpStatusCode.Created, res.StatusCode);
+        await As(clerkId).SignAgreementAsync(name, Ct);
     }
 
     private async Task<Guid> MemberIdAsync(string email) =>
@@ -142,7 +146,9 @@ public class AdminTests(ApiFactory factory, PostgresFixture postgres) : IClassFi
         return id;
     }
 
-    private Task<List<AuditLogEntity>> AuditRows() => InDb(db => db.AuditLog.AsNoTracking().OrderBy(a => a.At).ToListAsync(Ct));
+    /// <summary>What was logged, less the signatures <see cref="JoinAs"/> leaves while setting members up (TrustTests covers those).</summary>
+    private Task<List<AuditLogEntity>> AuditRows() => InDb(db => db.AuditLog.AsNoTracking()
+        .Where(a => a.Action != "member.agreement.signed").OrderBy(a => a.At).ToListAsync(Ct));
 
     private async Task<QueueState> StateOf(Guid openingId, string email) =>
         await InDb(db => db.QueueEntries.AsNoTracking()
@@ -195,6 +201,12 @@ public class AdminTests(ApiFactory factory, PostgresFixture postgres) : IClassFi
             foreach (var (id, name) in new[] { (first, "Ana Maria Lopez"), (second, "Ben Cole") })
                 db.Members.Add(new MemberEntity
                 {
+                    // Finished joining: signed, with a confirmed number of their own.
+                    AgreementVersion = SampleAgreement.Version,
+                    AgreementName = "Test Member",
+                    AgreementSignedAt = Fixtures.Now,
+                    PhoneE164 = TestJoining.NextE164(),
+                    PhoneVerifiedAt = Fixtures.Now,
                     Id = id,
                     Name = name,
                     Email = $"{id:N}@example.test",
@@ -436,7 +448,7 @@ public class AdminTests(ApiFactory factory, PostgresFixture postgres) : IClassFi
     public async Task Search_finds_by_skill_title()
     {
         await JoinAs("user_ada", "Ada Member", "ada@example.test", skill: "Line cook");
-        await JoinAs("user_bob", "Bob Member", "bob@example.test", skill: "Pastry chef");
+        await JoinAs("user_bob", "Bob Member", "bob@example.test", skill: "Pastry chef", phone: "416-555-0100");
 
         var res = await As(Admin).GetAsync("/v1/admin/members?q=PASTRY", Ct);
 
@@ -638,6 +650,52 @@ public class AdminTests(ApiFactory factory, PostgresFixture postgres) : IClassFi
         Assert.Contains(("user_sandra", Role.Admin), factory.Clerk.Roles);
         Assert.Equal(HttpStatusCode.OK, (await As("user_sandra").GetAsync("/v1/admin/overview", Ct)).StatusCode);
         Assert.Contains(await AuditRows(), r => r is { ActorClerkId: Admin, Action: "admin.grant", Target: "user_sandra" });
+    }
+
+    [Fact]
+    public async Task Admins_are_listed_and_one_can_be_removed_at_once()
+    {
+        await factory.SeedAccountAsync("user_old_admin", Role.Admin);
+        factory.Clerk.Contacts["user_old_admin"] = new ClerkContact("old@example.test", []);
+
+        var list = await Body(await As(Admin).GetAsync("/v1/admin/admins", Ct));
+        var admins = list.GetProperty("admins").EnumerateArray().ToList();
+        Assert.Equal(2, admins.Count);
+        Assert.Contains(admins, a => a.GetProperty("email").GetString() == "old@example.test" && !a.GetProperty("you").GetBoolean());
+        Assert.Contains(admins, a => a.GetProperty("clerkId").GetString() == Admin && a.GetProperty("you").GetBoolean());
+        Assert.Equal(HttpStatusCode.OK, (await As("user_old_admin").GetAsync("/v1/admin/overview", Ct)).StatusCode);
+
+        var res = await As(Admin).DeleteAsync("/v1/admin/admins/user_old_admin", Ct);
+
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        // Gone on the very next request, whatever their token or Clerk's label says.
+        Assert.Equal(HttpStatusCode.Forbidden, (await As("user_old_admin").GetAsync("/v1/admin/overview", Ct)).StatusCode);
+        Assert.Equal(["user_old_admin"], factory.Clerk.Cleared);
+        Assert.Contains(await AuditRows(), r => r is { ActorClerkId: Admin, Action: "admin.revoke", Target: "user_old_admin" });
+    }
+
+    [Fact]
+    public async Task Nobody_removes_their_own_admin_access_and_only_admins_can_be_removed()
+    {
+        await factory.SeedAccountAsync("user_ada", Role.Member);
+
+        Assert.Equal(HttpStatusCode.Conflict, (await As(Admin).DeleteAsync($"/v1/admin/admins/{Admin}", Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await As(Admin).DeleteAsync("/v1/admin/admins/user_ada", Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await As(Admin).DeleteAsync("/v1/admin/admins/user_nobody", Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await As("user_ada").DeleteAsync($"/v1/admin/admins/{Admin}", Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await As(Admin).GetAsync("/v1/admin/overview", Ct)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Removing_an_admin_while_clerk_is_down_still_takes_access_away()
+    {
+        await factory.SeedAccountAsync("user_old_admin", Role.Admin);
+        factory.Clerk.Down = true;
+
+        Assert.Equal(HttpStatusCode.OK, (await As(Admin).DeleteAsync("/v1/admin/admins/user_old_admin", Ct)).StatusCode);
+
+        factory.Clerk.Down = false;
+        Assert.Equal(HttpStatusCode.Forbidden, (await As("user_old_admin").GetAsync("/v1/admin/overview", Ct)).StatusCode);
     }
 
     [Fact]

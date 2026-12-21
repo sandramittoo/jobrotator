@@ -35,7 +35,23 @@ public class FormsTests(ApiFactory factory, PostgresFixture postgres) : IClassFi
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private static readonly byte[] Pdf = [.. "%PDF-1.7\n"u8, .. new byte[200]];
-    private static readonly byte[] Docx = [0x50, 0x4B, 0x03, 0x04, .. new byte[200]];
+    private static readonly byte[] Docx = Zip(("[Content_Types].xml", WordTypes), ("word/document.xml", "<w:document/>"));
+
+    private const string WordTypes =
+        "<Types><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/></Types>";
+
+    /// <summary>A zip with these parts, the way Word writes a document.</summary>
+    private static byte[] Zip(params (string Name, string Text)[] parts)
+    {
+        using var buffer = new MemoryStream();
+        using (var zip = new System.IO.Compression.ZipArchive(buffer, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: true))
+            foreach (var (name, text) in parts)
+            {
+                using var w = new StreamWriter(zip.CreateEntry(name).Open());
+                w.Write(text);
+            }
+        return buffer.ToArray();
+    }
     private static readonly byte[] Exe = [.. "MZ"u8, 0x90, 0x00, .. new byte[200]];
 
     private static async Task<JsonElement> Body(HttpResponseMessage res) =>
@@ -326,11 +342,53 @@ public class FormsTests(ApiFactory factory, PostgresFixture postgres) : IClassFi
         var mail = Assert.Single(factory.Mailer.Sent);
         Assert.Equal("Application: Line cook cover from Ada Member", mail.Subject);
         Assert.Contains("Role: Line cook cover, Lumen Kitchens (Toronto)", mail.Text);
-        Assert.Contains("CV: Attached: cv.pdf", mail.Text);
+        Assert.Contains("CV: Attached: cv-ada-member.pdf (uploaded as \"cv.pdf\")", mail.Text);
         var attachment = Assert.Single(mail.Attachments);
-        Assert.Equal("cv.pdf", attachment.FileName);
+        Assert.Equal("cv-ada-member.pdf", attachment.FileName);
         Assert.Equal(Pdf, attachment.Content);
     }
+
+    [Fact]
+    public async Task The_attachment_is_named_from_its_bytes_not_by_the_uploader()
+    {
+        var res = await factory.CreateClient().PostAsync("/v1/applications", ApplyForm(await SeedJobAsync(), Pdf, "invoice.pdf.exe"), Ct);
+
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        var mail = Assert.Single(factory.Mailer.Sent);
+        Assert.Equal("cv-ada-member.pdf", Assert.Single(mail.Attachments).FileName);
+    }
+
+    [Theory]
+    [InlineData("macros")]
+    [InlineData("docm")]
+    [InlineData("activex")]
+    [InlineData("not-word")]
+    [InlineData("broken")]
+    public async Task A_zip_that_is_not_a_plain_word_document_is_refused(string kind)
+    {
+        byte[] file = kind switch
+        {
+            "macros" => Zip(("[Content_Types].xml", WordTypes), ("word/document.xml", "<w:document/>"), ("word/vbaProject.bin", "x")),
+            "docm" => Zip(("[Content_Types].xml", WordTypes.Replace("document.main+xml", "document.macroEnabled.main+xml")), ("word/document.xml", "<w:document/>")),
+            "activex" => Zip(("[Content_Types].xml", WordTypes), ("word/document.xml", "<w:document/>"), ("word/activeX/activeX1.xml", "<ax/>")),
+            "not-word" => Zip(("payload.exe", "MZ")),
+            _ => [0x50, 0x4B, 0x03, 0x04, .. new byte[200]],
+        };
+
+        var res = await factory.CreateClient().PostAsync("/v1/applications", ApplyForm(await SeedJobAsync(), file, "resume.docx"), Ct);
+
+        Assert.Equal((HttpStatusCode)422, res.StatusCode);
+        Assert.Empty(await Applications());
+        Assert.Empty(factory.Mailer.Sent);
+    }
+
+    [Theory]
+    [InlineData("Ada Lovelace", "application/pdf", "cv-ada-lovelace.pdf")]
+    [InlineData("  José  Ñúñez-Smith ", "application/pdf", "cv-jose-nunez-smith.pdf")]
+    [InlineData("../../etc", FileSniffer.Docx, "cv-etc.docx")]
+    [InlineData("李", "application/pdf", "cv.pdf")]
+    public void Attachment_names_are_plain(string applicant, string type, string expected) =>
+        Assert.Equal(expected, JobRotator.Api.Endpoints.FormsEndpoints.AttachmentName(applicant, type));
 
     [Fact]
     public async Task Application_accepts_a_docx_by_its_bytes_whatever_it_is_called()

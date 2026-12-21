@@ -6,7 +6,7 @@
 import { advance, buildQueue, respond } from "./rotation";
 import type { Credential, Employer, Member, Opening, PlatformState, Skill } from "./types";
 
-export const STATE_VERSION = 5;
+export const STATE_VERSION = 7;
 /** Every sample account uses this password in the demo. */
 export const DEMO_PASSWORD = "demo1234";
 export const ADMIN_EMAIL = "admin@jobrotator.demo";
@@ -45,9 +45,13 @@ export function seedState(now = new Date()): PlatformState {
     };
   };
 
+  let phones = 0;
   const member = (m: Partial<Member> & Pick<Member, "id" | "name" | "location" | "skills">): Member => ({
     email: `${m.name.split(" ")[0].toLowerCase()}@example.com`,
-    phone: "",
+    // Sample members have finished joining: signed, with a confirmed number of their own.
+    phone: `416-555-${String(100 + phones++).padStart(4, "0")}`,
+    agreement: { version: 1, signedName: m.name, signedAt: m.joined ?? stamp(-120) },
+    phoneVerifiedAt: m.joined ?? stamp(-120),
     anyLocation: false,
     credentials: [],
     headline: m.skills[0].title,
@@ -251,6 +255,22 @@ export function seedState(now = new Date()): PlatformState {
       start: date(4),
       end: date(60),
       summary: "Help prepare and serve weekday lunches for neighbours in need. Unpaid, with a reference after 20 hours.",
+    }),
+    // A rotation role: entry-level work open to anyone, in two-week stints for a group of six.
+    opening({
+      id: "o-pantry-rotation",
+      employerId: "e-eastside",
+      title: "Pantry and stockroom associate",
+      field: "Customer Service",
+      kind: "temporary",
+      location: "Toronto",
+      start: date(5),
+      end: date(180),
+      pay: { amount: 18.5, period: "hour" },
+      summary: "Receive deliveries, stock shelves and pack food boxes. Two-week paid stints; everyone in the group gets a turn.",
+      requirements: ["Able to lift 20 kg"],
+      rotation: { groupSize: 6, stintWeeks: 2 },
+      openToAnyone: true,
     }),
   ];
 

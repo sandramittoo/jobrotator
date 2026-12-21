@@ -1,0 +1,225 @@
+using JobRotator.Api.Domain;
+using JobRotator.Api.Rotation;
+using JobRotator.Tests.Infrastructure;
+using Xunit;
+
+namespace JobRotator.Tests.Rotation;
+
+/// <summary>Niches, applying and rotation roles: the rules in docs/superpowers/specs/2026-12-19-rotation-groups-design.md.</summary>
+public class RotationGroupTests
+{
+    private static readonly DateTimeOffset Now = Fixtures.Now;
+    private static readonly DateOnly Today = Fixtures.Today;
+
+    private static Member Person(int n, Func<Member, Member>? with = null)
+    {
+        var member = Fixtures.Member(m => m with { Id = Fixtures.Id(n), Joined = Now.AddDays(-100 + n) });
+        return with?.Invoke(member) ?? member;
+    }
+
+    /// <summary>A rotation role of 2-week stints for a group of 5, starting in a week and running for a year.</summary>
+    private static Opening Rotation(Func<Opening, Opening>? with = null)
+    {
+        var opening = Fixtures.Opening(o => o with
+        {
+            Kind = WorkKind.Temporary,
+            CoverReason = null,
+            End = Today.AddDays(365),
+            Rotation = new RotationPlan(5, 2),
+        });
+        return with?.Invoke(opening) ?? opening;
+    }
+
+    private static Member Temp(int n, Func<Member, Member>? with = null) =>
+        Person(n, m => (with?.Invoke(m) ?? m) with { Kinds = [WorkKind.Temporary] });
+
+    private static Opening Run(Opening opening, IReadOnlyList<Member> members, DateTimeOffset now)
+    {
+        var round = Queue.EndStints(opening, now);
+        return Queue.Advance(round with { Queue = Queue.Build(round, members) }, now);
+    }
+
+    [Theory]
+    [InlineData("Pastry chef", "Pastry", true)]
+    [InlineData("Line Cook", "Line cook", true)]
+    [InlineData("Cook", "Line cook", true)]
+    [InlineData("Dishwasher", "Pastry", false)]
+    [InlineData("IT", "IT support", false)]
+    public void Niches_match_loosely_so_old_free_text_titles_still_count(string title, string niche, bool matches) =>
+        Assert.Equal(matches, Niches.Matches(title, niche));
+
+    [Fact]
+    public void A_role_with_a_niche_only_matches_that_niche_and_open_to_anyone_matches_everyone()
+    {
+        var cook = Fixtures.Member();
+        var tech = Fixtures.Member(m => m with { Skills = [new Skill(Category.Tech, "Help desk", 2)] });
+
+        Assert.Equal(0, Eligibility.MatchTier(cook, Fixtures.Opening(o => o with { Niche = "Line cook" })));
+        Assert.Null(Eligibility.MatchTier(cook, Fixtures.Opening(o => o with { Niche = "Pastry" })));
+        Assert.Equal(0, Eligibility.MatchTier(tech, Fixtures.Opening(o => o with { OpenToAnyone = true })));
+        Assert.True(Eligibility.IsEligible(tech, Fixtures.Opening(o => o with { OpenToAnyone = true })));
+    }
+
+    [Fact]
+    public void Applying_opens_a_role_outside_the_niche_but_not_its_hard_requirements()
+    {
+        var cook = Fixtures.Member(m => m with { Kinds = [WorkKind.Temporary] });
+        var pastry = Fixtures.Opening(o => o with { Niche = "Pastry" });
+
+        Assert.False(Eligibility.IsEligible(cook, pastry));
+        Assert.True(Eligibility.CanApply(cook, pastry));
+        // Applying also stands in for the kinds of work they chose (cover here).
+        Assert.True(Eligibility.IsEligible(cook, pastry with { Applicants = [new Application(cook.Id, Now)] }));
+        Assert.False(Eligibility.CanApply(cook, pastry with { Applicants = [new Application(cook.Id, Now)] }));
+
+        var farAway = cook with { Location = Location.Ottawa };
+        Assert.False(Eligibility.CanApply(farAway, pastry));
+        var certified = pastry with { RequiredCredentials = ["Food handler"] };
+        Assert.False(Eligibility.CanApply(cook, certified));
+        // Someone who already matches is in the line without applying.
+        Assert.False(Eligibility.CanApply(Fixtures.Member(), Fixtures.Opening()));
+    }
+
+    [Fact]
+    public void Someone_on_a_placement_can_apply_and_joins_the_line_once_free()
+    {
+        var placed = Fixtures.Member(m => m with { Status = MemberStatus.Placed });
+        var pastry = Fixtures.Opening(o => o with { Niche = "Pastry" });
+        Assert.True(Eligibility.CanApply(placed, pastry));
+    }
+
+    [Fact]
+    public void A_rotation_line_goes_by_longest_wait_not_by_skill_or_city()
+    {
+        var secondSkill = Temp(1, m => m with
+        {
+            Skills = [new Skill(Category.Tech, "Help desk", 1), new Skill(Category.Culinary, "Line cook", 1)],
+            Location = Location.Ottawa,
+            AnyLocation = true,
+            LastPlaced = Now.AddDays(-200),
+        });
+        var primary = Temp(2, m => m with { LastPlaced = Now.AddDays(-10) });
+        var neverPlaced = Temp(3);
+
+        var line = Queue.Build(Rotation(), [primary, neverPlaced, secondSkill]);
+
+        // Joined 97 days ago beats placed 10 days ago; placed 200 days ago beats both.
+        Assert.Equal([secondSkill.Id, neverPlaced.Id, primary.Id], line.Select(e => e.MemberId));
+    }
+
+    [Fact]
+    public void An_earlier_application_breaks_a_tie_in_waiting_time()
+    {
+        var joined = Now.AddDays(-50);
+        var a = Temp(1, m => m with { Joined = joined });
+        var b = Temp(2, m => m with { Joined = joined });
+        var opening = Rotation(o => o with { Applicants = [new Application(b.Id, Now.AddDays(-60)), new Application(a.Id, Now.AddDays(-5))] });
+
+        Assert.Equal([b.Id, a.Id], Queue.Build(opening, [a, b]).Select(e => e.MemberId));
+    }
+
+    [Fact]
+    public void Stints_are_offered_one_at_a_time_and_booked_back_to_back_two_ahead()
+    {
+        var people = Enumerable.Range(1, 6).Select(n => Temp(n)).ToList();
+        var opening = Run(Rotation(), people, Now);
+
+        Assert.Equal(1, opening.Queue.Count(e => e.State == QueueState.Offered));
+        var first = opening.Queue.Single(e => e.State == QueueState.Offered).MemberId;
+
+        opening = Queue.Respond(opening, first, accept: true, Now);
+        var booked = opening.Queue.Single(e => e.MemberId == first);
+        Assert.Equal((Today.AddDays(7), Today.AddDays(20)), (booked.StintStart!.Value, booked.StintEnd!.Value));
+        Assert.Equal(OpeningStatus.Open, opening.Status);
+
+        var second = opening.Queue.Single(e => e.State == QueueState.Offered).MemberId;
+        opening = Queue.Respond(opening, second, accept: true, Now);
+        var next = opening.Queue.Single(e => e.MemberId == second);
+        Assert.Equal(Today.AddDays(21), next.StintStart);
+        Assert.Equal(Today.AddDays(34), next.StintEnd);
+
+        // Two booked: nobody else is offered until the first stint is over.
+        Assert.DoesNotContain(opening.Queue, e => e.State == QueueState.Offered);
+        Assert.Equal(OpeningStatus.Open, opening.Status);
+    }
+
+    [Fact]
+    public void The_last_stint_is_cut_short_by_the_role_end_and_none_starts_after_it()
+    {
+        var opening = Rotation(o => o with { End = Today.AddDays(10) });
+        var people = Enumerable.Range(1, 3).Select(n => Temp(n)).ToList();
+        opening = Run(opening, people, Now);
+        var first = opening.Queue.Single(e => e.State == QueueState.Offered).MemberId;
+
+        opening = Queue.Respond(opening, first, accept: true, Now);
+
+        Assert.Equal(Today.AddDays(10), opening.Queue.Single(e => e.MemberId == first).StintEnd);
+        Assert.DoesNotContain(opening.Queue, e => e.State == QueueState.Offered);
+    }
+
+    [Fact]
+    public void When_a_stint_ends_a_new_round_starts_and_the_people_who_said_no_get_another_turn()
+    {
+        var people = Enumerable.Range(1, 4).Select(n => Temp(n)).ToList();
+        var opening = Run(Rotation(), people, Now);
+        var no = opening.Queue.Single(e => e.State == QueueState.Offered).MemberId;
+        opening = Queue.Respond(opening, no, accept: false, Now);
+        var worker = opening.Queue.Single(e => e.State == QueueState.Offered).MemberId;
+        opening = Queue.Respond(opening, worker, accept: true, Now);
+        var stintEnd = opening.Queue.Single(e => e.MemberId == worker).StintEnd!.Value;
+
+        // The day after the stint: the worker is free again (they waited least, having just worked).
+        var after = Now.AddDays(stintEnd.DayNumber - Today.DayNumber + 1);
+        var free = people.Select(p => p.Id == worker ? p with { LastPlaced = Now } : p).ToList();
+        opening = Run(opening, free, after);
+
+        Assert.DoesNotContain(opening.Queue, e => e.State is QueueState.Declined);
+        Assert.Contains(opening.Queue, e => e.MemberId == no && e.State is QueueState.Waiting or QueueState.Offered);
+        Assert.Equal(worker, opening.Queue.Last().MemberId);
+    }
+
+    [Fact]
+    public void The_group_is_the_booked_stints_then_the_offer_then_the_line_up_to_its_size()
+    {
+        var people = Enumerable.Range(1, 8).Select(n => Temp(n)).ToList();
+        var opening = Run(Rotation(), people, Now);
+        var first = opening.Queue.Single(e => e.State == QueueState.Offered).MemberId;
+        opening = Queue.Respond(opening, first, accept: true, Now);
+
+        var group = Queue.Group(opening, Now);
+
+        Assert.Equal(5, group.Count);
+        Assert.Equal(first, group[0].MemberId);
+        Assert.Equal(QueueState.Offered, group[1].State);
+        Assert.Empty(Queue.Group(Fixtures.Opening(), Now));
+    }
+
+    [Fact]
+    public void Passing_skips_the_person_holding_the_offer_and_offers_the_next()
+    {
+        var people = Enumerable.Range(1, 3).Select(n => Temp(n)).ToList();
+        var opening = Run(Rotation(), people, Now);
+        var next = opening.Queue.Single(e => e.State == QueueState.Offered).MemberId;
+
+        var (after, skipped) = Queue.Skip(opening, Now);
+
+        Assert.Equal(next, skipped);
+        Assert.Equal(QueueState.Skipped, after.Queue.Single(e => e.MemberId == next).State);
+        Assert.NotEqual(next, after.Queue.Single(e => e.State == QueueState.Offered).MemberId);
+        Assert.Equal(1, Queue.Counts(after).Passed);
+        Assert.Null(Queue.Skip(opening with { Queue = [] }, Now).Skipped);
+    }
+
+    [Fact]
+    public void The_answer_window_for_a_stint_counts_from_the_stint_not_the_role_start()
+    {
+        var people = Enumerable.Range(1, 3).Select(n => Temp(n)).ToList();
+        var opening = Run(Rotation(o => o with { Start = Today }), people, Now);
+        var first = opening.Queue.Single(e => e.State == QueueState.Offered).MemberId;
+        opening = Queue.Respond(opening, first, accept: true, Now);
+
+        // The next stint starts in two weeks, so its offer gets the full two days.
+        var offer = opening.Queue.Single(e => e.State == QueueState.Offered);
+        Assert.Equal(Now.AddHours(48), offer.RespondBy);
+    }
+}

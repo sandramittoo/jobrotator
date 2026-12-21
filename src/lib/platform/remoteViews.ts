@@ -20,7 +20,10 @@ import type { Credential, Member, Opening } from "./types";
 export const toCents = (dollars: number) => Math.round(dollars * 100);
 export const toDollars = (cents: number) => cents / 100;
 
-type ApiPay = { amount: number; period: NonNullable<Opening["pay"]>["period"] } | null;
+type ApiPay = {
+  amount: number;
+  period: NonNullable<Opening["pay"]>["period"];
+} | null;
 
 export function payFromApi(pay: ApiPay): Opening["pay"] {
   return pay ? { amount: toDollars(pay.amount), period: pay.period } : null;
@@ -34,12 +37,21 @@ function payToApi(pay: Opening["pay"]): ApiPay {
 export function openingToApi(input: NewOpening): NewOpeningBody {
   const { employerId: _employerId, ...rest } = input;
   void _employerId;
-  return { ...rest, pay: payToApi(input.pay) };
+  return { ...rest, ...matching(input), pay: payToApi(input.pay) };
 }
 
 /** An opening from the form, as the admin posts it for an employer. */
 export function adminOpeningToApi(input: NewOpening): AdminOpeningBody {
-  return { ...input, pay: payToApi(input.pay) };
+  return { ...input, ...matching(input), pay: payToApi(input.pay) };
+}
+
+/** A one-off line matched on the whole field unless the form says otherwise. */
+function matching(input: NewOpening) {
+  return {
+    rotation: input.rotation ?? null,
+    niche: input.niche || null,
+    openToAnyone: input.openToAnyone ?? false,
+  };
 }
 
 /** What an opening card shows: the opening without its line, pay in dollars. */
@@ -59,7 +71,12 @@ export function jobFromApi(j: ApiJob): Job {
 }
 
 /** Someone who has worked for an employer, as the employer may see them: first name only. */
-export type PlacedMember = { memberId: string; firstName: string; roles: string[]; since: string };
+export type PlacedMember = {
+  memberId: string;
+  firstName: string;
+  roles: string[];
+  since: string;
+};
 
 /** The employer's placements grouped by person, latest start first. */
 export function peopleFromPlaced(placed: PlacedPerson[]): PlacedMember[] {
@@ -72,7 +89,16 @@ export function peopleFromPlaced(placed: PlacedPerson[]): PlacedMember[] {
   return [...byId.values()];
 }
 
-type MemberInput = Omit<Member, "id" | "status" | "joined" | "lastPlaced" | "placements">;
+type MemberInput = Omit<
+  Member,
+  | "id"
+  | "status"
+  | "joined"
+  | "lastPlaced"
+  | "placements"
+  | "agreement"
+  | "phoneVerifiedAt"
+>;
 
 /**
  * The profile editor's fields as a PATCH. Email is the sign-in's and the
@@ -102,7 +128,13 @@ function credentialBody(c: Credential): CredentialBody {
 function sameDetails(a: ApiCredential, b: Credential) {
   const x = credentialBody(a);
   const y = credentialBody(b);
-  return x.kind === y.kind && x.name === y.name && x.issuer === y.issuer && x.year === y.year && x.expires === y.expires;
+  return (
+    x.kind === y.kind &&
+    x.name === y.name &&
+    x.issuer === y.issuer &&
+    x.year === y.year &&
+    x.expires === y.expires
+  );
 }
 
 export type CredentialPlan = {

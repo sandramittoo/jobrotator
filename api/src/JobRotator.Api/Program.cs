@@ -48,6 +48,11 @@ builder.Services.AddSingleton(sp => DbSetup.CreateDataSource(sp.GetRequiredServi
 builder.Services.AddDbContext<AppDbContext>((sp, o) => DbSetup.Configure(o, sp.GetRequiredService<NpgsqlDataSource>()));
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddScoped<RotationEngine>();
+builder.Services.AddHttpClient(ClerkHttpClient.HttpClientName, c =>
+{
+    c.BaseAddress = new Uri("https://api.clerk.com/v1/");
+    c.Timeout = TimeSpan.FromSeconds(10);
+});
 builder.Services.AddSingleton<IClerkClient, ClerkHttpClient>();
 builder.Services.AddScoped<OfferNotifier>();
 builder.Services.AddScoped<ClerkUserSync>();
@@ -101,25 +106,31 @@ if (args is ["worker", ..])
 }
 
 // Behind Railway's proxy the caller's address is the last X-Forwarded-For entry the proxy added; the form rate limit keys on it.
-app.UseForwardedHeaders(new ForwardedHeadersOptions
+// Railway's edge is the only way in, so its hop is trusted wherever it connects from. The lists must be cleared: an
+// empty collection initializer adds nothing and leaves the loopback-only defaults, which ignored the header entirely.
+var forwarded = new ForwardedHeadersOptions
 {
     ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto,
     ForwardLimit = 1,
-    KnownIPNetworks = { },
-    KnownProxies = { },
-});
+};
+forwarded.KnownIPNetworks.Clear();
+forwarded.KnownProxies.Clear();
+app.UseForwardedHeaders(forwarded);
 
 // CORS first so every response, including error envelopes, is stamped before anything can replace it.
 app.UseCors();
 app.UseEnvelopeErrors();
-app.UseRateLimiter();
 app.UseAuthentication();
+// After authentication, so the per-account limit can see who is asking.
+app.UseRateLimiter();
 app.UseAuthorization();
 
 var v1 = app.MapGroup("/v1");
 v1.MapHealth();
 v1.MapPublic();
 v1.MapMembers();
+v1.MapTrust();
+v1.MapRotation();
 v1.MapOffers();
 v1.MapBuyouts();
 v1.MapEmployers();

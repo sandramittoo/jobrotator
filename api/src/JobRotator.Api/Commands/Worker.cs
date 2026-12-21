@@ -41,6 +41,7 @@ public static class Worker
             var notifier = scope.ServiceProvider.GetRequiredService<OfferNotifier>();
             await notifier.SendAsync(report.Offers, ct);
             await notifier.RemindAsync(ct);
+            await notifier.RemindStintsAsync(ct);
             log.LogInformation("Worker pass done: {Report}", JsonSerializer.Serialize(report, Json.Options));
             return report;
         }

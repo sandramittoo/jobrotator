@@ -34,6 +34,7 @@ export default function PrivacyPage() {
                 <li><strong>For employers:</strong> your company, contact details and the openings you post.</li>
                 <li><strong>Your activity:</strong> the offers you receive and how you answer them, your placements, references and any contract buyouts.</li>
                 <li><strong>Payments:</strong> handled by our payment provider, Stripe. We do not see or store your full card number.</li>
+                <li><strong>Your member agreement:</strong> which version you signed, the name you typed to sign it, when, and the internet address and browser you signed from, kept as proof of the signature.</li>
               </ul>
             </>
           ),
@@ -44,6 +45,7 @@ export default function PrivacyPage() {
           body: (
             <ul>
               <li>To place you in line for openings that fit your skills, and to send you offers in order.</li>
+              <li>To confirm your phone number with a text code, so each person has one account. Our sign-in provider, Clerk, sends the text.</li>
               <li>To share your contact details with an employer once you say yes to their offer.</li>
               <li>To check your certificates and qualifications before a placement.</li>
               <li>To keep a record of your placements, references and buyouts.</li>
@@ -68,6 +70,12 @@ export default function PrivacyPage() {
               </p>
               <p>
                 Proof of your qualifications is seen only by the Job Rotator team members who check it.
+              </p>
+              <p>
+                <strong>Your member card</strong> (the QR code on your profile) shows whoever you give it to your first
+                name and last initial, when you joined, that you signed the agreement and confirmed your phone, the
+                certificates we have checked, and how many placements and references you have. It never shows your
+                phone number, email or address. You can replace the code at any time, and the old one stops working.
               </p>
             </>
           ),
