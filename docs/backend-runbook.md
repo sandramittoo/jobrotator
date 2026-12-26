@@ -39,6 +39,7 @@ References to another resource go straight on the service, not through a shared 
 | `CONTACT_INBOX` | where form submissions go |
 | `STRIPE_SECRET_KEY` | optional, but set together with `STRIPE_WEBHOOK_SECRET` (one without the other fails startup). Test key on staging, live key on production. With both unset the API boots with payments off: checkout endpoints and `/v1/webhooks/stripe` answer 503 "Payments are not set up yet." until they are set. |
 | `STRIPE_WEBHOOK_SECRET` | optional, both-or-neither with `STRIPE_SECRET_KEY`. From the Stripe webhook endpoint pointing at `/v1/webhooks/stripe`, events `checkout.session.completed`, `invoice.paid` (monthly renewals), `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted` |
+| `STRIPE_PAYOUTS` | optional, `true` to let members send a buyout to their own bank account. Leave it out until the Stripe account is Canadian and has Connect switched on (Stripe dashboard, Connect, Express accounts): without that, connecting a bank account fails. While it is off, staff pay buyouts by hand and mark them paid. Job Rotator pays Stripe's card fee on a buyout; the member gets the whole amount. |
 | `STRIPE_API_BASE` | never on Railway. Development only: the address of a Stripe stand-in (`node scripts/stripe-standin.mjs`); ignored in every other environment |
 | `FORMS_PER_MINUTE` | optional, default 10 per visitor IP |
 | `WRITES_PER_MINUTE` | optional, default 30 changes per signed-in account (reads are not counted) |
