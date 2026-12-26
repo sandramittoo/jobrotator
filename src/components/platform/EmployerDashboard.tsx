@@ -3,6 +3,7 @@
 import {
   BellRing,
   Briefcase,
+  CalendarCheck,
   CircleCheck,
   CircleSlash,
   Clock,
@@ -20,6 +21,8 @@ import {
 import Link from "next/link";
 import { useMemo, useState, type ReactNode } from "react";
 import { HiringSign } from "@/components/illustrations/Spots";
+import { FileButton } from "@/components/files/FileButton";
+import { CompanyPayments, CompanyReceipts, owed as isOwed, type CompanyBuyout } from "@/components/payments/CompanyPayments";
 import { PayButton } from "@/components/payments/PayButton";
 import { Button } from "@/components/ui/Button";
 import { FormMessage } from "@/components/ui/FormMessage";
@@ -29,13 +32,17 @@ import { remoteEnabled } from "@/lib/platform";
 import {
   candidateResume,
   decideCandidate,
-  endStint,
+  editOpening,
+  endWorkFor,
   featureOpening,
+  giveReference,
+  offerAgain,
   offerBuyout,
   passOnNext,
   payBuyout,
   postOpening,
   setOpeningStatus,
+  updateEmployer,
   useCheckoutConfig,
   useMyBuyouts,
   useMyEmployer,
@@ -43,23 +50,29 @@ import {
   useEmployerActivity,
   useOpeningLine,
   usePlaced,
+  withdrawBuyout,
   type OpeningWithCounts,
 } from "@/lib/platform/remote";
-import { openingToApi, peopleFromPlaced, summaryToCard, toCents, toDollars } from "@/lib/platform/remoteViews";
-import { queueCounts } from "@/lib/platform/rotation";
+import { openingToApi, payToApi, peopleFromPlaced, summaryToCard, toCents, toDollars } from "@/lib/platform/remoteViews";
+import { businessDay, queueCounts } from "@/lib/platform/rotation";
 import { currentEmployer, platform, type NewOpening } from "@/lib/platform/store";
-import type { BuyoutStatus, Employer, Member, OpeningStatus, PlatformState, RotationPlan } from "@/lib/platform/types";
+import type { Employer, Member, OpeningStatus, PlatformState, RotationPlan } from "@/lib/platform/types";
 import { isFuture, shortDate, timeLeft } from "@/lib/platform/format";
+import { toast } from "@/lib/toast";
+import { errorText } from "@/lib/useSave";
 import { ActivityFeed, ActivityList, type ActivityEvent } from "./ActivityFeed";
 import { BuyoutControl, BuyoutControlView, cleanRole } from "./BuyoutControl";
+import { CompanyDetails } from "./CompanyDetails";
+import { GiveReference } from "./GiveReference";
 import { OpeningCard, OpeningCardView } from "./OpeningCard";
 import { OpeningForm } from "./OpeningForm";
 import { DashboardSkeleton, PlatformShell, RemoteShell, SignOutButton } from "./PlatformShell";
-import { Applicants, ResumeButton } from "./Resume";
+import { Applicants } from "./Resume";
 import { RotationLineView, type LineRow } from "./RotationLine";
-import { Chip, DashboardHero, EmptyPanel, initialsOf, Panel, PanelTitle, revealTabs, Tabs, type HeroFocus } from "./ui";
+import { DashboardHero, EmptyPanel, initialsOf, Panel, PanelTitle, revealTabs, Tabs, useTab, type HeroFocus } from "./ui";
 
-type Tab = "openings" | "people" | "post";
+const TABS = ["openings", "people", "payments", "post"] as const;
+type Tab = (typeof TABS)[number];
 
 export function EmployerDashboard() {
   // Decided at build time: the API when Clerk is on, the demo store otherwise.
@@ -153,7 +166,9 @@ function EmployerView({
   openings,
   people,
   buyouts,
+  receipts,
   activity,
+  details,
   onPost,
 }: {
   employer: Employer;
@@ -163,16 +178,28 @@ function EmployerView({
   waiting: { title: string; meta: string } | null;
   openings: (justPosted: string | null) => { live: ReactNode[]; past: ReactNode[] };
   people: ReactNode;
-  /** Amounts in dollars. `pay` is set once they have accepted and the company has not paid yet. */
-  buyouts: { id: string; name: string; role: string; amount: number; status: BuyoutStatus; funded?: boolean; pay?: () => Promise<unknown> }[];
+  buyouts: CompanyBuyout[];
+  /** What the company has paid for on the site. Left out in the demo, which takes no payment. */
+  receipts?: ReactNode;
   activity: ReactNode;
+  /** The button that opens the company's own details. */
+  details?: ReactNode;
   onPost: (input: NewOpening) => string | Promise<string>;
 }) {
-  const [tab, setTab] = useState<Tab>("openings");
+  const [tab, setTab] = useTab<Tab>(TABS, "openings");
   const [justPosted, setJustPosted] = useState<string | null>(null);
   const [postedRotation, setPostedRotation] = useState(false);
   const [coverToday, setCoverToday] = useState(false);
   const cards = openings(justPosted);
+  const toPay = buyouts.filter(isOwed);
+  // Beside a short page the activity list leaves a hole under it, so there it goes underneath instead.
+  const activityBelow = tab === "people" || tab === "payments" || (tab === "openings" && stats.openings < 3);
+  const recent = (
+    <Panel className="p-5 sm:p-6">
+      <h2 className="mb-5 font-display text-lg font-bold tracking-[-0.02em]">Recent activity</h2>
+      {activity}
+    </Panel>
+  );
 
   /** For the shortcuts outside the tabs themselves. */
   function show(next: Tab) {
@@ -197,7 +224,7 @@ function EmployerView({
         icon: Handshake,
         title: `Pay the buyout for ${owed.name}`,
         meta: `They said yes. The $${owed.amount.toLocaleString("en-CA")} goes to them as startup money.`,
-        action: { label: "Go to payment", onClick: () => document.getElementById("your-buyouts")?.scrollIntoView({ behavior: "smooth", block: "center" }) },
+        action: { label: "Go to payment", onClick: () => show("payments") },
       };
     if (waiting)
       return {
@@ -221,6 +248,7 @@ function EmployerView({
     setCoverToday(false);
     setJustPosted(id);
     setPostedRotation(!!input.rotation);
+    toast(`${input.title} is live.`);
     show("openings");
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -245,6 +273,7 @@ function EmployerView({
               <Plus aria-hidden className="size-4" />
               Post an opening
             </Button>
+            {details}
             <SignOutButton />
           </>
         }
@@ -265,15 +294,18 @@ function EmployerView({
           tabs={[
             { id: "openings", label: "Openings", count: stats.openings },
             { id: "people", label: "Your people", count: stats.people },
+            { id: "payments", label: "Payments", count: toPay.length || undefined },
             { id: "post", label: "Post an opening" },
           ]}
         />
       </div>
 
       <div className="mt-6 grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
-        <div key={tab} className="content-in min-w-0">
+        <div key={tab} className="content-in flex min-w-0 flex-col gap-4">
         {tab === "people" ? (
           people
+        ) : tab === "payments" ? (
+          <CompanyPayments buyouts={buyouts} onPeople={() => show("people")} receipts={receipts} />
         ) : tab === "openings" ? (
           <div className="flex flex-col gap-3">
             {justPosted && (
@@ -318,6 +350,7 @@ function EmployerView({
             />
           </Panel>
         )}
+        {activityBelow && recent}
         </div>
 
         <aside aria-label="Activity and shortcuts" className="flex flex-col gap-4 lg:sticky lg:top-24">
@@ -351,32 +384,16 @@ function EmployerView({
               Request a buyout
             </Button>
             {buyouts.length > 0 && (
-              <ul id="your-buyouts" className="mt-4 flex scroll-mt-24 flex-col gap-2">
-                {buyouts.map((b) => (
-                  <li key={b.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-surface px-3 py-2.5 text-sm">
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate font-medium text-fg">{b.name}</span>
-                      <span className="block text-mute">
-                        {b.role} · ${b.amount.toLocaleString("en-CA")}
-                      </span>
-                    </span>
-                    <Chip tone={b.status === "offered" ? "accent" : b.status === "declined" ? "outline" : "success"}>
-                      {b.status === "offered" ? "Waiting" : b.status === "declined" ? "Declined" : b.status === "paid" ? "Paid to them" : b.funded ? "Hired, you paid" : "Hired"}
-                    </Chip>
-                    {b.pay && (
-                      <PayButton size="sm" className="w-full" checkout={b.pay}>
-                        Pay ${b.amount.toLocaleString("en-CA")}
-                      </PayButton>
-                    )}
-                  </li>
-                ))}
-              </ul>
+              <button
+                type="button"
+                onClick={() => show("payments")}
+                className="mt-3 block text-sm font-medium text-ink underline underline-offset-4"
+              >
+                {toPay.length > 0 ? `${toPay.length} ${toPay.length === 1 ? "buyout" : "buyouts"} to pay` : "See your buyouts"}
+              </button>
             )}
           </Panel>
-          <Panel className="p-5 sm:p-6">
-            <h2 className="mb-5 font-display text-lg font-bold tracking-[-0.02em]">Recent activity</h2>
-            {activity}
-          </Panel>
+          {!activityBelow && recent}
         </aside>
       </div>
     </div>
@@ -435,7 +452,7 @@ function PeopleList({
   );
 }
 
-type PersonRow = { key: string; name: string; roles: string[]; since: string; email?: string; control: ReactNode };
+type PersonRow = { key: string; name: string; roles: string[]; since: string; email?: string; reference?: ReactNode; control: ReactNode };
 
 function PeopleListView({ employerName, people }: { employerName: string; people: PersonRow[] }) {
   if (people.length === 0)
@@ -451,7 +468,7 @@ function PeopleListView({ employerName, people }: { employerName: string; people
         Rotator; every dollar goes to them as startup money.
       </p>
       <ul className="flex flex-col gap-3">
-        {people.map(({ key, name, roles, since, email, control }) => (
+        {people.map(({ key, name, roles, since, email, reference, control }) => (
           <li key={key} className="rounded-[1rem] border border-line bg-paper p-5 shadow-soft">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div className="flex min-w-0 items-start gap-3.5">
@@ -472,6 +489,7 @@ function PeopleListView({ employerName, people }: { employerName: string; people
                       {email}
                     </a>
                   )}
+                  {reference && <div className="mt-3">{reference}</div>}
                 </div>
               </div>
               {control}
@@ -487,8 +505,8 @@ function PeopleListView({ employerName, people }: { employerName: string; people
 
 /**
  * API: the signed-in employer's company, openings, placed people and
- * buyouts. Employers only ever get a first name for the people in their
- * lines, and no contact details.
+ * buyouts. Employers get a first name for the people in their lines, and
+ * contact details once someone says yes.
  */
 function RemoteEmployerDashboard() {
   const employer = useMyEmployer();
@@ -517,6 +535,10 @@ function RemoteEmployerDashboard() {
   const past = mine.filter((o) => o.opening.status === "filled" || o.opening.status === "closed");
   const people = peopleFromPlaced(placed.data ?? []);
   const next = activityData?.next ?? null;
+  const today = businessDay(new Date());
+  /** Their latest work here that has started: what a reference is for. */
+  const lastWorked = (memberId: string) =>
+    (placed.data ?? []).filter((p) => p.memberId === memberId && p.start <= today).sort((a, b) => b.start.localeCompare(a.start))[0];
 
   const card = (o: OpeningWithCounts, justPosted: string | null) => (
     <OpeningCardView
@@ -533,6 +555,7 @@ function RemoteEmployerDashboard() {
             requiredCredentials={o.opening.requiredCredentials}
             rotation={o.opening.rotation ?? null}
             openToAnyone={o.opening.openToAnyone}
+            dates={{ start: o.opening.start, end: o.opening.end }}
           />
           {!!o.applications && <Applicants openingId={o.opening.id} />}
         </>
@@ -545,7 +568,9 @@ function RemoteEmployerDashboard() {
           </PayButton>
         ) : undefined
       }
-      onSetStatus={(status) => setOpeningStatus(o.opening.id, status)}
+      onEdit={(changes) => editOpening(o.opening.id, { ...changes, pay: payToApi(changes.pay) })}
+      canEndWork
+      onSetStatus={(status, endWork) => setOpeningStatus(o.opening.id, status, endWork)}
     />
   );
 
@@ -557,7 +582,9 @@ function RemoteEmployerDashboard() {
       case "accepted":
         return { at: e.at, icon: CircleCheck, tone: "bg-[#e6f4ec] text-success", text: `${who} said yes`, detail: e.title };
       case "declined":
-        return { at: e.at, icon: CircleSlash, tone: "bg-surface text-ink-soft", text: `${who} said no, so it moved on`, detail: e.title };
+        return { at: e.at, icon: CircleSlash, tone: "bg-surface text-ink-soft", text: `${who} is not taking it, so it moved on`, detail: e.title };
+      case "ended":
+        return { at: e.at, icon: CalendarCheck, tone: "bg-surface text-ink-soft", text: `${who}'s work ended early`, detail: e.title };
       case "skipped":
         return { at: e.at, icon: SkipForward, tone: "bg-surface text-ink-soft", text: `You passed on ${who}`, detail: e.title };
       case "expired":
@@ -604,11 +631,15 @@ function RemoteEmployerDashboard() {
             employerName={me.name}
             people={people.map((p) => {
               const existing = sent.find((b) => b.memberId === p.memberId && b.status !== "declined");
+              const worked = lastWorked(p.memberId);
               return {
                 key: p.memberId,
                 name: p.firstName,
                 roles: p.roles,
                 since: p.since,
+                reference: worked && (
+                  <GiveReference name={p.firstName} role={worked.title} employer={me.name} given={worked.reference} onGive={() => giveReference(worked.id)} />
+                ),
                 control: (
                   <BuyoutControlView
                     firstName={p.firstName}
@@ -632,7 +663,10 @@ function RemoteEmployerDashboard() {
           status: b.status,
           funded: !!b.fundedAt,
           pay: canPay && b.status === "accepted" && !b.fundedAt ? () => payBuyout(b.id) : undefined,
+          withdraw: b.status === "offered" ? () => withdrawBuyout(b.id) : undefined,
         }))}
+        receipts={<CompanyReceipts />}
+        details={<CompanyDetails employer={me} onSave={(changes) => updateEmployer(changes)} />}
         activity={<ActivityList events={activity} limit={7} />}
         onPost={async (input) => {
           const res = (await postOpening(openingToApi(input))) as unknown as OpeningWithCounts;
@@ -643,32 +677,38 @@ function RemoteEmployerDashboard() {
   );
 }
 
-/** One opening's line from the API, fetched when its card is opened, with the accept, resume, pass and end-stint controls. */
+/** One opening's line from the API, fetched when its card is opened, with the accept, resume, pass, offer-again and end-work controls. */
 function RemoteLine({
   id,
   status,
   requiredCredentials,
   rotation,
   openToAnyone,
+  dates,
 }: {
   id: string;
   status: OpeningStatus;
   requiredCredentials: string[];
   rotation: RotationPlan | null;
   openToAnyone: boolean;
+  dates: { start: string; end: string | null };
 }) {
   const { data, error } = useOpeningLine(id);
+  const placed = usePlaced().data;
   if (!data) return error ? <FormMessage status="error" message={errorText(error)} /> : <Skeleton className="h-28" />;
   const rows: LineRow[] = data.map((e, i) => ({
     key: e.memberId ?? `${i}`,
     // The API sends a first name once the work is offered to someone, they apply, or they are in a rotation line.
-    name: e.firstName ?? `Candidate ${i + 1}`,
+    // Their full name and how to reach them come with a yes.
+    name: e.contact?.name ?? e.firstName ?? `Candidate ${i + 1}`,
+    contact: e.contact ?? undefined,
+    hired: placed?.some((p) => p.openingId === id && p.memberId === e.memberId && p.hired),
     skills: e.skills,
     approved: rotation ? e.approved : undefined,
     applied: e.applied,
     resume:
       e.hasResume && e.memberId ? (
-        <ResumeButton whose={`${e.firstName ?? "Their"}${e.firstName ? "'s" : ""} resume`} load={() => candidateResume(id, e.memberId!)} />
+        <FileButton file={{ title: e.firstName ? `${e.firstName}'s resume` : "Their resume", load: () => candidateResume(id, e.memberId!) }}>View resume</FileButton>
       ) : undefined,
     tier: e.tier,
     sameCity: e.sameCity,
@@ -686,12 +726,10 @@ function RemoteLine({
       rotation={rotation}
       openToAnyone={openToAnyone}
       onPass={(reason) => passOnNext(id, reason)}
-      onEndStint={() => endStint(id)}
+      dates={dates}
+      onEndWork={(memberId, notStarted) => endWorkFor(id, memberId, notStarted)}
+      onOfferAgain={() => offerAgain(id)}
       onDecide={(memberId, accept, reason) => decideCandidate(id, memberId, accept, reason)}
     />
   );
-}
-
-function errorText(e: unknown) {
-  return e instanceof Error && e.message ? e.message : "Something went wrong. Please try again.";
 }

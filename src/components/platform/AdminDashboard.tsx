@@ -7,6 +7,7 @@ import {
   DollarSign,
   Eye,
   FileText,
+  LoaderCircle,
   Megaphone,
   Plus,
   RefreshCw,
@@ -16,6 +17,7 @@ import {
 } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 import { AdminPayments } from "@/components/payments/AdminPayments";
+import { FileButton } from "@/components/files/FileButton";
 import { Button } from "@/components/ui/Button";
 import { FormMessage } from "@/components/ui/FormMessage";
 import { Checkbox, Input, Textarea } from "@/components/ui/fields";
@@ -29,16 +31,19 @@ import { money } from "@/lib/platform/payments";
 import {
   decideCandidateAsAdmin,
   grantAdmin,
+  callOffBuyout,
   markBuyoutPaid,
+  markHandled,
   memberResumeAsAdmin,
   postOpeningAsAdmin,
-  proofUrl,
+  proofFile,
   publishAgreement,
   revokeAdmin,
   setMemberStatusAsAdmin,
   setOpeningStatusAsAdmin,
   useAdminBuyouts,
   useAdminPayments,
+  useSubmissions,
   useCheckoutConfig,
   useAdminEmployers,
   useAdminMembers,
@@ -61,12 +66,15 @@ import {
   type PlatformState,
   type RotationPlan,
 } from "@/lib/platform/types";
+import { toast } from "@/lib/toast";
+import { errorText, useSave } from "@/lib/useSave";
 import { ActivityFeed, ActivityList } from "./ActivityFeed";
 import { DemoRotationPanel, RemoteRotationPanel } from "./AdminRotation";
 import { AgreementText } from "./AgreementText";
+import { AdminMessages, needsAnswer } from "./AdminMessages";
+import { CertificatesToCheck } from "./CertificatesToCheck";
 import { OpeningCard, OpeningCardView } from "./OpeningCard";
 import { OpeningForm } from "./OpeningForm";
-import { ResumeButton } from "./Resume";
 import { RotationLineView, type LineRow } from "./RotationLine";
 import { DashboardSkeleton, PlatformShell, RemoteShell, SignOutButton } from "./PlatformShell";
 import { Chip, DashboardHero, EmptyPanel, Panel, PanelTitle, StatTile, revealTabs, Tabs, type HeroFocus } from "./ui";
@@ -75,6 +83,7 @@ import { PHONE_CHECK } from "@/lib/platform/phoneCheck";
 type Tab =
   | "overview"
   | "openings"
+  | "messages"
   | "members"
   | "employers"
   | "buyouts"
@@ -266,6 +275,8 @@ function AdminView({
   onPost,
   rotation,
   payments,
+  messages,
+  waitingMessages,
   access,
   agreement,
 }: {
@@ -292,6 +303,9 @@ function AdminView({
   rotation: ReactNode;
   /** Every payment taken. Only with real accounts: the demo takes none. */
   payments?: ReactNode;
+  /** What people sent through the site's forms, and how many wait for an answer. Only with real accounts, like payments. */
+  messages?: ReactNode;
+  waitingMessages?: number;
   /** The admin access panel. Only with real accounts: the demo has no one to give access to. */
   access?: ReactNode;
   /** The member agreement editor. Only with real accounts, like access. */
@@ -339,6 +353,7 @@ function AdminView({
           tabs={[
             { id: "overview", label: "Overview" },
             { id: "openings", label: "Openings", count: stats.openings },
+            ...(messages ? [{ id: "messages" as const, label: "Messages", count: waitingMessages || undefined }] : []),
             { id: "members", label: "Members", count: stats.members },
             { id: "employers", label: "Employers", count: stats.employers },
             {
@@ -428,6 +443,7 @@ function AdminView({
         {tab === "members" && membersTable}
         {tab === "buyouts" && buyouts}
         {tab === "payments" && payments}
+        {tab === "messages" && messages}
         {tab === "employers" && (
           <Panel className="overflow-x-auto p-0 sm:p-0">
             <table className="w-full min-w-[40rem] text-left text-sm">
@@ -474,6 +490,7 @@ function AdminView({
               onCancel={() => setTab("openings")}
               onSubmit={async (input) => {
                 await onPost(input);
+                toast(`${input.title} is live on the job board.`);
                 setTab("openings");
               }}
             />
@@ -551,6 +568,8 @@ type MemberRow = Pick<
   Member,
   | "id"
   | "name"
+  | "email"
+  | "phone"
   | "location"
   | "anyLocation"
   | "referredBy"
@@ -574,27 +593,19 @@ function MembersTable({
   /** API only: pause someone, or put them back in line. A company hiring them for good takes them out until this. */
   onSetStatus?: (memberId: string, status: "available" | "paused") => Promise<unknown>;
   onVerify: (memberId: string, credentialId: string, verified: boolean) => void | Promise<unknown>;
-  /** API only: open the stored proof file. */
-  onViewProof?: (credentialId: string) => Promise<void>;
+  /** API only: fetches the stored proof file. */
+  onViewProof?: (credentialId: string) => Promise<Blob>;
 }) {
   const [q, setQ] = useState("");
-  const [failure, setFailure] = useState("");
+  // One at a time: `busyWith` is the row and button being saved.
+  const { save, busy, busyWith, error: failure } = useSave();
   const needle = q.trim().toLowerCase();
   const today = new Date().toLocaleDateString("en-CA");
   const list = members.filter(
     (m) =>
       !needle ||
-      [m.name, m.location, ...m.skills.flatMap((s) => [s.field, s.title]), ...m.credentials.map((c) => c.name)].join(" ").toLowerCase().includes(needle),
+      [m.name, m.email, m.phone, m.location, ...m.skills.flatMap((s) => [s.field, s.title]), ...m.credentials.map((c) => c.name)].join(" ").toLowerCase().includes(needle),
   );
-
-  async function run(action: () => void | Promise<unknown>) {
-    setFailure("");
-    try {
-      await action();
-    } catch (e) {
-      setFailure(e instanceof Error ? e.message : "Something went wrong. Please try again.");
-    }
-  }
 
   return (
     <div className="flex flex-col gap-3">
@@ -605,7 +616,7 @@ function MembersTable({
           type="search"
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          placeholder="Search by name, city, skill or certificate"
+          placeholder="Search by name, email, city, skill or certificate"
           className="w-full bg-transparent text-base text-fg placeholder:text-mute focus:outline-none"
         />
       </label>
@@ -639,14 +650,20 @@ function MembersTable({
                     {m.location}
                     {m.anyLocation && ", will travel"}
                   </span>
+                  <a href={`mailto:${m.email}`} className="mt-1 block text-xs font-normal text-ink underline-offset-4 hover:underline">
+                    {m.email}
+                  </a>
+                  {m.phone && (
+                    <a href={`tel:${m.phone.replace(/\s/g, "")}`} className="block text-xs font-normal text-ink underline-offset-4 hover:underline">
+                      {m.phone}
+                    </a>
+                  )}
                   {m.referredBy && (
                     <span className="mt-1 block text-xs font-normal text-ink-soft">Referred by {m.referredBy}</span>
                   )}
                   {m.resume && (
                     <span className="mt-2 flex flex-wrap font-normal">
-                      <ResumeButton whose={`${m.name}'s resume`} load={() => memberResumeAsAdmin(m.id)}>
-                        Resume
-                      </ResumeButton>
+                      <FileButton file={{ title: `${m.name}'s resume`, load: () => memberResumeAsAdmin(m.id) }}>Resume</FileButton>
                     </span>
                   )}
                 </th>
@@ -699,18 +716,26 @@ function MembersTable({
                                 {onViewProof && (
                                   <>
                                     {" · "}
-                                    <button
-                                      type="button"
-                                      onClick={() => run(() => onViewProof(c.id))}
-                                      className="font-medium text-ink underline-offset-4 hover:underline"
-                                    >
-                                      View proof
-                                    </button>
+                                    <FileButton
+                                      file={{ title: `${c.name}, ${m.name}`, load: () => onViewProof(c.id) }}
+                                      render={(open) => (
+                                        <button
+                                          type="button"
+                                          aria-haspopup="dialog"
+                                          aria-label={`View proof: ${c.name} for ${m.name}`}
+                                          onClick={open}
+                                          className="font-medium text-ink underline-offset-4 hover:underline"
+                                        >
+                                          View proof
+                                        </button>
+                                      )}
+                                    />
                                   </>
                                 )}
                               </span>
                             )}
                           </span>
+                          {c.rejectedReason && <Chip tone="outline">Not accepted</Chip>}
                           {c.expires && c.expires < today ? (
                             <Chip tone="danger">Expired</Chip>
                           ) : !c.proof ? (
@@ -720,7 +745,14 @@ function MembersTable({
                               type="button"
                               aria-pressed={c.verified}
                               aria-label={`${c.verified ? "Checked" : "Mark as checked"}: ${c.name} for ${m.name}`}
-                              onClick={() => run(() => onVerify(m.id, c.id, !c.verified))}
+                              disabled={busy}
+                              onClick={() =>
+                                save(() => onVerify(m.id, c.id, !c.verified), {
+                                  key: `check-${c.id}`,
+                                  done: c.verified ? `${c.name} is no longer marked as checked.` : `${c.name} is checked for ${m.name}.`,
+                                  loud: true,
+                                })
+                              }
                               className={cn(
                                 "inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs font-medium transition-colors",
                                 c.verified
@@ -728,7 +760,9 @@ function MembersTable({
                                   : "border border-ink text-ink hover:bg-ink hover:text-paper",
                               )}
                             >
-                              {c.verified ? (
+                              {busyWith === `check-${c.id}` ? (
+                                <LoaderCircle aria-hidden className="size-3.5 animate-spin" />
+                              ) : c.verified ? (
                                 <BadgeCheck aria-hidden className="size-3.5" />
                               ) : null}
                               {c.verified ? "Checked" : "Check"}
@@ -751,11 +785,16 @@ function MembersTable({
                       aria-label={`${m.status === "available" ? "Pause" : "Put back in line"}: ${m.name}`}
                       onClick={() => {
                         if (m.status === "available" && !window.confirm(`Pause ${m.name}? Any offer they have now passes to the next person.`)) return;
-                        void run(() => onSetStatus(m.id, m.status === "available" ? "paused" : "available"));
+                        void save(() => onSetStatus(m.id, m.status === "available" ? "paused" : "available"), {
+                          key: `status-${m.id}`,
+                          done: m.status === "available" ? `${m.name} is paused.` : `${m.name} is back in line.`,
+                          loud: true,
+                        });
                       }}
-                      className="mt-2 block text-xs font-medium text-ink underline-offset-4 hover:underline"
+                      disabled={busy}
+                      className="mt-2 block text-xs font-medium text-ink underline-offset-4 hover:underline disabled:opacity-60"
                     >
-                      {m.status === "available" ? "Pause" : "Put back in line"}
+                      {busyWith === `status-${m.id}` ? "Saving..." : m.status === "available" ? "Pause" : "Put back in line"}
                     </button>
                   )}
                 </td>
@@ -793,22 +832,25 @@ function acceptedLabel(funded: boolean | undefined) {
 function BuyoutsTable({
   rows,
   onPaid,
+  onCallOff,
 }: {
   rows: BuyoutRow[];
+  /** API only: the member said yes and the company never paid, so it is off. */
+  onCallOff?: (id: string) => Promise<unknown>;
   onPaid: (id: string) => void | Promise<unknown>;
 }) {
-  const [failure, setFailure] = useState("");
+  const { save, busy, busyWith, error: failure } = useSave();
   const paid = rows.filter((b) => b.status === "paid").reduce((n, b) => n + b.amount, 0);
   const owed = rows.filter((b) => b.status === "accepted" && b.funded !== false).reduce((n, b) => n + b.amount, 0);
 
   async function pay(b: BuyoutRow) {
     if (b.funded === false && !window.confirm(`${b.employer} has not paid this through the site. Mark it as paid to ${b.member} anyway?`)) return;
-    setFailure("");
-    try {
-      await onPaid(b.id);
-    } catch (e) {
-      setFailure(e instanceof Error ? e.message : "Something went wrong. Please try again.");
-    }
+    await save(() => onPaid(b.id), { key: b.id, done: `$${b.amount.toLocaleString("en-CA")} is marked as paid to ${b.member}.`, loud: true });
+  }
+
+  async function callOff(b: BuyoutRow) {
+    if (!window.confirm(`Call off this buyout? ${b.member} is no longer hired by ${b.employer} and goes back to their lines. We tell both of them.`)) return;
+    await save(() => onCallOff!(b.id), { key: `off-${b.id}`, done: `The buyout of ${b.member} is off.`, loud: true });
   }
 
   return (
@@ -859,8 +901,13 @@ function BuyoutsTable({
                   </td>
                   <td className="px-5 py-3.5 text-right">
                     {b.status === "accepted" && (
-                      <Button size="sm" variant={b.funded === false ? "outline" : "primary"} onClick={() => pay(b)}>
-                        Mark paid to member
+                      <Button size="sm" variant={b.funded === false ? "outline" : "primary"} busy={busyWith === b.id} disabled={busy} onClick={() => pay(b)}>
+                        {busyWith === b.id ? "Saving..." : "Mark paid to member"}
+                      </Button>
+                    )}
+                    {onCallOff && b.status === "accepted" && !b.funded && (
+                      <Button size="sm" variant="ghost" className="mt-1" busy={busyWith === `off-${b.id}`} disabled={busy} aria-label={`Call off the buyout of ${b.member}`} onClick={() => callOff(b)}>
+                        Call it off
                       </Button>
                     )}
                   </td>
@@ -887,6 +934,8 @@ function RemoteAdminDashboard() {
   const buyouts = useAdminBuyouts();
   const employers = useAdminEmployers();
   const payments = useAdminPayments().data;
+  const submissions = useSubmissions();
+  const today = new Date().toLocaleDateString("en-CA");
   const checkout = useCheckoutConfig().data;
   const failed = overview.error ?? members.error ?? openings.error ?? buyouts.error ?? employers.error;
 
@@ -913,21 +962,6 @@ function RemoteAdminDashboard() {
     const empty = open.filter((o) => o.counts.waiting + o.counts.offered + o.counts.accepted === 0);
     if (empty.length) return emptyLinesFocus(empty.length, setTab);
     return allMovingFocus(overview.data!.offersOut, overview.data!.openOpenings);
-  }
-
-  async function viewProof(credentialId: string) {
-    // Opened before the request so the browser does not block it as a pop-up.
-    const tab = window.open("", "_blank");
-    try {
-      const url = await proofUrl(credentialId);
-      if (tab) {
-        tab.opener = null;
-        tab.location.href = url;
-      } else window.location.href = url;
-    } catch (e) {
-      tab?.close();
-      throw e;
-    }
   }
 
   return (
@@ -989,12 +1023,28 @@ function RemoteAdminDashboard() {
                   openToAnyone={o.opening.openToAnyone}
                 />
               }
-              onSetStatus={(status) => setOpeningStatusAsAdmin(o.opening.id, status)}
+              canEndWork
+              onSetStatus={(status, endWork) => setOpeningStatusAsAdmin(o.opening.id, status, endWork)}
             />
           ),
         }))}
         membersTable={
-          <MembersTable members={all} onVerify={(_m, c, verified) => verifyCredential(c, verified)} onViewProof={viewProof} onSetStatus={(id, status) => setMemberStatusAsAdmin(id, status)} />
+          <div className="flex flex-col gap-6">
+            <CertificatesToCheck
+              waiting={all.flatMap((m) =>
+                m.credentials
+                  .filter((c) => c.proof && !c.verified && !c.rejectedReason && !(c.expires && c.expires < today))
+                  .map((c) => ({
+                    ...c,
+                    memberId: m.id,
+                    member: m.name,
+                    proof: <FileButton file={{ title: `${c.name}, ${m.name}`, load: () => proofFile(c.id) }}>See the proof</FileButton>,
+                  })),
+              )}
+              onAnswer={(c, verified, reason) => verifyCredential(c.id, verified, reason)}
+            />
+            <MembersTable members={all} onVerify={(_m, c, verified) => verifyCredential(c, verified)} onViewProof={(id) => proofFile(id)} onSetStatus={(id, status) => setMemberStatusAsAdmin(id, status)} />
+          </div>
         }
         buyouts={
           <BuyoutsTable
@@ -1009,6 +1059,7 @@ function RemoteAdminDashboard() {
               paidAt: b.paidAt,
             }))}
             onPaid={(id) => markBuyoutPaid(id)}
+            onCallOff={(id) => callOffBuyout(id)}
           />
         }
         employers={employers.data.map((e) => ({ ...e, openings: list.filter((o) => o.employerId === e.id).length }))}
@@ -1016,6 +1067,16 @@ function RemoteAdminDashboard() {
         onPost={(input) => postOpeningAsAdmin(adminOpeningToApi(input))}
         rotation={<RemoteRotationPanel />}
         payments={<AdminPayments />}
+        messages={
+          submissions.data ? (
+            <AdminMessages messages={submissions.data} onHandled={(id, handled) => markHandled(id, handled)} />
+          ) : submissions.error ? (
+            <FormMessage status="error" message={errorText(submissions.error)} />
+          ) : (
+            <Skeleton className="h-40" />
+          )
+        }
+        waitingMessages={submissions.data?.filter(needsAnswer).length}
         access={<AdminAccessPanel />}
         agreement={<AgreementPanel members={all.length} />}
       />
@@ -1027,7 +1088,7 @@ function RemoteAdminDashboard() {
 function AdminAccessPanel() {
   const [email, setEmail] = useState("");
   const [state, setState] = useState<{
-    status: "idle" | "loading" | "success" | "error";
+    status: "idle" | "loading" | "error";
     message: string;
     field?: string;
   }>({
@@ -1040,7 +1101,8 @@ function AdminAccessPanel() {
     setState({ status: "loading", message: "" });
     try {
       const res = await grantAdmin(email.trim());
-      setState({ status: "success", message: `${res.email} is now an admin. They see the admin view next time they sign in.` });
+      setState({ status: "idle", message: "" });
+      toast(`${res.email} is now an admin. They see the admin view next time they sign in.`);
       setEmail("");
     } catch (err) {
       const field = err instanceof ApiFailure ? err.errors?.email : undefined;
@@ -1066,12 +1128,12 @@ function AdminAccessPanel() {
           required
         />
         <div>
-          <Button type="submit" disabled={state.status === "loading" || !email.trim()}>
+          <Button type="submit" busy={state.status === "loading"} disabled={!email.trim()}>
             <ShieldCheck aria-hidden className="size-4" />
             {state.status === "loading" ? "Giving access..." : "Make admin"}
           </Button>
         </div>
-        <FormMessage status={state.status === "loading" || state.status === "idle" ? "idle" : state.status} message={state.message} />
+        <FormMessage status={state.status === "error" ? "error" : "idle"} message={state.message} />
       </form>
       <AdminList />
     </Panel>
@@ -1082,20 +1144,10 @@ function AdminAccessPanel() {
 function AdminList() {
   const admins = useAdmins();
   const [removing, setRemoving] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState("");
+  const { save, busy, error: failure } = useSave();
 
-  async function remove(clerkId: string) {
-    setBusy(true);
-    setFailure("");
-    try {
-      await revokeAdmin(clerkId);
-      setRemoving(null);
-    } catch (e) {
-      setFailure(errorText(e));
-    } finally {
-      setBusy(false);
-    }
+  async function remove(clerkId: string, who: string) {
+    if (await save(() => revokeAdmin(clerkId), { done: `${who} is no longer an admin.` })) setRemoving(null);
   }
 
   return (
@@ -1134,8 +1186,8 @@ function AdminList() {
                   <span className="flex items-center gap-2">
                     <Button
                       size="sm"
-                      onClick={() => remove(a.clerkId)}
-                      disabled={busy}
+                      onClick={() => remove(a.clerkId, a.email ?? "That person")}
+                      busy={busy}
                     >
                       {busy ? "Removing..." : "Yes, remove"}
                     </Button>
@@ -1215,6 +1267,7 @@ function AgreementPanel({ members }: { members: number }) {
       setTitle(null);
       setBody(null);
       setConfirming(false);
+      toast(`Version ${res.agreement.version} of the agreement is live.`);
       setState({
         status: "success",
         message: everyone
@@ -1325,7 +1378,7 @@ function AgreementPanel({ members }: { members: number }) {
                 <Button
                   size="sm"
                   onClick={publish}
-                  disabled={state.status === "loading"}
+                  busy={state.status === "loading"}
                 >
                   {state.status === "loading"
                     ? "Publishing..."
@@ -1375,10 +1428,6 @@ function AgreementPanel({ members }: { members: number }) {
   );
 }
 
-function errorText(e: unknown) {
-  return e instanceof Error && e.message ? e.message : "Something went wrong. Please try again.";
-}
-
 /** An opening's line with full names, fetched only once its card is opened. */
 function AdminRemoteLine({
   id,
@@ -1411,7 +1460,7 @@ function AdminRemoteLine({
     stintStart: e.stintStart,
     stintEnd: e.stintEnd,
     approved: rotation ? e.approved : undefined,
-    resume: e.hasResume ? <ResumeButton whose={`${e.name}'s resume`} load={() => memberResumeAsAdmin(e.memberId)} /> : undefined,
+    resume: e.hasResume ? <FileButton file={{ title: `${e.name}'s resume`, load: () => memberResumeAsAdmin(e.memberId) }}>View resume</FileButton> : undefined,
   }));
   return (
     <RotationLineView

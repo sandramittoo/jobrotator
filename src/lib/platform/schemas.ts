@@ -5,6 +5,7 @@
 import { z } from "zod";
 import { CATEGORIES, LOCATIONS, PAY_PERIODS } from "@/data/jobs";
 import { COVER_REASONS, CREDENTIAL_KINDS, GROUPS, WORK_KINDS } from "./types";
+import { fullDate, secondStart } from "./turns";
 
 const text = (max: number) => z.string().trim().max(max);
 const required = (msg: string, max = 120) => z.string().trim().min(1, msg).max(max);
@@ -136,7 +137,18 @@ export const openingSchema = z
     message: "Add an end date.",
     path: ["end"],
   })
-  .refine((o) => !o.end || o.end >= o.start, { message: "The end date is before the start.", path: ["end"] });
+  .refine((o) => !o.end || o.end >= o.start, { message: "The end date is before the start.", path: ["end"] })
+  .superRefine((o, ctx) => {
+    // The last stint is cut short to fit the end date, but a role over before a second person could start is not a rotation.
+    if (!o.rotation || !o.end || o.end < o.start) return;
+    const second = secondStart(o.start, o.rotation.stintWeeks);
+    if (o.end < second)
+      ctx.addIssue({
+        code: "custom",
+        path: ["end"],
+        message: `This ends before a second person could start. End it on or after ${fullDate(second)}, or choose a one-off line.`,
+      });
+  });
 
 /** Flattens zod issues into { "skills.0.title": "message" } for the form. */
 export function issues(error: z.ZodError) {

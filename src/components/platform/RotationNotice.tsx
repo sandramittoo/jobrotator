@@ -10,17 +10,12 @@ import {
   ordinal,
   shortDate,
 } from "@/lib/platform/format";
+import type { MemberWork } from "@/lib/platform/remote";
+import { payFromApi } from "@/lib/platform/remoteViews";
 import type { Opening } from "@/lib/platform/types";
+import { toast } from "@/lib/toast";
+import { LeaveWork, type OnLeave } from "./LeaveWork";
 import { Chip, Panel, PanelTitle } from "./ui";
-
-/** A stint the member has booked or is working. */
-export type StintItem = {
-  openingId: string;
-  title: string;
-  employer: string;
-  start: string;
-  end: string;
-};
 
 /** The member's turn in a rotation group: "3rd of 6". */
 export type TurnItem = {
@@ -35,52 +30,79 @@ export type TurnItem = {
 };
 
 /**
- * "You are in rotation": the stints the member has booked, then the rotation
+ * The work the member has said yes to, each with a way out, then the rotation
  * groups they are in and their turn in each. Nothing when there are neither.
  */
 export function RotationBanner({
-  stints,
+  work,
   turns,
   today,
+  onLeave,
 }: {
-  stints: StintItem[];
+  work: MemberWork[];
   turns: TurnItem[];
   today: string;
+  onLeave: OnLeave;
 }) {
-  if (stints.length === 0 && turns.length === 0) return null;
+  if (work.length === 0 && turns.length === 0) return null;
+  const rotating = turns.length > 0 || work.some((w) => w.rotation);
   return (
     <section
       aria-labelledby="rotation-title"
-      className="rounded-[0.875rem] bg-ink p-5 text-paper sm:p-6"
+      className="on-ink rounded-[0.875rem] bg-ink p-5 text-paper sm:p-6"
     >
       <h2
         id="rotation-title"
         className="flex items-center gap-2 font-display text-xl font-bold tracking-[-0.02em]"
       >
-        <RefreshCcw aria-hidden className="size-5 text-accent" />
-        You are in rotation
+        {rotating ? (
+          <RefreshCcw aria-hidden className="size-5 text-accent" />
+        ) : (
+          <CalendarCheck aria-hidden className="size-5 text-accent" />
+        )}
+        {rotating ? "You are in rotation" : "Your work"}
       </h2>
       <ul className="mt-4 flex flex-col gap-3">
-        {stints.map((s) => {
-          const now = s.start <= today;
+        {work.map((w) => {
+          const now = w.start <= today;
+          const what = w.rotation
+            ? now
+              ? "On your stint now"
+              : "Your stint is booked"
+            : now
+              ? "Working now"
+              : "Booked";
           return (
             <li
-              key={`stint-${s.openingId}-${s.start}`}
-              className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl bg-paper/10 p-4"
+              key={`work-${w.openingId}-${w.start}`}
+              className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-xl bg-paper/10 p-4"
             >
               <CalendarCheck
                 aria-hidden
                 className="size-5 shrink-0 text-accent"
               />
-              <p className="min-w-0 flex-1">
-                <strong className="font-semibold">
-                  {now ? "On your stint now" : "Your stint is booked"}:
-                </strong>{" "}
-                {s.title} at {s.employer}
+              <p className="min-w-0 flex-1 basis-52">
+                <strong className="font-semibold">{what}:</strong> {w.title} at{" "}
+                {w.employer}
+                <span className="block text-sm text-paper/80">
+                  {w.end === today
+                    ? "Today is your last day"
+                    : w.end
+                      ? dateRange(w.start, w.end)
+                      : `From ${shortDate(w.start, true)}, with no end date`}
+                  {w.location && ` · ${w.workplace === "Remote" ? "Remote" : w.location}`}
+                  {w.pay !== undefined && ` · ${formatPay(payFromApi(w.pay))}`}
+                </span>
+                {w.contactEmail && (
+                  <span className="mt-1 block text-sm text-paper/80">
+                    Ask for {w.contact}:{" "}
+                    <a href={`mailto:${w.contactEmail}`} className="break-words text-paper underline underline-offset-4">
+                      {w.contactEmail}
+                    </a>
+                  </span>
+                )}
               </p>
-              <span className="text-sm text-paper/80">
-                {dateRange(s.start, s.end)}
-              </span>
+              <LeaveWork work={w} today={today} onLeave={onLeave} />
             </li>
           );
         })}
@@ -153,16 +175,22 @@ export function ApplyPanel({
     id: string;
     message: string;
   } | null>(null);
+  const [all, setAll] = useState(false);
   if (roles.length === 0) return null;
+  // A long list would leave a hole beside it, so it starts short. Never hide one they applied to, or hide just one.
+  const first = roles.filter((r, i) => i < 3 || r.applied);
+  const short = !all && roles.length - first.length > 1;
 
   async function run(
     id: string,
     action: (openingId: string) => Promise<string | null>,
+    done: string,
   ) {
     setBusy(id);
     setFailure(null);
     const message = await action(id);
     if (message) setFailure({ id, message });
+    else toast(done);
     setBusy(null);
   }
 
@@ -185,7 +213,7 @@ export function ApplyPanel({
         </div>
       )}
       <ul className="flex flex-col divide-y divide-line">
-        {roles.map(({ opening: o, employer, applied, inLine, inReview }) => (
+        {(short ? first : roles).map(({ opening: o, employer, applied, inLine, inReview }) => (
           <li
             key={o.id}
             className="flex flex-wrap items-center gap-x-4 gap-y-2 py-4"
@@ -225,16 +253,16 @@ export function ApplyPanel({
               <Button
                 size="sm"
                 variant="ghost"
-                disabled={busy === o.id}
-                onClick={() => run(o.id, onWithdraw)}
+                busy={busy === o.id}
+                onClick={() => run(o.id, onWithdraw, `You have withdrawn from ${o.title}.`)}
               >
                 {busy === o.id ? "Withdrawing..." : "Withdraw"}
               </Button>
             ) : (
               <Button
                 size="sm"
-                disabled={busy === o.id}
-                onClick={() => run(o.id, onApply)}
+                busy={busy === o.id}
+                onClick={() => run(o.id, onApply, `You have applied for ${o.title}.`)}
               >
                 {busy === o.id ? "Applying..." : "Apply"}
               </Button>
@@ -242,6 +270,11 @@ export function ApplyPanel({
           </li>
         ))}
       </ul>
+      {short && (
+        <Button size="sm" variant="outline" className="mt-2 self-start" onClick={() => setAll(true)}>
+          Show all {roles.length} roles
+        </Button>
+      )}
     </Panel>
   );
 }

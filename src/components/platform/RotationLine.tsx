@@ -1,6 +1,6 @@
 "use client";
 
-import { BadgeCheck, CalendarRange, Check, Info, Mail, MapPin, Phone, SkipForward, Square, UserRound } from "lucide-react";
+import { BadgeCheck, CalendarRange, Check, Info, Mail, MapPin, Phone, RotateCcw, SkipForward, Square, UserRound } from "lucide-react";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Button } from "@/components/ui/Button";
 import { Textarea } from "@/components/ui/fields";
@@ -10,7 +10,9 @@ import { dateRange, TIER_LABELS, timeLeft } from "@/lib/platform/format";
 import { businessDay, nameShown } from "@/lib/platform/rotation";
 import { platform } from "@/lib/platform/store";
 import type { Member, Opening, OpeningStatus, QueueState, RotationPlan } from "@/lib/platform/types";
+import { useSave } from "@/lib/useSave";
 import { BuyoutControl } from "./BuyoutControl";
+import { EndWork } from "./EndWork";
 import { Chip, QueueStateChip } from "./ui";
 
 const SHOWN = 6;
@@ -109,6 +111,8 @@ export type LineRow = {
   /** A booked stint on a rotation role, first and last day. */
   stintStart?: string | null;
   stintEnd?: string | null;
+  /** Hired for good, so their work here is no longer the line's to end. */
+  hired?: boolean;
 };
 
 /**
@@ -136,8 +140,11 @@ export function RotationLineView({
   view,
   rotation = null,
   openToAnyone = false,
+  dates,
   onPass,
   onEndStint,
+  onEndWork,
+  onOfferAgain,
   onDecide,
 }: {
   rows: LineRow[];
@@ -148,10 +155,16 @@ export function RotationLineView({
   rotation?: RotationPlan | null;
   /** Everyone matches equally, so the skill match says nothing and is left out. */
   openToAnyone?: boolean;
+  /** The role's first and last day: what someone on a one-off line said yes to. */
+  dates?: { start: string; end: string | null };
   /** Employer only: pass on the next person, with a reason for Job Rotator staff. */
   onPass?: (reason: string) => Promise<unknown>;
-  /** Employer only: the stint under way finishes today. */
+  /** Employer only: the stint under way finishes today. Left out where onEndWork covers it. */
   onEndStint?: () => Promise<unknown>;
+  /** Employer only: end one person's work, call it off, or say they never came. */
+  onEndWork?: (memberId: string, notStarted: boolean) => Promise<unknown>;
+  /** Employer only: offer it again to whoever let their offer run out. */
+  onOfferAgain?: () => Promise<unknown>;
   /** Rotation roles: accept someone into the group, or turn them down with a reason for Job Rotator staff. */
   onDecide?: (memberId: string, accept: boolean, reason?: string) => Promise<unknown>;
 }) {
@@ -173,9 +186,13 @@ export function RotationLineView({
   const deciding = rotation && onDecide && (status === "open" || status === "paused") ? onDecide : undefined;
   const review = order?.review ?? [];
   const reviewShown = allReview ? review : review.slice(0, SHOWN);
+  const missed = allRows.filter((r) => r.state === "expired").length;
   const controls =
-    status === "open" && (onPass || onEndStint) ? (
+    status === "open" && (onPass || onEndStint || onOfferAgain) ? (
       <LineControls
+        missed={missed}
+        nobodyLeft={!someoneNext && review.length === 0 && allRows.length > 0}
+        onOfferAgain={missed > 0 ? onOfferAgain : undefined}
         onPass={someoneNext ? onPass : undefined}
         onEndStint={underway && underway.stintEnd !== today ? onEndStint : undefined}
         endingName={underway?.name}
@@ -250,6 +267,8 @@ export function RotationLineView({
           const stintOver = entry.state === "accepted" && !!entry.stintEnd && entry.stintEnd < today;
           const done = entry.state === "declined" || entry.state === "expired" || entry.state === "skipped" || stintOver;
           const onStint = onStintNow(entry);
+          const work = rotation ? entry.stintStart && { start: entry.stintStart, end: entry.stintEnd ?? null } : dates;
+          const ending = onEndWork && entry.state === "accepted" && !stintOver && !entry.hired && work;
           return (
             <li key={entry.key}>
               {order && i > 0 && i === groupEnds && i < order.live.length && (
@@ -299,11 +318,17 @@ export function RotationLineView({
                       )}
                     </p>
                   )}
-                  {(entry.resume || (deciding && canChange(entry, today))) && (
+                  {(entry.resume || ending || (deciding && canChange(entry, today))) && (
                     <div className="mt-3 flex flex-wrap items-center gap-2">
                       {entry.resume}
+                      {ending && <EndWork name={entry.name} {...ending} today={today} onEnd={(notStarted) => onEndWork(entry.key, notStarted)} />}
                       {deciding && canChange(entry, today) && <Decide entry={entry} onDecide={deciding} />}
                     </div>
+                  )}
+                  {entry.hired && (
+                    <p className="mt-2">
+                      <Chip tone="ink">Hired permanently</Chip>
+                    </p>
                   )}
                   {entry.extra && <div className="mt-3">{entry.extra}</div>}
                 </div>
@@ -330,7 +355,7 @@ export function RotationLineView({
             ? "You choose who joins the group. Turns then go to whoever has waited longest since their last stint, and after a stint that person goes to the back of the line. Everyone here has signed the member agreement."
             : "The company chooses the group. Turn order: longest wait since the last stint or joining, then application date, then join date. Membership plan never changes a place."
           : view === "employer"
-            ? "The order is set by skill match, then city, then who has waited longest. Everyone here has signed the member agreement. You see a name and resume once someone is offered the work or applies."
+            ? "The order is set by skill match, then city, then who has waited longest. Everyone here has signed the member agreement. You see a name and resume once someone is offered the work or applies, and their phone and email once they say yes."
             : "Order: skill match, then city, then longest wait, then join date. Membership plan never changes a place."}
       </p>
     </div>
@@ -364,7 +389,7 @@ function RowFacts({ entry, openToAnyone, certified }: { entry: LineRow; openToAn
             <span aria-hidden>·</span>
             <span className="inline-flex items-center gap-1">
               <BadgeCheck aria-hidden className="size-3.5" />
-              Certificates checked
+              Certificates on their profile
             </span>
           </>
         )}
@@ -385,26 +410,20 @@ function RowFacts({ entry, openToAnyone, certified }: { entry: LineRow; openToAn
  */
 function Decide({ entry, onDecide }: { entry: LineRow; onDecide: (memberId: string, accept: boolean, reason?: string) => Promise<unknown> }) {
   const [asking, setAsking] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const { save, busy, busyWith, error, setError } = useSave();
 
   async function decide(accept: boolean, reason?: string) {
-    setBusy(true);
-    setError("");
-    try {
-      await onDecide(entry.key, accept, reason);
-      setAsking(false);
-    } catch (e) {
-      setError(e instanceof Error && e.message ? e.message : "Something went wrong. Please try again.");
-    } finally {
-      setBusy(false);
-    }
+    const worked = await save(() => onDecide(entry.key, accept, reason), {
+      key: accept ? "accept" : "turn-down",
+      done: accept ? `${entry.name} is in the group.` : `${entry.name} is not in the group.`,
+    });
+    if (worked) setAsking(false);
   }
 
   return (
     <>
       {entry.approved !== true && (
-        <Button size="sm" disabled={busy} aria-label={`Accept ${entry.name} into the group`} onClick={() => void decide(true)}>
+        <Button size="sm" busy={busyWith === "accept"} disabled={busy} aria-label={`Accept ${entry.name} into the group`} onClick={() => void decide(true)}>
           <Check aria-hidden className="size-3.5" />
           {entry.approved === false ? "Accept after all" : "Accept"}
         </Button>
@@ -484,7 +503,7 @@ function ReasonForm({
       />
       {error && <FormMessage status="error" message={error} />}
       <div className="flex flex-wrap gap-2">
-        <Button type="submit" size="sm" disabled={busy}>
+        <Button type="submit" size="sm" busy={busy}>
           {busy ? "Saving..." : submit}
         </Button>
         <Button size="sm" variant="ghost" onClick={onCancel} disabled={busy}>
@@ -496,49 +515,63 @@ function ReasonForm({
 }
 
 /**
- * The employer's two levers on a line: pass on the next person (with a reason
- * Job Rotator staff read) and end the stint under way. Each opens inline and
- * shows the server's message if it fails.
+ * The employer's levers on a line: pass on the next person (with a reason
+ * Job Rotator staff read), offer it again to whoever missed it, and end the
+ * stint under way. Each opens inline,
+ * says so in a toast when it worked and shows the server's message if not.
  */
 function LineControls({
+  missed,
+  nobodyLeft,
+  onOfferAgain,
   onPass,
   onEndStint,
   endingName,
 }: {
+  /** How many people let their offer run out. */
+  missed: number;
+  /** Everyone has answered, been passed over or let it run out. */
+  nobodyLeft: boolean;
+  onOfferAgain?: () => Promise<unknown>;
   onPass?: (reason: string) => Promise<unknown>;
   onEndStint?: () => Promise<unknown>;
   endingName?: string;
 }) {
   const [open, setOpen] = useState<"pass" | "end" | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [done, setDone] = useState("");
+  const { save, busy, error, setError } = useSave();
 
-  if (!onPass && !onEndStint && !done) return null;
+  if (!onPass && !onEndStint && !onOfferAgain && !nobodyLeft) return null;
 
   function toggle(which: "pass" | "end") {
     setOpen((v) => (v === which ? null : which));
     setError("");
-    setDone("");
   }
 
-  async function run(action: () => Promise<unknown>, message: string) {
-    setBusy(true);
-    setError("");
-    try {
-      await action();
-      setOpen(null);
-      setDone(message);
-    } catch (e) {
-      setError(e instanceof Error && e.message ? e.message : "Something went wrong. Please try again.");
-    } finally {
-      setBusy(false);
-    }
+  async function run(action: () => Promise<unknown>, done: string) {
+    if (await save(action, { done })) setOpen(null);
   }
 
   return (
     <div className="mt-4 border-t border-line pt-4">
+      {nobodyLeft && (
+        <p className="mb-3 text-sm text-ink-soft">
+          Nobody else is in line right now. New members who fit join it by themselves
+          {onOfferAgain && `, and you can offer it again to the ${missed === 1 ? "person" : `${missed} people`} who missed it`}.
+        </p>
+      )}
       <div className="flex flex-wrap gap-2">
+        {onOfferAgain && (
+          <Button
+            size="sm"
+            variant={nobodyLeft ? "primary" : "outline"}
+            busy={busy && open === null}
+            disabled={busy}
+            onClick={() => void run(onOfferAgain, missed === 1 ? "Offered again to the person who missed it." : `Back in line for the ${missed} people who missed it.`)}
+          >
+            <RotateCcw aria-hidden className="size-3.5" />
+            Offer it again ({missed} missed it)
+          </Button>
+        )}
         {onPass && (
           <Button size="sm" variant="outline" aria-expanded={open === "pass"} onClick={() => toggle("pass")}>
             <SkipForward aria-hidden className="size-3.5" />
@@ -569,10 +602,10 @@ function LineControls({
       {open === "end" && onEndStint && (
         <div className="mt-3 flex animate-rise flex-col gap-3 rounded-xl bg-surface p-4">
           <p className="text-sm text-fg">
-            {endingName ? `${endingName}'s` : "Their"} stint ends today. They are free from tomorrow.
+            {endingName ? `${endingName}'s` : "Their"} stint ends today, and they are free from tomorrow. We tell them, and offer the rest to the next person in line.
           </p>
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" disabled={busy} onClick={() => void run(onEndStint, "The stint ends today.")}>
+            <Button size="sm" busy={busy} onClick={() => void run(onEndStint, `${endingName ? `${endingName}'s` : "The"} stint ends today.`)}>
               {busy ? "Ending..." : "Yes, end it today"}
             </Button>
             <Button size="sm" variant="ghost" onClick={() => toggle("end")} disabled={busy}>
@@ -585,11 +618,6 @@ function LineControls({
       {error && open !== "pass" && (
         <div className="mt-3">
           <FormMessage status="error" message={error} />
-        </div>
-      )}
-      {done && !error && (
-        <div className="mt-3">
-          <FormMessage status="success" message={done} />
         </div>
       )}
     </div>

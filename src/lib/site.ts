@@ -39,4 +39,4 @@ export const CONTACT = {
 };
 
 /** The date the Privacy Policy and Terms were last updated. */
-export const LEGAL_UPDATED = "2026-12-17";
+export const LEGAL_UPDATED = "2026-12-26";

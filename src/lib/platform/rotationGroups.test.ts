@@ -8,7 +8,9 @@ import {
   canApply,
   decide,
   endStints,
+  freeStint,
   isEligible,
+  leave,
   matchTier,
   nameShown,
   placeInLine,
@@ -317,5 +319,48 @@ describe("rotation roles", () => {
     opening = respond(opening, offered(opening), true, NOW);
     const offer = opening.queue.find((e) => e.state === "offered")!;
     expect(offer.respondBy).toBe(new Date(NOW.getTime() + 48 * 3_600_000).toISOString());
+  });
+});
+
+describe("free dates on a rotation role", () => {
+  const day = (n: number) => addDays(TODAY, n);
+  // Role from day 7, two-week stints.
+  it.each([
+    ["none booked", [], 7, 20],
+    ["one booked", [[7, 20]], 21, 34],
+    ["the first given up", [[21, 34]], 7, 20],
+    ["a gap shorter than a stint", [[17, 30]], 7, 16],
+    ["a gap too short to offer", [[13, 26]], 27, 40],
+    ["the first ended early", [[7, 9], [21, 34]], 10, 20],
+  ] as [string, number[][], number, number][])("%s", (_n, booked, from, to) => {
+    const stints = booked.map(([a, b]) => ({ start: day(a), end: day(b) }));
+    expect(freeStint(day(7), null, 2, stints, TODAY)).toEqual({ start: day(from), end: day(to) });
+  });
+});
+
+describe("leaving work", () => {
+  it("frees the place on a one-off role and opens it up again", () => {
+    let opening = run(role({ rotation: null }), [1, 2].map((n) => person(n)), NOW);
+    const first = offered(opening);
+    opening = respond(opening, first, true, NOW);
+    expect(opening.status).toBe("filled");
+    const after = advance(leave(opening, first, null), NOW);
+    expect(after.status).toBe("open");
+    expect(after.queue.find((e) => e.memberId === first)!.state).toBe("declined");
+    expect(offered(after)).not.toBe(first);
+  });
+
+  it("offers cover for the rest of a stint the same day", () => {
+    let opening = run(role({ start: TODAY }), [1, 2, 3, 4].map((n) => person(n)), NOW);
+    const first = offered(opening);
+    opening = respond(opening, first, true, NOW);
+    opening = respond(opening, offered(opening), true, NOW);
+    expect(opening.queue.some((e) => e.state === "offered")).toBe(false);
+
+    const after = advance(leave(opening, first, TODAY), NOW);
+    expect(after.queue.find((e) => e.memberId === first)!.stintEnd).toBe(TODAY);
+    const cover = offered(after);
+    const booked = respond(after, cover, true, NOW).queue.find((e) => e.memberId === cover)!;
+    expect([booked.stintStart, booked.stintEnd]).toEqual([addDays(TODAY, 1), addDays(TODAY, 13)]);
   });
 });

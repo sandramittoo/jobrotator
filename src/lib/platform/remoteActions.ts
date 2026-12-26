@@ -5,7 +5,7 @@
  * setTokenGetter, or pass one in `getToken`.
  */
 import { mutate } from "swr";
-import { apiFetch, type GetToken } from "@/lib/apiClient";
+import { apiFetch, apiFile, type GetToken } from "@/lib/apiClient";
 import type { components } from "@/lib/api-types/api";
 import type {
   AdminOpeningBody,
@@ -13,7 +13,6 @@ import type {
   MemberPatchBody,
   NewBuyoutBody,
   NewOpeningBody,
-  OpenResume,
 } from "./remoteTypes";
 import type { Agreement } from "./types";
 
@@ -142,17 +141,52 @@ export function postOpeningAsAdmin(input: AdminOpeningBody, opts?: Opts) {
   return send("POST", "/v1/admin/openings", input, opts, ...OPENINGS);
 }
 
-export function setOpeningStatus(id: string, status: S["OpeningStatus"], opts?: Opts) {
-  return send("PATCH", `/v1/me/openings/${id}/status`, { status }, opts, ...OPENINGS);
+/** Employer: open, pause or close a role. `endWork`, only with closed, also ends or calls off the work people said yes to. */
+export function setOpeningStatus(id: string, status: S["OpeningStatus"], endWork = false, opts?: Opts) {
+  return send("PATCH", `/v1/me/openings/${id}/status`, { status, endWork }, opts, ...OPENINGS);
 }
 
-export function setOpeningStatusAsAdmin(id: string, status: S["OpeningStatus"], opts?: Opts) {
-  return send("PATCH", `/v1/admin/openings/${id}/status`, { status }, opts, ...OPENINGS);
+/** Employer: change a role that is still running. The people in line keep their places. Pay in cents. */
+export function editOpening(id: string, changes: S["EditOpeningInput"], opts?: Opts) {
+  return send("PATCH", `/v1/me/openings/${id}`, changes, opts, ...OPENINGS);
+}
+
+/** Employer: offer a role again to everyone whose offer ran out before they answered. */
+export function offerAgain(id: string, opts?: Opts) {
+  return send("POST", `/v1/me/openings/${id}/offer-again`, undefined, opts, ...OPENINGS, "/v1/me/activity");
+}
+
+/** Employer: end someone's work today, call it off before it starts, or say they never came. They are told. */
+export function endWorkFor(openingId: string, memberId: string, notStarted: boolean, opts?: Opts) {
+  return send("POST", `/v1/me/openings/${openingId}/people/${memberId}/end`, { notStarted }, opts, ...OPENINGS, "/v1/me/activity");
+}
+
+/** Employer: vouch for someone's work in one placement. It cannot be taken back. */
+export function giveReference(placementId: string, opts?: Opts) {
+  return send("POST", `/v1/me/placed/${placementId}/reference`, undefined, opts, "/v1/me/placed");
+}
+
+export function updateEmployer(changes: Pick<S["Employer"], "name" | "contact" | "location">, opts?: Opts) {
+  return send("PATCH", "/v1/me/employer", changes, opts, "/v1/me/employer", "/v1/jobs", "/v1/admin/employers");
+}
+
+export function setOpeningStatusAsAdmin(id: string, status: S["OpeningStatus"], endWork = false, opts?: Opts) {
+  return send("PATCH", `/v1/admin/openings/${id}/status`, { status, endWork }, opts, ...OPENINGS);
 }
 
 /** Employer: offer to buy out a member's contract and hire them permanently. */
 export function offerBuyout(input: NewBuyoutBody, opts?: Opts) {
   return send("POST", "/v1/me/buyouts", input, opts, ...BUYOUTS);
+}
+
+/** Employer: take back a buyout nobody has answered yet. */
+export function withdrawBuyout(id: string, opts?: Opts) {
+  return send("DELETE", `/v1/me/buyouts/${id}`, undefined, opts, ...BUYOUTS);
+}
+
+/** Admin: call off a buyout that was accepted and never paid. The member goes back to their lines. */
+export function callOffBuyout(id: string, opts?: Opts) {
+  return send("DELETE", `/v1/admin/buyouts/${id}`, undefined, opts, ...BUYOUTS, ...MEMBER, ...OPENINGS);
 }
 
 /** Member: accept or decline a buyout. Accepting means they are hired and leave every line. */
@@ -165,9 +199,14 @@ export function markBuyoutPaid(id: string, opts?: Opts) {
   return send("POST", `/v1/admin/buyouts/${id}/paid`, undefined, opts, ...BUYOUTS);
 }
 
-/** Admin: mark a member's degree or certificate as checked (or not). */
-export function verifyCredential(credentialId: string, verified: boolean, opts?: Opts) {
-  return send("POST", `/v1/admin/credentials/${credentialId}/verify`, { verified }, opts, "/v1/admin/members", "/v1/me/member");
+/** Admin: mark a member's degree or certificate as checked (or not). They read the reason when it was not accepted. */
+export function verifyCredential(credentialId: string, verified: boolean, reason?: string, opts?: Opts) {
+  return send("POST", `/v1/admin/credentials/${credentialId}/verify`, { verified, reason: reason ?? null }, opts, "/v1/admin/members", "/v1/me/member");
+}
+
+/** Admin: a message from the site's forms has been dealt with, or has not after all. */
+export function markHandled(id: string, handled: boolean, opts?: Opts) {
+  return send("PATCH", `/v1/admin/submissions/${id}`, { handled }, opts, "/v1/admin/submissions");
 }
 
 /** Admin: give someone who has signed up admin access, by the email they signed up with. */
@@ -218,11 +257,9 @@ export async function uploadProof(id: string, file: File, opts?: Opts) {
   return res;
 }
 
-/** Admin: a link to a member's proof file, valid for five minutes. Each read is recorded. */
-export async function proofUrl(credentialId: string, opts?: Opts) {
-  const res = await apiFetch<{ url: string }>(`/v1/admin/credentials/${credentialId}/proof`, { getToken: opts?.getToken });
-  return res.url;
-}
+/** Admin: a member's proof file. Each read is recorded. */
+export const proofFile = (credentialId: string, opts?: Opts) =>
+  apiFile(`/v1/admin/credentials/${credentialId}/proof`, { getToken: opts?.getToken });
 
 /* ---------- rotation groups ---------- */
 
@@ -288,15 +325,39 @@ export function deleteResume(opts?: Opts) {
   return send("DELETE", "/v1/me/member/resume", undefined, opts, "/v1/me/member");
 }
 
-/** Each of these gives a link that lasts five minutes. Company and staff reads are recorded. */
-export const ownResume = (opts?: Opts) => apiFetch<OpenResume>("/v1/me/member/resume", { getToken: opts?.getToken });
+/** Member: whether anyone who scans their card can open their resume. */
+export function setResumeOnCard(onCard: boolean, opts?: Opts) {
+  return send("PATCH", "/v1/me/member/resume", { onCard }, opts, "/v1/me/member", "/v1/cards/");
+}
+
+/** Each of these is the file itself. Company, staff and card reads are recorded. */
+export const ownResume = (opts?: Opts) => apiFile("/v1/me/member/resume", { getToken: opts?.getToken });
 export const candidateResume = (openingId: string, memberId: string, opts?: Opts) =>
-  apiFetch<OpenResume>(`/v1/me/openings/${openingId}/candidates/${memberId}/resume`, { getToken: opts?.getToken });
+  apiFile(`/v1/me/openings/${openingId}/candidates/${memberId}/resume`, { getToken: opts?.getToken });
 export const memberResumeAsAdmin = (memberId: string, opts?: Opts) =>
-  apiFetch<OpenResume>(`/v1/admin/members/${memberId}/resume`, { getToken: opts?.getToken });
+  apiFile(`/v1/admin/members/${memberId}/resume`, { getToken: opts?.getToken });
 /** Employer: the CV file someone sent with a job board application. */
 export const applicantCv = (openingId: string, applicationId: string, opts?: Opts) =>
-  apiFetch<OpenResume>(`/v1/me/openings/${openingId}/applications/${applicationId}/cv`, { getToken: opts?.getToken });
+  apiFile(`/v1/me/openings/${openingId}/applications/${applicationId}/cv`, { getToken: opts?.getToken });
+/** Anyone with the card, signed in or not, while its owner shows their resume on it. */
+export const cardResume = (token: string) => apiFile(`/v1/cards/${encodeURIComponent(token)}/resume`, { auth: false });
+
+/** Member: end work early, or give it up before it starts. `notStarted` only counts on its first day. The company is told. */
+export function leaveWork(openingId: string, input: { notStarted: boolean; reason: string }, opts?: Opts) {
+  return send(
+    "POST",
+    `/v1/me/member/work/${openingId}/leave`,
+    { notStarted: input.notStarted, reason: input.reason.trim() || null },
+    opts,
+    ...MEMBER,
+    ...OPENINGS,
+  ) as Promise<{ lastDay: string | null }>;
+}
+
+/** Member: out of a role's line, and not offered it again unless they apply. */
+export function leaveLine(openingId: string, opts?: Opts) {
+  return send("POST", `/v1/me/member/lines/${openingId}/leave`, undefined, opts, ...MEMBER, ...OPENINGS);
+}
 
 /** Employer: pass on the next person in line. The reason goes to Job Rotator staff, never to the member. */
 export function passOnNext(openingId: string, reason: string, opts?: Opts) {
@@ -330,10 +391,10 @@ export function addNiche(field: S["Category"], name: string, opts?: Opts) {
 
 /* ---------- payments ---------- */
 
-/** Asks the API for a Stripe payment page and goes there. */
+/** Asks the API for a page on Stripe and goes there. */
 async function openCheckout(path: string, json?: unknown, opts?: Opts & { auth?: boolean }) {
   const res = await apiFetch<{ url?: string }>(path, { method: "POST", json, getToken: opts?.getToken, auth: opts?.auth });
-  if (!res.url) throw new Error("We could not open the payment page. Please try again.");
+  if (!res.url) throw new Error("We could not open Stripe's page. Please try again.");
   window.location.assign(res.url);
 }
 
@@ -346,12 +407,29 @@ export const featureOpening = (openingId: string) => openCheckout("/v1/checkout/
 /** Member: pay for their plan each month. */
 export const payMembership = () => openCheckout("/v1/me/subscription/checkout");
 
+/** Member: Stripe's page for changing the card their membership is paid with. */
+export const openCardPage = () => openCheckout("/v1/me/subscription/card");
+
 /** Employer: pay a buyout the member has accepted. */
 export const payBuyout = (id: string) => openCheckout(`/v1/me/buyouts/${id}/checkout`);
 
 /** Member: stop the membership at the end of the paid month, or keep it going after all. */
 export function setRenewal(renew: boolean, opts?: Opts) {
   return send("PATCH", "/v1/me/subscription", { renew }, opts, "/v1/me/subscription");
+}
+
+/** The PDF behind something they paid for. */
+export const receiptFile = (id: string, opts?: Opts) => apiFile(`/v1/me/receipts/${id}`, { getToken: opts?.getToken });
+export const receiptAsAdmin = (paymentId: string, opts?: Opts) => apiFile(`/v1/admin/payments/${paymentId}/receipt`, { getToken: opts?.getToken });
+/** For whoever just came back from paying, signed in or not. It names nobody. */
+export const sessionReceipt = (sessionId: string) => apiFile(`/v1/checkout/sessions/${encodeURIComponent(sessionId)}/receipt`, { auth: false });
+
+/** Member: Stripe's page for connecting their bank account, or for looking after one that is connected. */
+export const openPayoutAccount = () => openCheckout("/v1/me/payouts/account");
+
+/** Member: send a buyout the company has paid in to their own bank account. */
+export function sendMyBuyout(id: string, opts?: Opts) {
+  return send("POST", `/v1/me/buyouts/${id}/payout`, undefined, opts, ...BUYOUTS, "/v1/me/payouts");
 }
 
 /** Everything a payment can change. The job board is cached for a minute, so that copy is replaced first. */

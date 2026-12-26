@@ -34,10 +34,13 @@ import type {
   LineEntry,
   MemberCardView,
   MyMember,
+  MyPayouts,
   MySubscription,
   Offer,
   OpeningWithCounts,
   PlacedPerson,
+  Receipt,
+  SiteSubmission,
 } from "./remoteTypes";
 import type { Agreement } from "./types";
 
@@ -84,6 +87,12 @@ export const useMyBuyouts = () => pick(useApi<{ buyouts: BuyoutView[] }>("/v1/me
 
 /** The member's paid membership and receipts. */
 export const useMySubscription = () => useApi<MySubscription>("/v1/me/subscription");
+
+/** The bank account a member is paid their buyout into. */
+export const useMyPayouts = () => useApi<MyPayouts>("/v1/me/payouts");
+
+/** What the signed-in member or company has paid for, newest first. */
+export const useMyReceipts = () => pick(useApi<{ receipts: Receipt[] }>("/v1/me/receipts"), "receipts");
 
 /* ---------- employer ---------- */
 
@@ -133,6 +142,7 @@ export const useAdminBuyouts = () =>
   pick(useApi<{ buyouts: BuyoutView[] }>("/v1/admin/buyouts"), "buyouts");
 
 /** Every payment taken, and what memberships bring in. */
+export const useSubmissions = () => pick(useApi<{ submissions: SiteSubmission[] }>("/v1/admin/submissions"), "submissions");
 export const useAdminPayments = () => useApi<AdminPaymentList>("/v1/admin/payments");
 
 /* ---------- public ---------- */

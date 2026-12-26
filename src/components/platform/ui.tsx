@@ -1,5 +1,8 @@
+"use client";
+
 import { ArrowRight, type LucideIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { useSearchParams } from "next/navigation";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { cn } from "@/lib/format";
 import { WORK_KIND_LABELS, type OpeningStatus, type QueueState, type WorkKind } from "@/lib/platform/types";
 
@@ -134,7 +137,6 @@ export function EmptyPanel({
   );
 }
 
-/** A row of tab buttons. Keeps state in the parent; arrow keys move between tabs. */
 const TABS_ID = "dashboard-tabs";
 
 /** Brings a dashboard's tabs up the screen, for shortcuts in the card at the top. On a phone the tab they open sits well below it. */
@@ -142,6 +144,21 @@ export function revealTabs() {
   setTimeout(() => document.getElementById(TABS_ID)?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
 }
 
+/**
+ * The open tab, starting from ?tab= in the address when it names one, so an
+ * email or a payment can lead straight to it.
+ */
+export function useTab<T extends string>(ids: readonly T[], first: T, forced: T | null = null) {
+  const named = useSearchParams().get("tab");
+  const asked = forced ?? ids.find((id) => id === named) ?? null;
+  const [at, setAt] = useState({ asked, tab: asked ?? first });
+  // A new address moves to its tab; dropping ?tab= leaves the one that is open.
+  if (asked !== at.asked) setAt({ asked, tab: asked ?? at.tab });
+  const setTab = (tab: T) => setAt({ asked, tab });
+  return [at.tab, setTab] as const;
+}
+
+/** A row of tab buttons. Keeps state in the parent; arrow keys move between tabs. */
 export function Tabs<T extends string>({
   tabs,
   value,
@@ -153,8 +170,17 @@ export function Tabs<T extends string>({
   onChange: (id: T) => void;
   label: string;
 }) {
+  const list = useRef<HTMLDivElement>(null);
+  // On a phone the row scrolls sideways, and a link can open a tab that is out of sight.
+  useEffect(() => {
+    const row = list.current;
+    const on = row?.querySelector<HTMLElement>(`[data-tab="${value}"]`);
+    if (!row || !on) return;
+    row.scrollLeft += on.getBoundingClientRect().left - row.getBoundingClientRect().left - (row.clientWidth - on.offsetWidth) / 2;
+  }, [value]);
   return (
     <div
+      ref={list}
       id={TABS_ID}
       role="tablist"
       aria-label={label}

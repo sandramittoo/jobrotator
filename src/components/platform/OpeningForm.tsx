@@ -11,6 +11,7 @@ import { issues, openingSchema } from "@/lib/platform/schemas";
 import type { NewOpening } from "@/lib/platform/store";
 import { COMMON_CERTIFICATES, COVER_REASONS, WORK_KINDS, WORK_KIND_LABELS, type CoverReason, type Employer, type WorkKind } from "@/lib/platform/types";
 import { ChoiceCards } from "./choices";
+import { TurnsNote } from "./TurnsNote";
 import { useFieldNiches } from "./useFieldNiches";
 
 /** Stint lengths offered in the form, in weeks (the API takes 2 to 13). */
@@ -302,6 +303,18 @@ export function OpeningForm({
             <Input label="End date" type="date" value={d.end} min={d.start} onChange={(e) => set("end", e.target.value)} error={errors.end} />
           </div>
         )}
+        {d.runs === "rotation" && (
+          <TurnsNote
+            start={d.start}
+            end={d.kind === "permanent" ? null : d.end}
+            stintWeeks={Number(d.stintWeeks)}
+            groupSize={Number(d.groupSize)}
+            onEnd={(end) => {
+              set("end", end);
+              setErrors((all) => ({ ...all, end: "" }));
+            }}
+          />
+        )}
         <div data-field="location">
           <Select
             label="Location"
@@ -398,8 +411,8 @@ export function OpeningForm({
             Cancel
           </Button>
         )}
-        <Button type="submit" size="lg" disabled={busy}>
-          {d.runs === "rotation" ? "Post and start the group" : "Post and start the rotation"}
+        <Button type="submit" size="lg" busy={busy}>
+          {busy ? "Posting..." : d.runs === "rotation" ? "Post and start the group" : "Post and start the rotation"}
         </Button>
       </div>
     </form>

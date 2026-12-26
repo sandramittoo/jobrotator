@@ -29,7 +29,7 @@ export function payFromApi(pay: ApiPay): Opening["pay"] {
   return pay ? { amount: toDollars(pay.amount), period: pay.period } : null;
 }
 
-function payToApi(pay: Opening["pay"]): ApiPay {
+export function payToApi(pay: Opening["pay"]): ApiPay {
   return pay ? { amount: toCents(pay.amount), period: pay.period } : null;
 }
 

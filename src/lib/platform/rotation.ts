@@ -111,7 +111,10 @@ function key(name: string) {
  * work starts. Names match loosely, so "Food handler cert." counts as
  * "Food Handler Certificate".
  */
-export function missingCredentials(member: Member, opening: Opening) {
+export function missingCredentials(
+  member: { credentials: Pick<Member["credentials"][number], "name" | "expires">[] },
+  opening: Pick<Opening, "requiredCredentials" | "start">,
+) {
   return opening.requiredCredentials.filter((required) => {
     const want = key(required);
     return !member.credentials.some((c) => {
@@ -333,8 +336,9 @@ export const BOOK_AHEAD = 2;
 /** Offers the next stint to the first accepted person waiting, one offer at a time, while fewer than BOOK_AHEAD are booked. */
 function advanceTurns(opening: Opening, now: Date): Opening {
   const today = businessDay(now);
+  // Someone on their last day does not count, so whoever covers the days after it is asked today.
   const booked = opening.queue.filter(
-    (e) => e.state === "accepted" && (e.stintEnd ?? "") >= today,
+    (e) => e.state === "accepted" && (e.stintEnd ?? "") > today,
   ).length;
   const next = nextStintStart(opening, now);
   const i = opening.queue.findIndex((e) => e.state === "waiting" && approved(opening, e.memberId));
@@ -357,24 +361,72 @@ function advanceTurns(opening: Opening, now: Date): Opening {
   return { ...opening, queue };
 }
 
-/** The first day the next stint can start: after the last one booked, and never before the role starts or today. */
+/** The first day the next stint can start: see nextStint. */
 export function nextStintStart(opening: Opening, now: Date) {
-  const today = businessDay(now);
-  let start = opening.start > today ? opening.start : today;
-  for (const e of opening.queue) {
-    if (e.state === "accepted" && e.stintEnd && e.stintEnd >= start)
-      start = addDays(e.stintEnd, 1);
-  }
-  return start;
+  return nextStint(opening, opening.rotation!, now).start;
 }
 
-/** The stint a yes books now: from nextStintStart, for the plan's weeks, cut short by the role's end date. */
+/** The shortest gap worth offering someone. A shorter one waits for whoever is booked next. */
+export const MIN_GAP_DAYS = 7;
+
+/** The stint a yes books now. */
 export function nextStint(opening: Opening, plan: RotationPlan, now: Date) {
-  const start = nextStintStart(opening, now);
-  let end = addDays(start, 7 * plan.stintWeeks - 1);
-  if (opening.end && end > opening.end)
-    end = opening.end < start ? start : opening.end;
+  const stints = opening.queue.flatMap((e) =>
+    e.state === "accepted" && e.stintStart && e.stintEnd ? [{ start: e.stintStart, end: e.stintEnd }] : [],
+  );
+  return freeStint(opening.start, opening.end, plan.stintWeeks, stints, businessDay(now));
+}
+
+/**
+ * The next free dates on a rotation role: never before it starts or today, and
+ * after the stints already booked, unless someone left theirs early or gave it
+ * up and at least MIN_GAP_DAYS are free before the next one. Runs for the
+ * plan's weeks, cut short by the next booked stint or the role's end date. As
+ * Queue.NextStint.
+ */
+export function freeStint(
+  roleStart: string,
+  roleEnd: string | null,
+  stintWeeks: number,
+  bookedStints: { start: string; end: string }[],
+  today: string,
+) {
+  let start = roleStart > today ? roleStart : today;
+  let before: string | null = null;
+  const inOrder = bookedStints.filter((b) => b.end >= start).sort((a, b) => a.start.localeCompare(b.start));
+  for (const stint of inOrder) {
+    if (addDays(start, MIN_GAP_DAYS) <= stint.start) {
+      before = stint.start;
+      break;
+    }
+    if (stint.end >= start) start = addDays(stint.end, 1);
+  }
+  let end = addDays(start, 7 * stintWeeks - 1);
+  if (before && end >= before) end = addDays(before, -1);
+  if (roleEnd && end > roleEnd) end = roleEnd < start ? start : roleEnd;
   return { start, end };
+}
+
+/**
+ * A member leaves work they said yes to. With a last day on a rotation role
+ * their stint ends then; otherwise their yes becomes a no and the place is free
+ * again, which opens a filled role back up. As Queue.Leave.
+ */
+export function leave(opening: Opening, memberId: string, lastDay: string | null): Opening {
+  return {
+    ...opening,
+    queue: opening.queue.map((e) =>
+      e.memberId !== memberId || e.state !== "accepted"
+        ? e
+        : opening.rotation && lastDay
+          ? { ...e, stintEnd: lastDay }
+          : { ...e, state: "declined" as const, stintStart: null, stintEnd: null },
+    ),
+    status:
+      opening.status === "filled" && (lastDay === null || opening.end === null || opening.end > lastDay)
+        ? "open"
+        : opening.status,
+  };
 }
 
 /**

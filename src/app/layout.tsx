@@ -8,6 +8,7 @@ import { Header } from "@/components/layout/Header";
 import { StructuredData } from "@/components/layout/StructuredData";
 import { clerkTheme } from "@/components/auth/ClerkTheme";
 import { ProfileReminder } from "@/components/auth/ProfileReminder";
+import { Toaster } from "@/components/ui/Toaster";
 import { CheckoutNotice } from "@/components/payments/CheckoutNotice";
 import { clerkEnabled, clerkPublishableKey } from "@/lib/authMode";
 import { INDEXABLE, SITE_URL } from "@/lib/site";
@@ -102,6 +103,7 @@ function Page({ children }: { children: React.ReactNode }) {
       <Suspense fallback={null}>
         <CheckoutNotice />
       </Suspense>
+      <Toaster />
     </>
   );
 }

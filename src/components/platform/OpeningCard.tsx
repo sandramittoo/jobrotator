@@ -1,6 +1,6 @@
 "use client";
 
-import { BadgeCheck, CalendarRange, ChevronDown, Inbox, Pause, Play, Star, Target, UserRoundCheck, X } from "lucide-react";
+import { BadgeCheck, CalendarRange, ChevronDown, Inbox, Pause, Play, Star, Target, UserRoundCheck } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { CategoryIcon } from "@/components/jobs/CategoryIcon";
 import { Button } from "@/components/ui/Button";
@@ -11,6 +11,9 @@ import { queueCounts } from "@/lib/platform/rotation";
 import type { CardOpening } from "@/lib/platform/remoteViews";
 import { platform } from "@/lib/platform/store";
 import type { Member, Opening, OpeningStatus } from "@/lib/platform/types";
+import { useSave } from "@/lib/useSave";
+import { CloseOpening } from "./CloseOpening";
+import { EditOpening, type OpeningChanges } from "./EditOpening";
 import { RotationLine } from "./RotationLine";
 import { Chip, KindChip, OpeningStatusChip } from "./ui";
 
@@ -54,6 +57,8 @@ export function OpeningCardView({
   line,
   featuredUntil,
   feature,
+  onEdit,
+  canEndWork = false,
   onSetStatus,
 }: {
   opening: CardOpening;
@@ -67,25 +72,25 @@ export function OpeningCardView({
   featuredUntil?: string | null;
   /** The button that pays to feature it, when it can be. */
   feature?: ReactNode;
-  onSetStatus: (status: OpeningStatus) => void | Promise<unknown>;
+  /** Changes a role that is still running. */
+  onEdit?: (changes: OpeningChanges) => Promise<unknown>;
+  /** Closing it can also end the work of whoever said yes. */
+  canEndWork?: boolean;
+  onSetStatus: (status: OpeningStatus, endWork: boolean) => void | Promise<unknown>;
 }) {
   const [open, setOpen] = useState(defaultOpen);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const { save, busy, busyWith, error } = useSave();
   const panelId = `opening-${opening.id}`;
   const running = opening.status === "open" || opening.status === "paused";
 
-  async function change(status: OpeningStatus) {
-    setBusy(true);
-    setError("");
-    try {
-      await onSetStatus(status);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Something went wrong. Please try again.");
-    } finally {
-      setBusy(false);
-    }
-  }
+  const change = (status: "open" | "paused") =>
+    save(() => onSetStatus(status, false), {
+      key: status,
+      done: {
+        open: `${opening.title} is open again, and offers carry on.`,
+        paused: `${opening.title} is paused. No offers go out until you resume.`,
+      }[status],
+    });
 
   return (
     <article className={cn("rounded-[1rem] border bg-paper transition-colors", open ? "border-line-strong" : "border-line")}>
@@ -176,31 +181,22 @@ export function OpeningCardView({
           {line}
           <div className="mt-6 flex flex-wrap gap-2 border-t border-line pt-5">
             {opening.status === "open" && (
-              <Button size="sm" variant="outline" disabled={busy} onClick={() => change("paused")}>
+              <Button size="sm" variant="outline" busy={busyWith === "paused"} disabled={busy} onClick={() => change("paused")}>
                 <Pause aria-hidden className="size-3.5" />
                 Pause offers
               </Button>
             )}
             {opening.status === "paused" && (
-              <Button size="sm" disabled={busy} onClick={() => change("open")}>
+              <Button size="sm" busy={busyWith === "open"} disabled={busy} onClick={() => change("open")}>
                 <Play aria-hidden className="size-3.5" />
                 Resume offers
               </Button>
             )}
-            {running && (
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={busy}
-                onClick={() => {
-                  if (window.confirm(`Close "${opening.title}"? Anyone in line is released.`)) change("closed");
-                }}
-              >
-                <X aria-hidden className="size-3.5" />
-                Close opening
-              </Button>
-            )}
+            {running && onEdit && <EditOpening opening={opening} onSave={onEdit} />}
             {opening.status === "open" && feature}
+            {(running || (canEndWork && opening.status === "filled")) && (
+              <CloseOpening title={opening.title} booked={canEndWork ? counts.accepted : 0} onClose={(endWork) => onSetStatus("closed", endWork)} />
+            )}
           </div>
           {error && (
             <div className="mt-3">

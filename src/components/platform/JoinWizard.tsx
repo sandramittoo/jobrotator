@@ -1,7 +1,7 @@
 "use client";
 
 import { useAuth } from "@clerk/nextjs";
-import { ArrowLeft, ArrowRight, Check, CircleAlert, LoaderCircle } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, CircleAlert } from "lucide-react";
 import Link from "next/link";
 import { AccountError } from "@/components/auth/AccountError";
 import { ClerkSignUpStep } from "@/components/auth/ClerkSignUpStep";
@@ -235,8 +235,7 @@ function Wizard({ withPassword, lockEmail = false, phoneRequired = false, initia
           ) : (
             <span />
           )}
-          <Button type="submit" size="lg" disabled={busy}>
-            {busy && <LoaderCircle aria-hidden className="size-4 animate-spin" />}
+          <Button type="submit" size="lg" busy={busy}>
             {busy ? "Creating your profile" : last ? "Join and see my place in line" : "Continue"}
             {!busy && <ArrowRight aria-hidden className="size-4" />}
           </Button>

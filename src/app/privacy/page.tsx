@@ -34,7 +34,7 @@ export default function PrivacyPage() {
                 <li><strong>Optional private details:</strong> if you choose to tell us you are a student, a senior, interested in volunteering, or looking for a fair chance after a past record, and who referred you.</li>
                 <li><strong>For employers:</strong> your company, contact details and the openings you post.</li>
                 <li><strong>Your activity:</strong> the offers you receive and how you answer them, your placements, references and any contract buyouts.</li>
-                <li><strong>Payments:</strong> handled by our payment provider, Stripe. We do not see or store your full card number.</li>
+                <li><strong>Payments:</strong> handled by our payment provider, Stripe. We do not see or store your full card number. If you connect a bank account to receive a buyout, Stripe collects and keeps the bank details and anything it needs to confirm who you are. We see only the bank&apos;s name, the last four digits and whether the account is ready.</li>
                 <li><strong>Your member agreement:</strong> which version you signed, the name you typed to sign it, when, and the internet address and browser you signed from, kept as proof of the signature.</li>
               </ul>
             </>
@@ -72,7 +72,7 @@ export default function PrivacyPage() {
               </p>
               <p>
                 <strong>Your resume is shown as you wrote it,</strong> including any phone number or address in it. We
-                record each time an employer opens it, and you can replace or remove it at any time. If you apply from
+                record each time it is opened by someone else, and you can replace or remove it at any time. If you apply from
                 the job board, that employer sees the details and resume you send with the form.
               </p>
               <p>
@@ -87,9 +87,15 @@ export default function PrivacyPage() {
                 working profile: your first name and last initial, city, headline and what you wrote about yourself, your
                 skills and experience, the work you are looking for and when you can start, your education and
                 certificates, the placements you have had through us and their references, when you joined, and that you
-                signed the agreement{PHONE_CHECK ? " and confirmed your phone" : ""}. It never shows your surname, phone number, email,
-                address, resume or optional private details. You can replace the code at any time, and the old one stops
+                signed the agreement{PHONE_CHECK ? " and confirmed your phone" : ""}. The card itself never shows your surname, phone number,
+                email, address or optional private details. You can replace the code at any time, and the old one stops
                 working.
+              </p>
+              <p>
+                <strong>Your resume can be opened from your member card</strong> while &ldquo;Show my resume on my
+                card&rdquo; is on. It is on when you first add a resume, and you can turn it off at any time. While it is
+                on, anyone who has your QR code or card link can read the whole file, including any surname, phone number
+                or address in it.
               </p>
             </>
           ),
@@ -100,7 +106,7 @@ export default function PrivacyPage() {
           body: (
             <p>
               We use trusted providers to run the platform, such as hosting, our database, email delivery and Stripe for
-              payments. They handle your information only to provide their service to us, under agreements that require
+              payments and payouts. They handle your information only to provide their service to us, under agreements that require
               them to protect it.
             </p>
           ),

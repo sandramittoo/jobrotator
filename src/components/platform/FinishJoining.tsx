@@ -18,6 +18,7 @@ import { confirmPhone, signAgreement, updateMember, useAgreement, type ApiMember
 import { DUPLICATE_PHONE, platform } from "@/lib/platform/store";
 import type { Agreement, Member } from "@/lib/platform/types";
 import { AgreementText } from "./AgreementText";
+import { toast } from "@/lib/toast";
 import { SignOutButton } from "./PlatformShell";
 import { Panel } from "./ui";
 
@@ -332,7 +333,10 @@ function PhoneStep({ phone, actions, demo }: { phone: string; actions: PhoneActi
 
   function checkCode(e: FormEvent) {
     e.preventDefault();
-    void run(() => actions.check(code));
+    void run(async () => {
+      await actions.check(code);
+      toast("Your phone number is confirmed.");
+    });
   }
 
   return (
@@ -344,7 +348,7 @@ function PhoneStep({ phone, actions, demo }: { phone: string; actions: PhoneActi
             text rates may apply.
           </p>
           <div className="flex flex-wrap gap-2">
-            <Button onClick={sendCode} disabled={busy}>
+            <Button onClick={sendCode} busy={busy}>
               <MessageSquareText aria-hidden className="size-4" />
               {busy ? "Sending..." : "Text me a code"}
             </Button>
@@ -374,7 +378,7 @@ function PhoneStep({ phone, actions, demo }: { phone: string; actions: PhoneActi
             error={fieldError}
           />
           <div className="flex flex-wrap gap-2">
-            <Button type="submit" disabled={busy || !draft.trim()}>
+            <Button type="submit" busy={busy} disabled={!draft.trim()}>
               {busy ? "Saving..." : "Save number"}
             </Button>
             {e164 && (
@@ -407,7 +411,7 @@ function PhoneStep({ phone, actions, demo }: { phone: string; actions: PhoneActi
             className="tracking-[0.3em] tabular-nums"
           />
           <div className="flex flex-wrap gap-2">
-            <Button type="submit" disabled={busy || code.length !== 6}>
+            <Button type="submit" busy={busy} disabled={code.length !== 6}>
               {busy ? "Checking..." : "Confirm number"}
             </Button>
             <Button variant="ghost" disabled={busy} onClick={sendCode}>
@@ -461,6 +465,7 @@ function SignStep({
     setBusy(true);
     try {
       await onSign(agreement!.version, typed);
+      toast("Signed. Thank you.");
     } catch (err) {
       setError(err instanceof Error && err.message ? err.message : "Something went wrong. Please try again.");
     } finally {
@@ -497,7 +502,7 @@ function SignStep({
           fieldClassName="max-w-md"
         />
         <div>
-          <Button type="submit" disabled={busy || !typed.trim()}>
+          <Button type="submit" busy={busy} disabled={!typed.trim()}>
             <PenLine aria-hidden className="size-4" />
             {busy ? "Signing..." : "Sign the agreement"}
           </Button>

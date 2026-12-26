@@ -79,6 +79,7 @@ export function cardFromMember(m: Member, today = new Date().toLocaleDateString(
     hours: m.hours,
     availableFrom: m.availableFrom > today ? m.availableFrom : null,
     resumeOnFile: !!m.resume,
+    resumeOnCard: !!m.resume?.onCard,
     credentials: [...m.credentials]
       .sort((a, b) => Number(b.verified) - Number(a.verified) || a.name.localeCompare(b.name))
       .map(({ kind, name, issuer, year, expires, verified }) => ({ kind, name, issuer, year, expires, verified })),

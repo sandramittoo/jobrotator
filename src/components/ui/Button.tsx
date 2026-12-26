@@ -1,3 +1,4 @@
+import { LoaderCircle } from "lucide-react";
 import Link from "next/link";
 import type { ButtonHTMLAttributes, ComponentProps, ReactNode } from "react";
 import { cn } from "@/lib/format";
@@ -24,7 +25,11 @@ const variants: Record<Variant, string> = {
 
 type Common = { variant?: Variant; size?: Size; className?: string; children: ReactNode };
 type LinkButtonProps = Common & Omit<ComponentProps<typeof Link>, "className" | "children">;
-type NativeButtonProps = Common & { href?: undefined } & ButtonHTMLAttributes<HTMLButtonElement>;
+type NativeButtonProps = Common & {
+  href?: undefined;
+  /** Its work is under way: it spins in place of its icon and cannot be pressed again. */
+  busy?: boolean;
+} & ButtonHTMLAttributes<HTMLButtonElement>;
 
 export function buttonClass(variant: Variant = "primary", size: Size = "md", className?: string) {
   return cn(base, sizes[size], variants[variant], className);
@@ -39,9 +44,16 @@ export function Button(props: LinkButtonProps | NativeButtonProps) {
       </Link>
     );
   }
-  const { variant, size, className, children, type = "button", ...rest } = props as NativeButtonProps;
+  const { variant, size, className, children, busy, disabled, type = "button", ...rest } = props as NativeButtonProps;
   return (
-    <button type={type} className={buttonClass(variant, size, className)} {...rest}>
+    <button
+      type={type}
+      className={buttonClass(variant, size, cn(busy && "[&>svg:not(:first-child)]:hidden", className))}
+      disabled={busy || disabled}
+      aria-busy={busy || undefined}
+      {...rest}
+    >
+      {busy && <LoaderCircle aria-hidden className="size-4 animate-spin" />}
       {children}
     </button>
   );

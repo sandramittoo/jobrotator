@@ -5,7 +5,6 @@ import {
   BadgeCheck,
   Briefcase,
   CalendarDays,
-  Check,
   CircleAlert,
   CircleCheck,
   Clock,
@@ -21,6 +20,7 @@ import {
 import Link from "next/link";
 import { useRef, useState } from "react";
 import { CategoryIcon } from "@/components/jobs/CategoryIcon";
+import { FileButton } from "@/components/files/FileButton";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/dialog";
 import { FormMessage } from "@/components/ui/FormMessage";
@@ -31,17 +31,25 @@ import { remoteEnabled } from "@/lib/platform";
 import { SAMPLE_AGREEMENT } from "@/lib/platform/agreement";
 import { cardFromMember, cardUrl, isCardToken } from "@/lib/platform/card";
 import { shortDate, TIER_LABELS } from "@/lib/platform/format";
-import { resetCard, useAgreement, useCard, useMyCard, type MemberCardView } from "@/lib/platform/remote";
+import { cardResume, resetCard, useAgreement, useCard, useMyCard, type MemberCardView } from "@/lib/platform/remote";
 import { platform, usePlatform } from "@/lib/platform/store";
-import { CREDENTIAL_KIND_LABELS, type Agreement, type Member, type SignedAgreement } from "@/lib/platform/types";
+import { CREDENTIAL_KIND_LABELS, type Agreement, type Member, type ResumeMeta, type SignedAgreement } from "@/lib/platform/types";
 import { AgreementText } from "./AgreementText";
 import { QrCode, saveQrCode } from "./QrCode";
+import { ResumeOnCardSwitch } from "./Resume";
 import { Chip, initialsOf, KindChip, Panel, PanelTitle } from "./ui";
 import { PHONE_CHECK } from "@/lib/platform/phoneCheck";
+import { toast } from "@/lib/toast";
+import { useSave } from "@/lib/useSave";
 
 /* ---------- the member's own panel ---------- */
 
-type PanelProps = { agreement: SignedAgreement; phoneVerifiedAt: string | null };
+type PanelProps = {
+  agreement: SignedAgreement;
+  phoneVerifiedAt: string | null;
+  /** Left out in the demo, which keeps no files. */
+  resume?: ResumeMeta | null;
+};
 
 /** API: the member's checks and their QR card, with the code from the API. */
 export function RemoteMemberCardPanel(props: PanelProps) {
@@ -98,6 +106,7 @@ function AgreementBody({ agreement }: { agreement: Agreement }) {
 function MemberCardPanel({
   agreement,
   phoneVerifiedAt,
+  resume,
   token,
   failed,
   onReset,
@@ -110,102 +119,118 @@ function MemberCardPanel({
 }) {
   const [reading, setReading] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [copied, setCopied] = useState(false);
+  const { save, busy, error, setError } = useSave();
   const code = useRef<HTMLDivElement>(null);
 
   async function copyLink() {
+    setError("");
     try {
       await navigator.clipboard.writeText(cardUrl(token!));
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      toast("The link to your card is copied.");
     } catch {
       setError("We could not copy the link. Open the card and copy its address instead.");
     }
   }
 
   async function reset() {
-    setBusy(true);
-    setError("");
-    try {
-      await onReset();
-      setConfirmReset(false);
-    } catch (e) {
-      setError(e instanceof Error && e.message ? e.message : "Something went wrong. Please try again.");
-    } finally {
-      setBusy(false);
-    }
+    const made = await save(onReset, { done: "Your new QR code is ready. The old one no longer works." });
+    if (made) setConfirmReset(false);
   }
 
   return (
     <Panel>
       <PanelTitle>Your member card</PanelTitle>
-      <ul className="-mt-1 flex flex-col gap-2.5">
-        <CheckRow icon={FileText} title="Member agreement signed" detail={`Version ${agreement.version}, ${shortDate(agreement.signedAt, true)}`}>
-          {" · "}
-          <button type="button" onClick={() => setReading(true)} className="font-medium text-ink underline-offset-4 hover:underline">
-            Read it
-          </button>
-        </CheckRow>
-        {phoneVerifiedAt && <CheckRow icon={Phone} title="Phone number confirmed" detail={`Since ${shortDate(phoneVerifiedAt, true)}`} />}
-      </ul>
+      <div className="grid items-start gap-6 md:grid-cols-[13rem_minmax(0,1fr)] md:gap-8 xl:grid-cols-[13rem_minmax(0,1fr)_20rem]">
+        <div ref={code} className="mx-auto w-52 rounded-xl border border-line bg-surface/60 p-3 md:mx-0">
+          {token ? (
+            <QrCode value={cardUrl(token)} label="QR code for your member card" className="w-full rounded-lg" />
+          ) : failed ? (
+            <FormMessage status="error" message="We could not load your card. Reload the page to try again." />
+          ) : (
+            <Skeleton className="aspect-square w-full" />
+          )}
+        </div>
 
-      <div className="mt-5 rounded-xl border border-line bg-surface/60 p-4">
-        {token ? (
-          <div className="flex flex-col items-center text-center">
-            <div ref={code}>
-              <QrCode value={cardUrl(token)} label="QR code for your member card" className="w-48 rounded-lg" />
-            </div>
-            <p className="mt-3 text-sm text-ink-soft">
+        <div className="flex flex-col gap-4">
+          <div className="flex flex-col gap-2 text-ink-soft">
+            <p>
               Show this to a company. Scanning it opens your working profile: your skills and experience, about you, your
               certificates, your work record and when you can start.
             </p>
-            <p className="mt-1.5 text-sm text-mute">Never your surname, phone, email, address or private details.</p>
-            <div className="mt-3 flex flex-wrap justify-center gap-2">
-              <Button size="sm" variant="outline" href={`/card/${token}`} target="_blank" rel="noopener">
-                <ExternalLink aria-hidden className="size-4" />
-                Open card
-              </Button>
-              <Button size="sm" variant="outline" onClick={copyLink}>
-                {copied ? <Check aria-hidden className="size-4" /> : <Link2 aria-hidden className="size-4" />}
-                <span aria-live="polite">{copied ? "Link copied" : "Copy link"}</span>
-              </Button>
-              <Button size="sm" variant="outline" onClick={() => saveQrCode(code.current?.querySelector("svg"))}>
-                <Download aria-hidden className="size-4" />
-                Save QR code
-              </Button>
-              {!confirmReset && (
-                <Button size="sm" variant="ghost" onClick={() => setConfirmReset(true)}>
-                  <RefreshCw aria-hidden className="size-4" />
-                  New code
+            <p className="text-sm">
+              {resume?.onCard
+                ? "The card never shows your surname, phone, email, address or private details. Your resume opens from it with everything you wrote in the file."
+                : "It never shows your surname, phone, email, address or private details."}
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {token && (
+              <>
+                <Button size="sm" variant="outline" href={`/card/${token}`} target="_blank" rel="noopener">
+                  <ExternalLink aria-hidden className="size-4" />
+                  Open card
                 </Button>
-              )}
-            </div>
-            {confirmReset && (
-              <div className="mt-3 w-full rounded-lg bg-paper p-3 text-left text-sm">
-                <p className="text-ink-soft">Your current QR code will stop working at once. Use this if a photo of it was shared.</p>
-                <div className="mt-2 flex gap-2">
-                  <Button size="sm" onClick={reset} disabled={busy}>
-                    {busy ? "Making..." : "Make a new code"}
+                <Button size="sm" variant="outline" onClick={copyLink}>
+                  <Link2 aria-hidden className="size-4" />
+                  Copy link
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    saveQrCode(code.current?.querySelector("svg"));
+                    toast("Your QR code is saved to your downloads.");
+                  }}
+                >
+                  <Download aria-hidden className="size-4" />
+                  Save QR code
+                </Button>
+                {!confirmReset && (
+                  <Button size="sm" variant="ghost" onClick={() => setConfirmReset(true)}>
+                    <RefreshCw aria-hidden className="size-4" />
+                    New code
                   </Button>
-                  <Button size="sm" variant="ghost" onClick={() => setConfirmReset(false)} disabled={busy}>
-                    Cancel
-                  </Button>
-                </div>
-              </div>
+                )}
+              </>
             )}
           </div>
-        ) : failed ? (
-          <FormMessage status="error" message="We could not load your card. Reload the page to try again." />
-        ) : (
-          <Skeleton className="mx-auto size-44" />
-        )}
-        {error && (
-          <div className="mt-3">
-            <FormMessage status="error" message={error} />
-          </div>
-        )}
+          {confirmReset && (
+            <div className="rounded-xl bg-surface p-4 text-sm">
+              <p className="text-ink-soft">Your current QR code will stop working at once. Use this if a photo of it was shared.</p>
+              <div className="mt-3 flex gap-2">
+                <Button size="sm" onClick={reset} busy={busy}>
+                  {busy ? "Making..." : "Make a new code"}
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setConfirmReset(false)} disabled={busy}>
+                  Cancel
+                </Button>
+              </div>
+            </div>
+          )}
+          {error && <FormMessage status="error" message={error} />}
+        </div>
+
+        <ul className="grid gap-4 md:col-span-2 md:grid-cols-2 md:border-t md:border-line md:pt-6 xl:col-span-1 xl:grid-cols-1 xl:border-t-0 xl:border-l xl:pt-0 xl:pl-8">
+          <CheckRow icon={FileText} title="Member agreement signed" detail={`Version ${agreement.version}, ${shortDate(agreement.signedAt, true)}`}>
+            {" · "}
+            <button type="button" onClick={() => setReading(true)} className="font-medium text-ink underline-offset-4 hover:underline">
+              Read it
+            </button>
+          </CheckRow>
+          {phoneVerifiedAt && <CheckRow icon={Phone} title="Phone number confirmed" detail={`Since ${shortDate(phoneVerifiedAt, true)}`} />}
+          {resume !== undefined && (
+            <li>
+              {resume ? (
+                <ResumeOnCardSwitch onCard={resume.onCard} />
+              ) : (
+                <p className="text-sm text-ink-soft">
+                  <span className="block font-medium text-fg">No resume on your card yet</span>
+                  Add one under Profile and skills, and it opens from your card.
+                </p>
+              )}
+            </li>
+          )}
+        </ul>
       </div>
 
       <Modal open={reading} onClose={() => setReading(false)} title="The agreement you signed" className="max-w-2xl">
@@ -253,7 +278,7 @@ export function CardPage({ token }: { token: string }) {
 
 function RemoteCard({ token }: { token: string }) {
   const card = useCard(token);
-  if (card.data) return <CardView card={card.data} />;
+  if (card.data) return <CardView card={card.data} loadResume={() => cardResume(token)} />;
   if (card.error) return <CardMissing />;
   return <Skeleton className="mx-auto h-[30rem] w-full max-w-4xl rounded-[1.25rem]" />;
 }
@@ -286,7 +311,7 @@ function workedFor(days: number) {
 }
 
 /** The working profile a scan opens: who they are, what they can do, what they have done and what we checked. */
-export function CardView({ card }: { card: MemberCardView }) {
+export function CardView({ card, loadResume }: { card: MemberCardView; loadResume?: () => Promise<Blob> }) {
   const verified = !!card.agreementSignedAt && (card.phoneVerified || !PHONE_CHECK);
   const now = new Date();
   const today = now.toLocaleDateString("en-CA");
@@ -361,6 +386,27 @@ export function CardView({ card }: { card: MemberCardView }) {
             <CardSection title={`About ${first}`}>
               <p className="leading-relaxed whitespace-pre-line text-ink-soft">{card.about}</p>
             </CardSection>
+          )}
+
+          {card.resumeOnCard && loadResume && (
+            <section className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-xl border border-line bg-tint px-4 py-3.5">
+              <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-ink text-paper">
+                <FileText aria-hidden className="size-4" />
+              </span>
+              <div className="min-w-0 flex-1 basis-40">
+                <h2 className="font-medium text-fg">{first}&apos;s resume</h2>
+                <p className="text-sm text-mute">{first} chose to show it on this card</p>
+              </div>
+              <FileButton
+                file={{ title: `${first}'s resume`, load: loadResume }}
+                render={(open) => (
+                  <Button size="sm" aria-haspopup="dialog" onClick={open}>
+                    <FileText aria-hidden className="size-3.5" />
+                    View resume
+                  </Button>
+                )}
+              />
+            </section>
           )}
 
           <CardSection title={`What ${first} can do`}>
@@ -512,7 +558,7 @@ export function CardView({ card }: { card: MemberCardView }) {
                   {checked} {checked === 1 ? "certificate" : "certificates"} seen and checked by our team
                 </CardCheck>
               )}
-              {card.resumeOnFile && <CardCheck ok>Resume on file, open to companies {first} is in line for</CardCheck>}
+              {card.resumeOnFile && !card.resumeOnCard && <CardCheck ok>Resume on file, open to companies {first} is in line for</CardCheck>}
             </ul>
           </CardSection>
 

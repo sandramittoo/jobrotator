@@ -1,13 +1,18 @@
 "use client";
 
 import { CircleCheck, Info, LoaderCircle, Send } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { useAccount } from "@/components/auth/useAccount";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/dialog";
 import { FormMessage } from "@/components/ui/FormMessage";
 import { Checkbox, FileInput, Honeypot, Input, Textarea } from "@/components/ui/fields";
 import { isSampleJob, type Job } from "@/data/jobs";
+import { remoteEnabled } from "@/lib/platform";
+import { applyToRole } from "@/lib/platform/remote";
 import { applySchema, CV_ACCEPT, validateCv } from "@/lib/schemas";
 import { useFormSubmit } from "@/lib/useFormSubmit";
+import { useSave } from "@/lib/useSave";
 
 export function ApplyModal({ job, onClose }: { job: Job | null; onClose: () => void }) {
   return (
@@ -17,7 +22,7 @@ export function ApplyModal({ job, onClose }: { job: Job | null; onClose: () => v
       title={job ? `Apply for ${job.title}` : "Apply"}
       description={job ? `${job.company} · ${job.location} · ${job.type}` : undefined}
     >
-      {job && (isSampleJob(job.id) ? <SampleNote onDone={onClose} /> : <ApplyForm key={job.id} job={job} onDone={onClose} />)}
+      {job && (isSampleJob(job.id) ? <SampleNote onDone={onClose} /> : <Apply key={job.id} job={job} onDone={onClose} />)}
     </Modal>
   );
 }
@@ -41,6 +46,62 @@ function SampleNote({ onDone }: { onDone: () => void }) {
   );
 }
 
+/** Members apply with the profile they already have. Everyone else fills in the form. */
+function Apply({ job, onDone }: { job: Job; onDone: () => void }) {
+  const { signedIn, role } = useAccount();
+  return remoteEnabled && signedIn && role === "member" ? <MemberApply job={job} onDone={onDone} /> : <ApplyForm job={job} onDone={onDone} />;
+}
+
+function MemberApply({ job, onDone }: { job: Job; onDone: () => void }) {
+  const { save, busy, error } = useSave();
+  const [sent, setSent] = useState(false);
+
+  if (sent)
+    return (
+      <Sent
+        title="You are in line"
+        text={`${job.company} can see your profile and resume. We email you when it is your turn.`}
+        action={<Button href="/account">See my lines</Button>}
+        onDone={onDone}
+      />
+    );
+  return (
+    <div className="flex flex-col gap-5">
+      <p className="leading-relaxed text-ink-soft">
+        You already have a profile, so there is nothing to fill in. {job.company} sees your first name, your skills and the resume on your profile. They get your phone number and email once you say yes to the work.
+      </p>
+      {error && <FormMessage status="error" message={error} />}
+      <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+        <Button variant="outline" href="/account">
+          Check my profile
+        </Button>
+        <Button busy={busy} onClick={async () => setSent(await save(() => applyToRole(job.id)))}>
+          {busy ? "Applying..." : "Apply with my profile"}
+          <Send aria-hidden className="size-4" />
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function Sent({ title, text, action, onDone }: { title: string; text: string; action?: ReactNode; onDone: () => void }) {
+  return (
+    <div role="status" aria-live="polite" className="flex flex-col items-center py-6 text-center">
+      <span className="grid size-16 animate-rise place-items-center rounded-full bg-surface text-fg">
+        <CircleCheck aria-hidden className="size-8" />
+      </span>
+      <h3 className="mt-6 font-display text-2xl font-bold tracking-[-0.03em]">{title}</h3>
+      <p className="mt-2 max-w-sm leading-relaxed text-ink-soft">{text}</p>
+      <div className="mt-8 flex flex-wrap justify-center gap-2">
+        {action}
+        <Button variant={action ? "outline" : "primary"} onClick={onDone}>
+          Back to jobs
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 function ApplyForm({ job, onDone }: { job: Job; onDone: () => void }) {
   const { onSubmit, onChange, errors, status, message } = useFormSubmit({
     schema: applySchema,
@@ -54,19 +115,18 @@ function ApplyForm({ job, onDone }: { job: Job; onDone: () => void }) {
     },
   });
   const busy = status === "submitting";
+  const { signedIn } = useAccount();
 
   if (status === "success") {
-    return (
-      <div role="status" aria-live="polite" className="flex flex-col items-center py-6 text-center">
-        <span className="grid size-16 animate-rise place-items-center rounded-full bg-surface text-fg">
-          <CircleCheck aria-hidden className="size-8" />
-        </span>
-        <h3 className="mt-6 font-display text-2xl font-bold tracking-[-0.03em]">Application sent</h3>
-        <p className="mt-2 max-w-sm leading-relaxed text-ink-soft">{message}</p>
-        <Button onClick={onDone} className="mt-8" autoFocus>
-          Back to jobs
-        </Button>
-      </div>
+    return signedIn ? (
+      <Sent title="Application sent" text={message} onDone={onDone} />
+    ) : (
+      <Sent
+        title="Application sent"
+        text={`${message} Create a free profile and we offer you other work like this, in turn.`}
+        action={<Button href="/join">Create your profile</Button>}
+        onDone={onDone}
+      />
     );
   }
 

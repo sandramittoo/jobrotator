@@ -1,7 +1,7 @@
 "use client";
 
 import { useAuth } from "@clerk/nextjs";
-import { ArrowRight, CircleAlert, LoaderCircle } from "lucide-react";
+import { ArrowRight, CircleAlert } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
@@ -131,8 +131,7 @@ function EmployerForm({
           error={errors.password}
         />
       )}
-      <Button type="submit" size="lg" className="mt-2 w-full" disabled={busy}>
-        {busy ? <LoaderCircle aria-hidden className="size-4 animate-spin" /> : null}
+      <Button type="submit" size="lg" className="mt-2 w-full" busy={busy}>
         {busy ? "Creating your account" : "Register and start hiring"}
         {!busy && <ArrowRight aria-hidden className="size-4" />}
       </Button>

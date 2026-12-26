@@ -92,11 +92,22 @@ describe("jobFromApi", () => {
 
 describe("peopleFromPlaced", () => {
   it("groups placements by member, newest first, with each role once", () => {
+    const placed = (memberId: string, firstName: string, title: string, start: string, end: string | null) => ({
+      memberId,
+      firstName,
+      title,
+      start,
+      end,
+      id: `p-${start}`,
+      openingId: "o1",
+      reference: false,
+      hired: false,
+    });
     const people = peopleFromPlaced([
-      { memberId: "m1", firstName: "Ana", title: "Cook", start: "2026-10-01", end: "2026-10-05" },
-      { memberId: "m2", firstName: "Bo", title: "Host", start: "2026-11-01", end: null },
-      { memberId: "m1", firstName: "Ana", title: "Line cook", start: "2026-12-01", end: "2026-12-02" },
-      { memberId: "m1", firstName: "Ana", title: "Cook", start: "2026-09-01", end: "2026-09-02" },
+      placed("m1", "Ana", "Cook", "2026-10-01", "2026-10-05"),
+      placed("m2", "Bo", "Host", "2026-11-01", null),
+      placed("m1", "Ana", "Line cook", "2026-12-01", "2026-12-02"),
+      placed("m1", "Ana", "Cook", "2026-09-01", "2026-09-02"),
     ]);
     expect(people).toEqual([
       { memberId: "m1", firstName: "Ana", roles: ["Line cook", "Cook"], since: "2026-12-01" },

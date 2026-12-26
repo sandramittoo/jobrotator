@@ -48,7 +48,8 @@ function apiBase() {
 
 type Body = { ok?: boolean; message?: string; errors?: Record<string, string> };
 
-export async function apiFetch<T = { ok: true }>(path: string, init: ApiInit = {}): Promise<T> {
+/** Sends the request with the caller's token. Fails with status 0 when nothing answered. */
+async function request(path: string, init: ApiInit) {
   const { json, form, getToken, auth = true, headers, ...rest } = init;
   const base = apiBase();
   // Without a base URL the request would hit this site and get its 404 page, which must not read as an API answer.
@@ -62,14 +63,34 @@ export async function apiFetch<T = { ok: true }>(path: string, init: ApiInit = {
   }
   if (json !== undefined) out.set("Content-Type", "application/json");
 
-  let res: Response;
   try {
     const body = form ?? (json === undefined ? undefined : JSON.stringify(json));
-    res = await fetch(`${base}${path}`, { ...rest, headers: out, body });
+    return await fetch(`${base}${path}`, { ...rest, headers: out, body });
   } catch {
     throw new ApiFailure(0, "We could not reach Job Rotator. Check your connection and try again.");
   }
+}
+
+function refused(status: number, body: Body | null) {
+  return new ApiFailure(status, body?.message ?? "Something went wrong. Please try again.", body?.errors);
+}
+
+export async function apiFetch<T = { ok: true }>(path: string, init: ApiInit = {}): Promise<T> {
+  const res = await request(path, init);
   const body = (await res.json().catch(() => null)) as (Body & Record<string, unknown>) | null;
   if (res.ok && body?.ok !== false) return (body ?? { ok: true }) as T;
-  throw new ApiFailure(res.status, body?.message ?? "Something went wrong. Please try again.", body?.errors);
+  throw refused(res.status, body);
+}
+
+/** A file the API sends as itself (a resume, a proof, a receipt), with its type. A refusal still arrives as an ApiFailure. */
+export async function apiFile(path: string, init: ApiInit = {}): Promise<Blob> {
+  const res = await request(path, init);
+  // Whatever answers with JSON is not the file, whatever its status says.
+  if (!res.ok || res.headers.get("Content-Type")?.includes("json"))
+    throw refused(res.status, (await res.json().catch(() => null)) as Body | null);
+  try {
+    return await res.blob();
+  } catch {
+    throw new ApiFailure(0, "The file did not finish downloading. Check your connection and try again.");
+  }
 }

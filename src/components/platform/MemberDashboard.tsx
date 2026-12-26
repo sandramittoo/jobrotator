@@ -3,7 +3,7 @@
 import {
   Award,
   BadgeCheck,
-  KeyRound,
+  Banknote,
   BellRing,
   Briefcase,
   CalendarDays,
@@ -12,6 +12,7 @@ import {
   Clock,
   FileText,
   Hourglass,
+  LoaderCircle,
   MapPin,
   PartyPopper,
   Pause,
@@ -23,6 +24,8 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Hourglass as HourglassArt } from "@/components/illustrations/Spots";
+import { GettingPaid, GettingPaidView } from "@/components/payments/GettingPaid";
+import { SignInSettings } from "@/components/auth/SignInSettings";
 import { MembershipBilling } from "@/components/payments/MembershipBilling";
 import { Button } from "@/components/ui/Button";
 import { FormMessage } from "@/components/ui/FormMessage";
@@ -58,6 +61,8 @@ import {
   withdrawApplication,
   deleteCredential,
   editCredential,
+  leaveLine,
+  leaveWork,
   respondToBuyout,
   respondToOffer,
   setMemberStatus,
@@ -70,11 +75,12 @@ import {
   useMyMember,
   useRolesToApply,
   useMyOffers,
+  type MemberWork,
   type MyMember,
 } from "@/lib/platform/remote";
 import { credentialPlan, memberPatchFromInput, payFromApi, toDollars } from "@/lib/platform/remoteViews";
 import { currentMember, employerName, platform } from "@/lib/platform/store";
-import type { BuyoutStatus, Member, MembershipId, MemberStatus, Opening, PlatformState } from "@/lib/platform/types";
+import type { Member, MembershipId, MemberStatus, Opening, PlatformState } from "@/lib/platform/types";
 import {
   AvailabilitySection,
   BasicsSection,
@@ -89,13 +95,14 @@ import {
   DemoFinishJoining,
   RemoteFinishJoining,
 } from "./FinishJoining";
+import { OpenDoors, RejectedCertificates, type Door } from "./CertificateNotes";
+import { LeaveLine } from "./LeaveLine";
 import { DemoMemberCardPanel, RemoteMemberCardPanel } from "./MemberCard";
 import { ResumePanel } from "./Resume";
 import {
   ApplyPanel,
   RotationBanner,
   type ApplyItem,
-  type StintItem,
   type TurnItem,
 } from "./RotationNotice";
 import {
@@ -116,8 +123,11 @@ import {
   StatTile,
   revealTabs,
   Tabs,
+  useTab,
 } from "./ui";
 import { PHONE_CHECK, finishedJoining } from "@/lib/platform/phoneCheck";
+import { toastError } from "@/lib/toast";
+import { errorText, useSave } from "@/lib/useSave";
 
 export function MemberDashboard() {
   // Decided at build time: the API when Clerk is on, the demo store otherwise.
@@ -168,27 +178,14 @@ function Dashboard({ state }: { state: PlatformState }) {
   const myBuyouts = state.buyouts.filter(
     (b) => b.memberId === member.id && (b.status === "offered" || ((b.status === "accepted" || b.status === "paid") && member.status === "hired")),
   );
-  // Rotation: stints booked or under way, and this member's turn in each rotation group.
+  // Work under way or booked, and this member's turn in each rotation group.
   const now = new Date();
   const today = businessDay(now);
-  const stints: StintItem[] = state.openings.flatMap((o) =>
-    o.queue
-      .filter(
-        (e) =>
-          e.memberId === member.id &&
-          e.state === "accepted" &&
-          e.stintStart &&
-          e.stintEnd &&
-          e.stintEnd >= today,
-      )
-      .map((e) => ({
-        openingId: o.id,
-        title: o.title,
-        employer: employerName(state, o.employerId),
-        start: e.stintStart!,
-        end: e.stintEnd!,
-      })),
-  );
+  const work: MemberWork[] = member.placements.flatMap((p) => {
+    const opening = state.openings.find((o) => o.id === p.openingId);
+    if (!opening || p.hired || (p.end !== null && p.end < today)) return [];
+    return [{ openingId: p.openingId, title: p.title, employer: p.employer, start: p.start, end: p.end, rotation: !!opening.rotation }];
+  });
   const turns: TurnItem[] = open.flatMap((o) => {
     const group = rotationGroup(o, now);
     const i = group.findIndex(
@@ -271,7 +268,18 @@ function Dashboard({ state }: { state: PlatformState }) {
       focus={memberFocus}
       onFinish={finished ? undefined : () => setLater(false)}
       card={finished && <DemoMemberCardPanel member={member} />}
-      rotation={<RotationBanner stints={stints} turns={turns} today={today} />}
+      rotation={
+        <RotationBanner
+          work={work}
+          turns={turns}
+          today={today}
+          onLeave={async (openingId, { notStarted }) => {
+            const left = platform.leaveWork(openingId, member.id, notStarted);
+            if (typeof left === "string") throw new Error(left === "already" ? "Your last day here is already today." : "This is not on your list any more.");
+            return left;
+          }}
+        />
+      }
       apply={() => (
         <ApplyPanel
           roles={roles}
@@ -293,14 +301,14 @@ function Dashboard({ state }: { state: PlatformState }) {
           onReturn={() => platform.setMemberStatus(member.id, "available")}
         />
       }
-      buyouts={myBuyouts.map((b) => (
+      buyouts={() => myBuyouts.map((b) => (
         <BuyoutCard
           key={b.id}
           employer={employerName(state, b.employerId)}
           amount={b.amount}
           role={b.role}
           message={b.message}
-          status={b.status}
+          money={b.status === "offered" ? "offered" : b.status === "paid" ? "paid" : "waiting"}
           onRespond={(accept) => platform.respondToBuyout(b.id, accept)}
         />
       ))}
@@ -315,38 +323,18 @@ function Dashboard({ state }: { state: PlatformState }) {
           <LineRow key={opening.id} opening={opening} place={null} member={member} state={state} />
         )),
       ]}
-      unlock={(setTab) =>
-        unlock.length > 0 && (
-          <Panel>
-            <PanelTitle>Open more doors</PanelTitle>
-            <ul className="flex flex-col gap-3">
-              {unlock.map(({ opening, missing }) => {
-                const renew = member.credentials.some((c) => missing.some((m) => m.toLowerCase() === c.name.toLowerCase()));
-                return (
-                  <li key={opening.id} className="flex flex-wrap items-center gap-4 rounded-xl bg-surface p-4">
-                    <span className="grid size-10 shrink-0 place-items-center rounded-full bg-accent text-fg">
-                      <KeyRound aria-hidden className="size-4" />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <p className="font-medium text-fg">
-                        {renew ? "Renew" : "Get"} {missing.join(" and ")} to join the line for {opening.title}
-                      </p>
-                      <p className="text-sm text-ink-soft">
-                        {employerName(state, opening.employerId)} ·{" "}
-                        {opening.location} ·{" "}
-                        {dateRange(opening.start, opening.end)}
-                      </p>
-                    </div>
-                    <Button size="sm" variant="outline" onClick={() => setTab("profile")}>
-                      {renew ? "Update certificate" : "Add certificate"}
-                    </Button>
-                  </li>
-                );
-              })}
-            </ul>
-          </Panel>
-        )
-      }
+      unlock={(setTab) => (
+        <OpenDoors
+          onFix={() => setTab("profile")}
+          doors={unlock.map(({ opening: o, missing }) => ({
+            id: o.id,
+            title: o.title,
+            meta: `${employerName(state, o.employerId)} · ${o.location} · ${dateRange(o.start, o.end)}`,
+            missing,
+            renew: holdsExpired(member.credentials, missing),
+          }))}
+        />
+      )}
       profile={
         <ProfileEditor
           member={member}
@@ -358,16 +346,29 @@ function Dashboard({ state }: { state: PlatformState }) {
         />
       }
       membership={<Membership member={member} onSave={(plan) => platform.updateMember(member.id, { plan })} />}
+      paid={
+        <GettingPaidView
+          payouts={null}
+          buyouts={myBuyouts
+            .filter((b) => b.status !== "offered")
+            .map((b) => ({ ...b, employer: employerName(state, b.employerId), fundedAt: null, paidToAccount: false }))}
+        />
+      }
     />
   );
 }
 
-type Tab = "overview" | "profile" | "record" | "membership";
+const TABS = ["overview", "profile", "record", "paid", "membership"] as const;
+type Tab = (typeof TABS)[number];
 
 type FocusTools = {
   jump: (id: string, toTab?: Tab) => void;
   setTab: (tab: Tab) => void;
 };
+
+/** They have one of these already, and it runs out too soon. */
+const holdsExpired = (credentials: { name: string }[], missing: string[]) =>
+  credentials.some((c) => missing.some((m) => m.toLowerCase() === c.name.toLowerCase()));
 
 /** The fallback nudge when nothing else needs doing. */
 function skillsFocus(member: { skills: unknown[] }, setTab: (tab: Tab) => void): HeroFocus | null {
@@ -413,9 +414,11 @@ function MemberView({
   unlock,
   profile,
   membership,
+  paid,
   onFinish,
   card,
   rotation,
+  rejected = [],
   apply,
 }: {
   member: MemberLike;
@@ -428,18 +431,23 @@ function MemberView({
   card?: ReactNode;
   /** "You are in rotation": booked stints and turns in rotation groups. */
   rotation?: ReactNode;
+  /** Certificates staff could not accept, with their reason. */
+  rejected?: { id: string; name: string; reason: string }[];
   /** Roles outside their niche that they can apply to. */
   apply?: (setTab: (tab: Tab) => void) => ReactNode;
   availability: ReactNode;
-  buyouts: ReactNode[];
+  buyouts: (setTab: (tab: Tab) => void) => ReactNode[];
   offers: ReactNode[];
   lines: ReactNode[];
   unlock?: (setTab: (tab: Tab) => void) => ReactNode;
   profile: ReactNode;
   membership: ReactNode;
+  /** "Getting paid": their bank account and buyout money. */
+  paid: ReactNode;
 }) {
   const params = useSearchParams();
-  const [tab, setTab] = useState<Tab>("overview");
+  // Stripe sends people back with ?payouts= after they connect a bank account.
+  const [tab, setTab] = useTab<Tab>(TABS, "overview", params.get("payouts") ? "paid" : null);
   const references = member.placements.filter((p) => p.reference).length;
 
   /** For the shortcuts outside the tabs themselves. */
@@ -520,6 +528,7 @@ function MemberView({
             { id: "overview", label: "Overview", count: offerCount || undefined },
             { id: "profile", label: "Profile and skills" },
             { id: "record", label: "My record", count: member.placements.length },
+            { id: "paid", label: "Getting paid" },
             { id: "membership", label: "Membership" },
           ]}
         />
@@ -528,7 +537,7 @@ function MemberView({
       <div key={tab} className="content-in mt-6">
         {tab === "overview" && (
           <div className="flex flex-col gap-6">
-            <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_21rem]">
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_21rem]">
               <div className="flex min-w-0 flex-col gap-6">
                 {onFinish && (
                   <div className="flex flex-wrap items-center gap-4 rounded-[0.875rem] border border-ink/15 bg-accent/30 p-5">
@@ -548,8 +557,9 @@ function MemberView({
                     </Button>
                   </div>
                 )}
+                <RejectedCertificates rejected={rejected} onFix={() => show("profile")} />
                 {rotation}
-                {buyouts}
+                {buyouts(show)}
                 {offers.length > 0 && (
                   <section aria-labelledby="offers-title">
                     <h2
@@ -564,7 +574,8 @@ function MemberView({
                   </section>
                 )}
 
-                <Panel>
+                {/* The last panel reaches as far down as the profile beside it. */}
+                <Panel className="flex flex-col lg:last:flex-1">
                   <PanelTitle id="line-title">Your place in line</PanelTitle>
                   {lines.length === 0 ? (
                     <EmptyPanel
@@ -581,7 +592,7 @@ function MemberView({
                       {lines}
                     </ul>
                   )}
-                  <p className="mt-5 text-sm text-mute">
+                  <p className="mt-auto pt-5 text-sm text-mute">
                     Places are set by skill match, then city, then who has
                     waited longest. In a rotation role, the company chooses who
                     joins its group, then whoever has waited longest goes first,
@@ -594,17 +605,18 @@ function MemberView({
               </div>
               <aside
                 aria-label="Your profile at a glance"
-                className="flex flex-col gap-4 lg:sticky lg:top-24"
+                className="lg:sticky lg:top-24 lg:self-start"
               >
                 <ProfileCard member={member} onEdit={() => show("profile")} />
-                {card}
-                <HowTheLineWorks />
               </aside>
             </div>
+            {card}
+            <HowTheLineWorks />
           </div>
         )}
         {tab === "profile" && profile}
         {tab === "record" && <Record member={member} />}
+        {tab === "paid" && paid}
         {tab === "membership" && membership}
       </div>
     </div>
@@ -711,7 +723,7 @@ function ProfileCard({
                     <span className="block text-xs text-mute">
                       {[
                         [c.issuer, c.year].filter(Boolean).join(", "),
-                        expired ? "Expired" : c.verified ? "Checked" : c.proof ? "Waiting for a check" : "Upload proof",
+                        expired ? "Expired" : c.verified ? "Checked" : c.rejectedReason ? "Not accepted" : c.proof ? "Waiting for a check" : "Upload proof",
                       ]
                         .filter(Boolean)
                         .join(" · ")}
@@ -746,7 +758,7 @@ function HowTheLineWorks() {
   return (
     <div className="card p-6">
       <h3 className="font-display text-lg font-bold tracking-[-0.02em]">How your line works</h3>
-      <ol className="mt-4 flex flex-col gap-4">
+      <ol className="mt-4 grid gap-x-6 gap-y-4 sm:grid-cols-2 xl:grid-cols-4">
         {steps.map(([t, b], i) => (
           <li key={t} className="flex gap-3">
             <span className="grid size-7 shrink-0 place-items-center rounded-full bg-paper font-display text-sm font-bold text-ink">
@@ -781,27 +793,17 @@ function AvailabilitySwitch({
   onSet: (status: "available" | "paused") => void | Promise<unknown>;
   onReturn?: () => void | Promise<unknown>;
 }) {
-  const [error, setError] = useState("");
-  async function set(next: "available" | "paused") {
-    setError("");
-    try {
-      await onSet(next);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Something went wrong. Please try again.");
-    }
-  }
-  async function comeBack() {
-    setError("");
-    try {
-      await onReturn?.();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Something went wrong. Please try again.");
-    }
-  }
+  const { save, busy, busyWith, error } = useSave();
+  const set = (next: "available" | "paused") =>
+    save(() => onSet(next), {
+      key: next,
+      done: next === "available" ? "You are available, and back in line for work that fits." : "You are paused. Nothing is offered to you until you switch back.",
+    });
+  const comeBack = () => save(() => onReturn?.(), { done: "Thanks. We will line up your next work." });
   if (status === "placed" || status === "hired") {
     return (
       <>
-        <span className="inline-flex items-center gap-2 rounded-full bg-white/15 px-3 py-1.5 text-sm font-medium">
+        <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1 rounded-[1.125rem] bg-white/15 px-3 py-1.5 text-sm font-medium">
           {status === "placed" ? (
             <Briefcase aria-hidden className="size-4" />
           ) : (
@@ -809,8 +811,8 @@ function AvailabilitySwitch({
           )}
           {status === "placed" ? "On a placement" : "Hired permanently"}
           {onReturn && (
-            <button type="button" onClick={comeBack} className="ml-1 underline underline-offset-4 hover:text-white">
-              {status === "hired" ? "I am looking again" : "I am available again"}
+            <button type="button" disabled={busy} onClick={comeBack} className="ml-1 underline underline-offset-4 hover:text-white disabled:opacity-70">
+              {busy ? "Saving..." : status === "hired" ? "I am looking again" : "I am available again"}
             </button>
           )}
           {status === "hired" && !onReturn && (
@@ -842,13 +844,14 @@ function AvailabilitySwitch({
               type="button"
               role="radio"
               aria-checked={on}
-              onClick={() => set(o.id)}
+              disabled={busy}
+              onClick={() => !on && set(o.id)}
               className={cn(
                 "inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium transition-colors",
                 on ? "bg-paper text-ink" : "text-white/80 hover:text-white",
               )}
             >
-              <o.icon aria-hidden className="size-4" />
+              {busyWith === o.id ? <LoaderCircle aria-hidden className="size-4 animate-spin" /> : <o.icon aria-hidden className="size-4" />}
               {o.label}
             </button>
           );
@@ -929,20 +932,13 @@ function OfferCardView({
   onRespond: (accept: boolean) => void | Promise<unknown>;
 }) {
   const [confirmPass, setConfirmPass] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-
-  async function respond(accept: boolean) {
-    setBusy(true);
-    setError("");
-    try {
-      await onRespond(accept);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Something went wrong. Please try again.");
-    } finally {
-      setBusy(false);
-    }
-  }
+  const { save, busy, busyWith, error } = useSave();
+  const respond = (accept: boolean) =>
+    save(() => onRespond(accept), {
+      key: accept ? "yes" : "pass",
+      done: accept ? `${title} is yours. ${employer} has been told.` : "Passed on to the next person. You keep your place everywhere else.",
+      loud: true,
+    });
 
   return (
     <article className="overflow-hidden rounded-[1rem] border-2 border-accent bg-paper">
@@ -1008,24 +1004,24 @@ function OfferCardView({
           </ul>
         )}
         <div className="mt-6 flex flex-col gap-2 sm:flex-row">
-          <Button size="lg" disabled={busy} onClick={() => respond(true)}>
+          <Button size="lg" busy={busyWith === "yes"} disabled={busy} onClick={() => respond(true)}>
             <CircleCheck aria-hidden className="size-4" />
-            Yes, I will take it
+            {busyWith === "yes" ? "Booking it..." : "Yes, I will take it"}
           </Button>
           {confirmPass ? (
             <div className="flex flex-col gap-2 rounded-xl bg-surface p-3 sm:flex-row sm:items-center">
               <p className="text-sm text-fg">Pass this to the next person in line?</p>
               <div className="flex gap-2">
-                <Button size="sm" variant="primary" disabled={busy} onClick={() => respond(false)}>
+                <Button size="sm" variant="primary" busy={busyWith === "pass"} disabled={busy} onClick={() => respond(false)}>
                   Yes, pass
                 </Button>
-                <Button size="sm" variant="ghost" onClick={() => setConfirmPass(false)}>
+                <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirmPass(false)}>
                   Keep it
                 </Button>
               </div>
             </div>
           ) : (
-            <Button size="lg" variant="outline" onClick={() => setConfirmPass(true)}>
+            <Button size="lg" variant="outline" disabled={busy} onClick={() => setConfirmPass(true)}>
               Not this time
             </Button>
           )}
@@ -1097,12 +1093,15 @@ function LineRowView({
   title,
   meta,
   chips,
+  leave,
 }: {
   /** Null while the company has not accepted them into its rotation group. */
   place: number | null;
   title: string;
   meta: string;
   chips?: ReactNode;
+  /** The way out of this line. */
+  leave?: ReactNode;
 }) {
   const ahead = (place ?? 1) - 1;
   return (
@@ -1120,11 +1119,12 @@ function LineRowView({
         <p className="mt-0.5 text-sm text-ink-soft">{meta}</p>
         {chips && <p className="mt-1.5 flex flex-wrap gap-1.5">{chips}</p>}
       </div>
-      <p className="w-full text-sm text-ink-soft sm:w-auto sm:max-w-[12rem] sm:text-right">
+      <div className="w-full text-sm text-ink-soft sm:w-auto sm:max-w-[12rem] sm:text-right">
         {place === null
           ? "Waiting for the company to accept you into its group."
           : ahead === 0 ? "You are next." : `${ahead} ${ahead === 1 ? "person" : "people"} ahead of you`}
-      </p>
+        {leave && <div className="mt-1.5">{leave}</div>}
+      </div>
     </li>
   );
 }
@@ -1150,8 +1150,7 @@ function ProfileEditor({
   const [draft, setDraft] = useState<MemberDraft>(() => draftFromMember(member));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saved, setSaved] = useState(false);
-  const [failure, setFailure] = useState("");
-  const [busy, setBusy] = useState(false);
+  const { save: send, busy, error: failure, setError: setFailure } = useSave();
   const [files] = useState(() => new Map<string, File>());
   const props = {
     value: draft,
@@ -1179,25 +1178,29 @@ function ProfileEditor({
     if (Object.keys(found).length) {
       const first = Object.keys(found)[0];
       document.querySelector<HTMLElement>(`[data-field="${first}"] input, [data-field="${first}"] select, [data-field="${first}"] button`)?.focus();
+      setFailure("");
+      toastError(`Not saved yet. ${found[first]}`);
       return;
     }
-    setFailure("");
-    setBusy(true);
-    try {
-      const fresh = await onSave(input, draft, files);
-      if (fresh) {
-        files.clear();
-        setDraft(draftFromMember(fresh));
-      }
-      setSaved(true);
-    } catch (err) {
-      // The API's field names are not always this form's, so say what is wrong as well as marking it.
-      const wrong = err instanceof ApiFailure ? err.errors : undefined;
-      if (wrong) setErrors(wrong);
-      setFailure((wrong && Object.values(wrong)[0]) ?? (err instanceof Error ? err.message : "Something went wrong. Please try again."));
-    } finally {
-      setBusy(false);
-    }
+    // The save bar follows them down the page, but the message above it may not be in sight.
+    const worked = await send(
+      async () => {
+        try {
+          const fresh = await onSave(input, draft, files);
+          if (!fresh) return;
+          files.clear();
+          setDraft(draftFromMember(fresh));
+        } catch (err) {
+          // The API's field names are not always this form's, so say what is wrong as well as marking it.
+          const wrong = err instanceof ApiFailure ? err.errors : undefined;
+          if (!wrong) throw err;
+          setErrors(wrong);
+          throw new Error(Object.values(wrong)[0]);
+        }
+      },
+      { done: "Profile saved. Your lines are updated.", loud: true },
+    );
+    setSaved(worked);
   }
 
   return (
@@ -1226,10 +1229,10 @@ function ProfileEditor({
       {failure && <FormMessage status="error" message={failure} />}
       <div className="sticky bottom-4 z-10 flex items-center justify-end gap-3 rounded-full border border-line bg-paper/95 p-2 pl-5 shadow-pop backdrop-blur">
         <p role="status" className="mr-auto text-sm text-ink-soft">
-          {saved ? "Saved. Your lines are updated." : "Changes update your place in every line."}
+          {busy ? "Saving your profile..." : saved ? "Saved. Your lines are updated." : "Changes update your place in every line."}
         </p>
-        <Button type="submit" disabled={busy}>
-          Save profile
+        <Button type="submit" busy={busy}>
+          {busy ? "Saving..." : "Save profile"}
         </Button>
       </div>
     </form>
@@ -1294,24 +1297,34 @@ function Membership({
   member,
   onSave,
   billing,
+  unpaid,
   switchNote,
 }: {
   member: Omit<Member, "placements">;
   onSave: (plan: MembershipId) => void | Promise<unknown>;
   /** Paying, receipts and cancelling. Left out in the demo, which takes no payment. */
   billing?: ReactNode;
+  /** On this plan, but the monthly payment has not started. */
+  unpaid?: boolean;
   /** What switching to this plan does to a monthly payment that is already running. */
   switchNote?: (plan: MembershipId) => string | null;
 }) {
   const [draft, setDraft] = useState<MemberDraft>(() => draftFromMember(member));
-  const [saved, setSaved] = useState(false);
-  const [failure, setFailure] = useState("");
+  const { save, busy, error: failure } = useSave();
   const plan = getMembership(member.plan);
-  const note = draft.plan === member.plan ? null : switchNote?.(draft.plan);
+  const next = getMembership(draft.plan);
+  const same = draft.plan === member.plan;
+  const note = same ? null : switchNote?.(draft.plan);
   return (
     <div className="flex flex-col gap-4">
       <div className="on-ink flex flex-col gap-1 rounded-[1rem] bg-ink p-6 text-paper sm:p-7">
-        <p className="text-white/75">Current plan</p>
+        <p className="flex items-center gap-2.5 text-white/75">
+          Your plan
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-2.5 py-0.5 text-sm font-medium text-paper">
+            {!unpaid && <CircleCheck aria-hidden className="size-3.5 text-[#8fe0b0]" />}
+            {unpaid ? "Not paid yet" : "Active"}
+          </span>
+        </p>
         <p className="font-display text-3xl font-bold tracking-[-0.04em]">
           {plan.name} · {plan.price === 0 ? "Free" : `$${plan.price}/month`}
         </p>
@@ -1323,30 +1336,23 @@ function Membership({
         <PlanSection
           value={draft}
           errors={{}}
-          onChange={(p) => {
-            setSaved(false);
-            setDraft((d) => ({ ...d, ...p }));
-          }}
+          current={member.plan}
+          currentLabel={unpaid ? "Your plan" : "Active"}
+          onChange={(p) => setDraft((d) => ({ ...d, ...p }))}
         />
         <div className="mt-6 flex flex-wrap items-center justify-end gap-3">
-          <p role="status" className="text-sm text-ink-soft">
-            {saved ? "Plan updated." : ""}
-          </p>
-          <Button
-            disabled={draft.plan === member.plan}
-            onClick={async () => {
-              if (!memberPlanSchema.safeParse(draft).success) return;
-              setFailure("");
-              try {
-                await onSave(draft.plan);
-                setSaved(true);
-              } catch (e) {
-                setFailure(e instanceof Error ? e.message : "Something went wrong. Please try again.");
-              }
-            }}
-          >
-            Switch to {getMembership(draft.plan).name}
-          </Button>
+          {same ? (
+            <p className="text-sm text-ink-soft">{plan.name} is your plan now. Pick another to switch.</p>
+          ) : (
+            <Button
+              busy={busy}
+              onClick={() => {
+                if (memberPlanSchema.safeParse(draft).success) void save(() => onSave(draft.plan), { done: `You are on the ${next.name} plan now.` });
+              }}
+            >
+              {busy ? "Switching..." : `Switch to ${next.name}`}
+            </Button>
+          )}
         </div>
         {failure && (
           <div className="mt-4">
@@ -1371,33 +1377,31 @@ function BuyoutCard({
   amount: dollars,
   role,
   message,
-  status,
+  money,
   onRespond,
+  onGettingPaid,
 }: {
   employer: string;
   amount: number;
   role: string;
   message: string;
-  status: BuyoutStatus;
+  /** Waiting for their answer, then for the company to pay it in, then theirs to send to their bank, then paid. */
+  money: "offered" | "waiting" | "ready" | "paid";
   onRespond: (accept: boolean) => void | Promise<unknown>;
+  /** Goes to where they send it to their bank. */
+  onGettingPaid?: () => void;
 }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const { save, busy, busyWith, error } = useSave();
   const amount = `$${dollars.toLocaleString("en-CA")}`;
 
-  async function respond(accept: boolean) {
-    setBusy(true);
-    setError("");
-    try {
-      await onRespond(accept);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Something went wrong. Please try again.");
-    } finally {
-      setBusy(false);
-    }
-  }
+  const respond = (accept: boolean) =>
+    save(() => onRespond(accept), {
+      key: accept ? "yes" : "no",
+      done: accept ? `Congratulations. ${employer} has been told you said yes.` : "You stay in the rotation, with your place in every line.",
+      loud: true,
+    });
 
-  if (status !== "offered") {
+  if (money !== "offered") {
     return (
       <div className="on-ink flex items-start gap-4 rounded-[1rem] bg-ink p-6 text-paper">
         <span className="grid size-12 shrink-0 place-items-center rounded-xl bg-white/15">
@@ -1408,10 +1412,18 @@ function BuyoutCard({
             You were hired permanently by {employer}.
           </p>
           <p className="mt-1 text-white/80">
-            {status === "paid"
+            {money === "paid"
               ? `Your ${amount} startup money has been paid to you. Go and get set for your new job.`
-              : `Your ${amount} startup money is on its way, for your outfit, travel and lunches in your first weeks.`}
+              : money === "ready"
+                ? `Your ${amount} startup money has arrived, for your outfit, travel and lunches in your first weeks.`
+                : `Your ${amount} startup money comes to you once they pay it in, for your outfit, travel and lunches in your first weeks.`}
           </p>
+          {money !== "paid" && onGettingPaid && (
+            <Button size="sm" variant="light" className="mt-4" onClick={onGettingPaid}>
+              <Banknote aria-hidden className="size-4" />
+              {money === "ready" ? "Send it to my bank" : "Set up getting paid"}
+            </Button>
+          )}
         </div>
       </div>
     );
@@ -1443,11 +1455,11 @@ function BuyoutCard({
           </span>
         </div>
         <div className="mt-6 flex flex-col gap-2 sm:flex-row">
-          <Button size="lg" disabled={busy} onClick={() => respond(true)}>
+          <Button size="lg" busy={busyWith === "yes"} disabled={busy} onClick={() => respond(true)}>
             <CircleCheck aria-hidden className="size-4" />
-            Accept the permanent job
+            {busyWith === "yes" ? "Accepting..." : "Accept the permanent job"}
           </Button>
-          <Button size="lg" variant="outline" disabled={busy} onClick={() => respond(false)}>
+          <Button size="lg" variant="outline" busy={busyWith === "no"} disabled={busy} onClick={() => respond(false)}>
             Stay in the rotation
           </Button>
         </div>
@@ -1493,7 +1505,7 @@ function RemoteMemberDashboard() {
     );
   }
 
-  const { member, lines, stints = [] } = mine.data;
+  const { member, lines, work = [] } = mine.data;
   const finished = finishedJoining(member);
   if (!finished && !later)
     return (
@@ -1512,6 +1524,20 @@ function RemoteMemberDashboard() {
     const i = category ? member.skills.findIndex((s) => s.field === category) : -1;
     return i >= 0 ? i : undefined;
   };
+
+  // Roles that fit except for a certificate. The board does not give start dates, so this looks at what is valid today.
+  const today = businessDay(new Date());
+  const taken = new Set([...lines.map((l) => l.openingId), ...work.map((w) => w.openingId)]);
+  const doors: Door[] =
+    finished && member.status === "available"
+      ? (jobs.data ?? []).flatMap((job) => {
+          const requiredCredentials = job.requirements.filter((r) => r.endsWith(REQUIRED)).map((r) => r.slice(0, -REQUIRED.length));
+          const inReach = job.workplace === "Remote" || job.location === member.location || member.anyLocation;
+          if (!requiredCredentials.length || !inReach || tierFor(job.category) === undefined || taken.has(job.id)) return [];
+          const missing = missingCredentials(member, { requiredCredentials, start: today });
+          return missing.length ? [{ id: job.id, title: job.title, meta: `${job.company} · ${job.location}`, missing, renew: holdsExpired(member.credentials, missing) }] : [];
+        })
+      : [];
 
   function focus({ jump, setTab }: FocusTools): HeroFocus | null {
     const buyout = allBuyouts.find((b) => b.status === "offered");
@@ -1532,6 +1558,15 @@ function RemoteMemberDashboard() {
         title: `Answer the ${soonest.title} offer`,
         meta: `${soonest.employer} · answer ${timeLeft(soonest.respondBy)}`,
         action: { label: "Answer now", onClick: () => jump("offers-title") },
+      };
+    const arrived = allBuyouts.find((b) => b.status === "accepted" && b.fundedAt);
+    if (arrived)
+      return {
+        label: "Next step",
+        icon: Banknote,
+        title: `Your $${toDollars(arrived.amount).toLocaleString("en-CA")} from ${arrived.employerName} has arrived`,
+        meta: "Send it to your bank account under Getting paid.",
+        action: { label: "Open Getting paid", onClick: () => setTab("paid") },
       };
     if (reviewing[0] && !member.resume)
       return {
@@ -1593,6 +1628,7 @@ function RemoteMemberDashboard() {
             <RemoteMemberCardPanel
               agreement={member.agreement!}
               phoneVerifiedAt={member.phoneVerifiedAt}
+              resume={member.resume ?? null}
             />
           )
         }
@@ -1604,17 +1640,20 @@ function RemoteMemberDashboard() {
             onReturn={member.status === "placed" ? () => setMemberStatus("available") : undefined}
           />
         }
-        buyouts={shownBuyouts.map((b) => (
-          <BuyoutCard
-            key={b.id}
-            employer={b.employerName}
-            amount={toDollars(b.amount)}
-            role={b.role}
-            message={b.message}
-            status={b.status}
-            onRespond={(accept) => respondToBuyout(b.id, accept)}
-          />
-        ))}
+        buyouts={(setTab) =>
+          shownBuyouts.map((b) => (
+            <BuyoutCard
+              key={b.id}
+              employer={b.employerName}
+              amount={toDollars(b.amount)}
+              role={b.role}
+              message={b.message}
+              money={b.status === "offered" ? "offered" : b.status === "paid" ? "paid" : b.fundedAt ? "ready" : "waiting"}
+              onRespond={(accept) => respondToBuyout(b.id, accept)}
+              onGettingPaid={() => setTab("paid")}
+            />
+          ))
+        }
         offers={myOffers.map((o) => {
           const job = jobById.get(o.openingId);
           const required = job?.requirements.filter((r) => r.endsWith(REQUIRED)) ?? [];
@@ -1646,6 +1685,7 @@ function RemoteMemberDashboard() {
               place={l.inReview ? null : l.place}
               title={l.title}
               meta={job ? `${l.employer} · ${job.location}` : l.employer}
+              leave={<LeaveLine title={l.title} employer={l.employer} onLeave={() => leaveLine(l.openingId)} />}
               chips={
                 job && (
                   <>
@@ -1668,13 +1708,16 @@ function RemoteMemberDashboard() {
         })}
         rotation={
           <RotationBanner
-            stints={stints}
+            work={work}
             turns={lines.flatMap((l) =>
               l.turn ? [{ openingId: l.openingId, title: l.title, employer: l.employer, ...l.turn, offered: l.state === "offered" }] : [],
             )}
-            today={businessDay(new Date())}
+            today={today}
+            onLeave={(openingId, input) => leaveWork(openingId, input)}
           />
         }
+        rejected={member.credentials.flatMap((c) => (c.rejectedReason ? [{ id: c.id, name: c.name, reason: c.rejectedReason }] : []))}
+        unlock={(setTab) => <OpenDoors doors={doors} onFix={() => setTab("profile")} />}
         apply={(setTab) => (
           <ApplyPanel
             onAddResume={member.resume ? undefined : () => setTab("profile")}
@@ -1690,13 +1733,15 @@ function RemoteMemberDashboard() {
           <div className="flex flex-col gap-4">
             <ResumePanel resume={member.resume ?? null} />
             <ProfileEditor member={member} onSave={saveProfile} api />
+            <SignInSettings email={member.email} />
           </div>
         }
         membership={
           <Membership
             member={member}
             onSave={(plan) => updateMember({ plan })}
-            billing={<MembershipBilling plan={member.plan} />}
+            billing={<MembershipBilling plan={member.plan} hired={member.status === "hired"} />}
+            unpaid={!!checkout?.enabled && getMembership(member.plan).price > 0 && !!billing.data && !billing.data.subscription?.live}
             switchNote={(plan) => {
               if (!billing.data?.subscription?.live) return null;
               const price = getMembership(plan).price;
@@ -1706,13 +1751,16 @@ function RemoteMemberDashboard() {
             }}
           />
         }
+        paid={
+          <GettingPaid
+            buyouts={allBuyouts
+              .filter((b) => b.status === "accepted" || b.status === "paid")
+              .map((b) => ({ ...b, employer: b.employerName, amount: toDollars(b.amount) }))}
+          />
+        }
       />
     </>
   );
-}
-
-function errorText(e: unknown) {
-  return e instanceof Error && e.message ? e.message : "Something went wrong. Please try again.";
 }
 
 /** Runs an API action for a button: null when it worked, else the message to show. */

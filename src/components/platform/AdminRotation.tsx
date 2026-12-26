@@ -17,6 +17,7 @@ import {
   type Group,
   type PlatformState,
 } from "@/lib/platform/types";
+import { toast } from "@/lib/toast";
 import { Chip, EmptyPanel, Panel, PanelTitle } from "./ui";
 
 /** One company passing on one person, as the admin table shows it. */
@@ -164,7 +165,7 @@ function NichesPanel({
   const [field, setField] = useState<Category>(CATEGORIES[0]);
   const [name, setName] = useState("");
   const [state, setState] = useState<{
-    status: "idle" | "loading" | "success" | "error";
+    status: "idle" | "loading" | "error";
     message: string;
     field?: string;
   }>({
@@ -185,14 +186,10 @@ function NichesPanel({
     }
     setState({ status: "loading", message: "" });
     const failure = await onAdd(field, clean);
-    if (failure) setState({ status: "error", message: failure });
-    else {
-      setState({
-        status: "success",
-        message: `${clean} is now a niche in ${field}. Members and companies can pick it.`,
-      });
-      setName("");
-    }
+    if (failure) return setState({ status: "error", message: failure });
+    setState({ status: "idle", message: "" });
+    toast(`${clean} is now a niche in ${field}.`);
+    setName("");
   }
 
   return (
@@ -228,18 +225,15 @@ function NichesPanel({
         <div>
           <Button
             type="submit"
-            disabled={state.status === "loading" || !name.trim()}
+            busy={state.status === "loading"}
+            disabled={!name.trim()}
           >
             <Plus aria-hidden className="size-4" />
             {state.status === "loading" ? "Adding..." : "Add niche"}
           </Button>
         </div>
         <FormMessage
-          status={
-            state.status === "loading" || state.status === "idle"
-              ? "idle"
-              : state.status
-          }
+          status={state.status === "error" ? "error" : "idle"}
           message={state.message}
         />
       </form>

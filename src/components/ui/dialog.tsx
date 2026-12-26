@@ -63,6 +63,13 @@ type DialogProps = {
   className?: string;
 };
 
+type ModalProps = DialogProps & {
+  /** Buttons beside Close. */
+  actions?: ReactNode;
+  /** The content fills the window edge to edge and does its own scrolling. */
+  fill?: boolean;
+};
+
 function CloseButton({ onClose }: { onClose: () => void }) {
   return (
     <button
@@ -76,7 +83,7 @@ function CloseButton({ onClose }: { onClose: () => void }) {
   );
 }
 
-export function Modal({ open, onClose, title, description, children, className }: DialogProps) {
+export function Modal({ open, onClose, title, description, children, className, actions, fill = false }: ModalProps) {
   const { ref, onCancel, onClick } = useDialog(open, onClose);
   const titleId = useId();
   return (
@@ -86,22 +93,30 @@ export function Modal({ open, onClose, title, description, children, className }
       onCancel={onCancel}
       onClick={onClick}
       className={cn(
-        "m-auto max-h-[min(92dvh,56rem)] w-[min(100%-1.5rem,38rem)] max-w-none overflow-hidden rounded-[1rem] bg-paper p-0 text-fg shadow-pop open:animate-rise",
+        "text-left m-auto max-h-[min(92dvh,56rem)] w-[min(100%-1.5rem,38rem)] max-w-none overflow-hidden rounded-[1rem] bg-paper p-0 text-fg shadow-pop open:animate-rise",
         className,
       )}
     >
       {open && (
-        <div className="flex max-h-[inherit] flex-col">
-          <header className="flex items-start justify-between gap-4 border-b border-line px-6 pt-6 pb-5 sm:px-8">
+        <div className={cn("flex flex-col", fill ? "h-full" : "max-h-[inherit]")}>
+          <header
+            className={cn(
+              "flex justify-between gap-4 border-b border-line",
+              fill ? "items-center px-4 py-3 sm:px-6" : "items-start px-6 pt-6 pb-5 sm:px-8",
+            )}
+          >
             <div className="min-w-0">
-              <h2 id={titleId} className="font-display text-2xl font-bold tracking-[-0.03em]">
+              <h2 id={titleId} className={cn("font-display font-bold tracking-[-0.03em]", fill ? "truncate text-lg" : "text-2xl")}>
                 {title}
               </h2>
-              {description && <p className="mt-1 text-sm text-ink-soft">{description}</p>}
+              {description && <p className={cn("text-sm text-ink-soft", fill ? "truncate" : "mt-1")}>{description}</p>}
             </div>
-            <CloseButton onClose={onClose} />
+            <div className="flex shrink-0 items-center gap-2">
+              {actions}
+              <CloseButton onClose={onClose} />
+            </div>
           </header>
-          <div className="overflow-y-auto overscroll-contain px-6 py-6 sm:px-8">{children}</div>
+          <div className={fill ? "min-h-0 flex-1" : "overflow-y-auto overscroll-contain px-6 py-6 sm:px-8"}>{children}</div>
         </div>
       )}
     </dialog>

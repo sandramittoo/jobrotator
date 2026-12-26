@@ -23,6 +23,7 @@ import {
   canApply,
   decide,
   endStints,
+  leave,
   overlaps,
   respond,
   skipNext,
@@ -391,12 +392,17 @@ export const platform = {
     const member = read().members.find((m) => m.id === id);
     if (member?.status === "placed" && status === "available") {
       const t = businessDay(new Date());
-      const placements = member.placements.map((p) =>
-        overlaps(p.start, p.end, t, t) ? { ...p, end: p.start < t ? addDays(t, -1) : t } : p,
-      );
+      const lastDay = (p: { start: string }) => (p.start < t ? addDays(t, -1) : t);
+      const over = member.placements.filter((p) => overlaps(p.start, p.end, t, t));
+      const placements = member.placements.map((p) => (over.includes(p) ? { ...p, end: lastDay(p) } : p));
       update((s) =>
         rerun({
           ...s,
+          // The role's own line has to know too, or the days they are not coming stay booked.
+          openings: s.openings.map((o) => {
+            const work = over.findLast((p) => p.openingId === o.id);
+            return work ? leave(o, id, lastDay(work)) : o;
+          }),
           members: s.members.map((m) =>
             m.id === id
               ? { ...m, placements, status: workingOn({ ...m, placements }, t) ? ("placed" as const) : "available" }
@@ -407,6 +413,41 @@ export const platform = {
       return;
     }
     platform.updateMember(id, { status });
+  },
+
+  /**
+   * A member leaves work they said yes to. Work under way finishes today and
+   * they are free from tomorrow; work that has not started is given up, and so
+   * is work starting today when they say they never came. Whoever is next in
+   * line is offered what is left. "already" means it ends today as it is. As
+   * RotationEngine.LeaveWorkAsync; the demo has nobody to send the reason to.
+   */
+  leaveWork(openingId: string, memberId: string, notStarted: boolean): { lastDay: string | null } | "none" | "already" {
+    const s = read();
+    const now = new Date();
+    const t = businessDay(now);
+    const member = s.members.find((m) => m.id === memberId);
+    const work = member?.placements.findLast((p) => p.openingId === openingId && !p.hired && (p.end === null || p.end >= t));
+    if (!member || !work || !s.openings.some((o) => o.id === openingId)) return "none";
+    const givenUp = work.start > t || (work.start === t && notStarted);
+    if (!givenUp && work.end === t) return "already";
+    const lastDay = givenUp ? null : t;
+    const placements = givenUp
+      ? member.placements.filter((p) => p !== work)
+      : member.placements.map((p) => (p === work ? { ...p, end: t } : p));
+    // Work given up on its first day had already marked them as placed.
+    const status = member.status === "placed" && !workingOn({ ...member, placements }, t) ? ("available" as const) : member.status;
+    update((st) =>
+      rerun(
+        {
+          ...st,
+          members: st.members.map((m) => (m.id === memberId ? { ...m, placements, status } : m)),
+          openings: st.openings.map((o) => (o.id === openingId ? leave(o, memberId, lastDay) : o)),
+        },
+        now,
+      ),
+    );
+    return { lastDay };
   },
 
   /**
@@ -638,7 +679,7 @@ export const platform = {
     return true;
   },
 
-  /** Employer: the stint under way finishes today, and the member is free from tomorrow. */
+  /** Employer: the stint under way finishes today, the member is free from tomorrow, and the next person is offered what is left. */
   endStint(
     openingId: string,
     employerId: string,
@@ -657,32 +698,8 @@ export const platform = {
         e.stintEnd >= t,
     );
     if (!opening || !stint) return "none";
-    if (stint.stintEnd === t) return "already";
-    update((st) => ({
-      ...st,
-      openings: st.openings.map((o) =>
-        o.id === openingId
-          ? {
-              ...o,
-              queue: o.queue.map((e) =>
-                e.memberId === stint.memberId ? { ...e, stintEnd: t } : e,
-              ),
-            }
-          : o,
-      ),
-      members: st.members.map((m) =>
-        m.id === stint.memberId
-          ? {
-              ...m,
-              placements: m.placements.map((p) =>
-                p.openingId === openingId && p.start === stint.stintStart
-                  ? { ...p, end: t }
-                  : p,
-              ),
-            }
-          : m,
-      ),
-    }));
+    const left = platform.leaveWork(openingId, stint.memberId, false);
+    if (typeof left === "string") return left;
     return "ended";
   },
 

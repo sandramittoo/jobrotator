@@ -1,6 +1,6 @@
 "use client";
 
-import { CreditCard, FlaskConical, LoaderCircle, Lock } from "lucide-react";
+import { CreditCard, FlaskConical, Lock } from "lucide-react";
 import { useEffect, useState, type ComponentProps, type ReactNode } from "react";
 import { Button } from "@/components/ui/Button";
 import { FormMessage } from "@/components/ui/FormMessage";
@@ -51,8 +51,8 @@ export function PayButton({
   const { busy, error, start } = useCheckout();
   return (
     <>
-      <Button variant={variant} size={size} className={className} disabled={busy} aria-busy={busy} onClick={() => start(checkout)}>
-        {busy ? <LoaderCircle aria-hidden className="size-4 animate-spin" /> : <CreditCard aria-hidden className="size-4" />}
+      <Button variant={variant} size={size} className={className} busy={busy} onClick={() => start(checkout)}>
+        <CreditCard aria-hidden className="size-4" />
         {busy ? "Opening the payment page" : children}
       </Button>
       {error && (

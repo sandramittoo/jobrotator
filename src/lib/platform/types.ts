@@ -65,6 +65,8 @@ export type Credential = {
   expires: string | null;
   /** Checked by the Job Rotator team. */
   verified: boolean;
+  /** Why the team could not accept it, until a new one is sent. */
+  rejectedReason?: string | null;
   /** The uploaded proof (a PDF or photo). The demo keeps its details only. */
   proof: {
     name: string;
@@ -144,6 +146,8 @@ export type ResumeMeta = {
   name: string;
   size: number;
   uploadedAt: string;
+  /** Anyone who scans their card can open it. */
+  onCard: boolean;
 };
 
 /** The member agreement as signed: which version, the full name typed as the signature, and when. */

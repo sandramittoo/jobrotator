@@ -50,6 +50,8 @@ export type MemberCardView = {
   /** Null when they can start now. */
   availableFrom: string | null;
   resumeOnFile: boolean;
+  /** The member lets the card open their resume. */
+  resumeOnCard: boolean;
   credentials: { kind: S["CredentialKind"]; name: string; issuer: string; year: string; expires: string | null; verified: boolean }[];
   /** One entry for each role at each company; turns in the same rotation count as stints. End is null while they are still on it. */
   work: { title: string; employer: string; start: string; end: string | null; stints: number; reference: boolean; hired: boolean }[];
@@ -73,7 +75,22 @@ export type MemberLine = {
 };
 /** A stint the member has booked or is working, first and last day inclusive. */
 export type MemberStint = { openingId: string; title: string; employer: string; start: string; end: string };
-export type MyMember = { member: ApiMember; lines: MemberLine[]; stints: MemberStint[] };
+/** Work they said yes to that is under way or still to come: a stint, or a one-off role. End is null when it has no end date. */
+export type MemberWork = {
+  openingId: string;
+  title: string;
+  employer: string;
+  start: string;
+  end: string | null;
+  rotation: boolean;
+  /** Where to go, what it pays and who to ask for. The demo leaves these out. */
+  location?: S["Location"];
+  workplace?: S["Workplace"];
+  pay?: S["Pay"] | null;
+  contact?: string;
+  contactEmail?: string;
+};
+export type MyMember = { member: ApiMember; lines: MemberLine[]; stints: MemberStint[]; work: MemberWork[] };
 /** An open role a member can apply to, or has applied to; inLine once the application has put them in its line. */
 export type RoleToApply = { opening: OpeningSummary; employer: string; applied: boolean; inLine: boolean; inReview: boolean };
 /** A company passing on someone, as admins see it. */
@@ -107,6 +124,36 @@ export type BuyoutView = ApiBuyout & {
   employerName: string;
   /** When the company paid it to Job Rotator. Null until it does. */
   fundedAt: string | null;
+  /** Sent to the member's own bank account through the site, rather than marked as paid by staff. */
+  paidToAccount: boolean;
+};
+
+/** Something the signed-in person paid for, with a PDF receipt behind it. */
+export type Receipt = {
+  id: string;
+  kind: "advert" | "membership" | "buyout";
+  planId: string;
+  /** The first name of whoever a buyout is for. */
+  forName: string | null;
+  amountCents: number;
+  currency: string;
+  createdAt: string;
+};
+
+/** Where a member's buyout money goes. The bank details themselves stay with Stripe. */
+export type MyPayouts = {
+  /** False until staff switch it on: until then staff pay members themselves. */
+  enabled: boolean;
+  testMode: boolean;
+  /** Null until they start connecting one. */
+  account: {
+    /** Money can be sent to it. */
+    ready: boolean;
+    /** They have given Stripe everything it asked for, and it is checking. */
+    submitted: boolean;
+    bank: string | null;
+    last4: string | null;
+  } | null;
 };
 
 /** Whether anything can be paid for here, and whether it is only a test. */
@@ -124,7 +171,7 @@ export type MySubscription = {
     /** They cancelled: it is paid to the end of the month and is not charged again. */
     cancelAtPeriodEnd: boolean;
   } | null;
-  receipts: { id: string; planId: string; amountCents: number; currency: string; createdAt: string }[];
+  receipts: Receipt[];
 };
 
 export type AdminPayment = {
@@ -173,8 +220,6 @@ export type JobBoardApplicant = {
   builtCv: Partial<CvData> | null;
   createdAt: string;
 };
-/** A resume to open: a five-minute link to the file. */
-export type OpenResume = { url: string };
 export type AdminOpening = OpeningWithCounts & { employerId: string; employerName: string };
 
 export type LineEntry = S["LineEntry"];
@@ -195,4 +240,14 @@ export type AdminOverview = {
   activity: { at: string; text: string }[];
 };
 
+/** Something sent through one of the site's forms; `payload` holds that form's fields. */
+export type SiteSubmission = {
+  id: string;
+  kind: string;
+  payload: Record<string, unknown> | null;
+  emailSent: boolean;
+  createdAt: string;
+  /** When staff marked it as dealt with. */
+  handledAt: string | null;
+};
 export type AdminMemberFilter = { status?: S["MemberStatus"]; q?: string };

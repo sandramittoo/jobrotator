@@ -2,11 +2,13 @@
 
 import { CreditCard, DollarSign, RefreshCw } from "lucide-react";
 import { Chip, EmptyPanel, Panel, StatTile } from "@/components/platform/ui";
+import { FileButton } from "@/components/files/FileButton";
 import { FormMessage } from "@/components/ui/FormMessage";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { shortDate } from "@/lib/platform/format";
 import { money, paymentLabel } from "@/lib/platform/payments";
-import { useAdminPayments, useCheckoutConfig } from "@/lib/platform/remote";
+import { receiptAsAdmin, useAdminPayments, useCheckoutConfig } from "@/lib/platform/remote";
+import { receiptAs } from "./Receipts";
 
 /** Admin: every payment the site has taken, newest first, and what memberships bring in each month. */
 export function AdminPayments() {
@@ -36,10 +38,10 @@ export function AdminPayments() {
         <EmptyPanel icon={DollarSign} title="No payments yet" />
       ) : (
         <Panel className="overflow-x-auto p-0 sm:p-0">
-          <table className="w-full min-w-[40rem] text-left text-sm">
+          <table className="w-full min-w-[46rem] text-left text-sm">
             <thead className="border-b border-line text-xs text-mute">
               <tr>
-                {["Date", "From", "For", "Amount", "Status"].map((h) => (
+                {["Date", "From", "For", "Amount", "Status", "Receipt"].map((h) => (
                   <th key={h} scope="col" className="px-5 py-3 font-medium">
                     {h}
                   </th>
@@ -59,6 +61,11 @@ export function AdminPayments() {
                   </td>
                   <td className="px-5 py-3.5">
                     <Chip tone={p.status === "paid" ? "success" : "outline"}>{p.status === "paid" ? "Paid" : "Not paid"}</Chip>
+                  </td>
+                  <td className="px-5 py-2">
+                    {p.status === "paid" && (
+                      <FileButton file={{ ...receiptAs(() => receiptAsAdmin(p.id), p.createdAt), title: `Receipt for ${p.who ?? "a visitor"}` }} />
+                    )}
                   </td>
                 </tr>
               ))}

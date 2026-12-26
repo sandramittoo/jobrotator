@@ -1,11 +1,13 @@
 "use client";
 
-import { CircleAlert, CircleCheck, LoaderCircle, X } from "lucide-react";
+import { CircleAlert, CircleCheck, LoaderCircle, Receipt as ReceiptIcon, X } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
+import { FileButton } from "@/components/files/FileButton";
 import { ApiFailure, apiFetch } from "@/lib/apiClient";
 import { paidMessage, type CheckoutResult } from "@/lib/platform/payments";
-import { refreshAfterPayment } from "@/lib/platform/remoteActions";
+import { refreshAfterPayment, sessionReceipt } from "@/lib/platform/remoteActions";
+import { receiptAs } from "./Receipts";
 
 type Result = { state: "checking" } | { state: "paid"; text: string } | { state: "failed"; text: string };
 
@@ -65,7 +67,20 @@ export function CheckoutNotice() {
         {value.state === "checking" && <LoaderCircle aria-hidden className="size-4 shrink-0 animate-spin" />}
         {value.state === "paid" && <CircleCheck aria-hidden className="size-4 shrink-0 animate-pop" />}
         {value.state === "failed" && <CircleAlert aria-hidden className="size-4 shrink-0" />}
-        <span className="py-1">{value.state === "checking" ? "Confirming your payment" : value.text}</span>
+        <span className="py-1">
+          {value.state === "checking" ? "Confirming your payment" : value.text}
+          {value.state === "paid" && sessionId && (
+            <FileButton
+              file={receiptAs(() => sessionReceipt(sessionId), new Date().toLocaleDateString("en-CA"))}
+              render={(open) => (
+                <button type="button" aria-haspopup="dialog" onClick={open} className="mt-1 flex items-center gap-1.5 font-medium underline underline-offset-4">
+                  <ReceiptIcon aria-hidden className="size-3.5" />
+                  View receipt
+                </button>
+              )}
+            />
+          )}
+        </span>
         <button
           type="button"
           onClick={() => router.replace(pathname, { scroll: false })}

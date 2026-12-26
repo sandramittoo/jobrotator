@@ -376,7 +376,14 @@ export function AvailabilitySection({ value, onChange, errors }: SectionProps) {
   );
 }
 
-export function PlanSection({ value, onChange, errors }: SectionProps) {
+/** `current` marks the plan they are on already, when they are changing it. */
+export function PlanSection({
+  value,
+  onChange,
+  errors,
+  current,
+  currentLabel = "Active",
+}: SectionProps & { current?: MembershipId; currentLabel?: string }) {
   return (
     <div className="flex flex-col gap-5">
       <fieldset>
@@ -401,7 +408,12 @@ export function PlanSection({ value, onChange, errors }: SectionProps) {
                   className="sr-only"
                 />
                 <span className="flex items-baseline justify-between gap-3">
-                  <span className="font-display text-xl font-bold tracking-[-0.03em]">{m.name}</span>
+                  <span className="flex items-center gap-2 font-display text-xl font-bold tracking-[-0.03em]">
+                    {m.name}
+                    {current === m.id && (
+                      <span className="rounded-full bg-[#e6f4ec] px-2.5 py-0.5 font-sans text-xs font-medium tracking-normal text-success">{currentLabel}</span>
+                    )}
+                  </span>
                   <span className="font-display text-xl font-bold tabular-nums">
                     {m.price === 0 ? "Free" : `$${m.price}`}
                     {m.price > 0 && (
@@ -679,6 +691,8 @@ function ProofUpload({
                 {fileSize(proof.size)} ·{" "}
                 {credential.verified
                   ? "Checked by the Job Rotator team"
+                  : credential.rejectedReason
+                    ? `Not accepted: ${credential.rejectedReason}`
                   : "Waiting for a check"}
               </span>
             </span>

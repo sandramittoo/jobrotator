@@ -9,6 +9,7 @@ import { ApiFailure } from "@/lib/apiClient";
 import { buyoutSchema, issues } from "@/lib/platform/schemas";
 import { platform, usePlatform } from "@/lib/platform/store";
 import type { BuyoutStatus, Member } from "@/lib/platform/types";
+import { toast } from "@/lib/toast";
 import { Chip } from "./ui";
 
 const STATUS_COPY = {
@@ -98,6 +99,7 @@ export function BuyoutControlView({
     try {
       await onOffer(parsed.data.amount, parsed.data.message);
       setOpen(false);
+      toast(`Your offer is with ${firstName}. We email you when they answer.`);
     } catch (err) {
       if (err instanceof ApiFailure && err.errors?.amount) setErrors({ amount: err.errors.amount });
       setFailure(err instanceof Error ? err.message : "Something went wrong. Please try again.");
@@ -130,10 +132,10 @@ export function BuyoutControlView({
         </div>
       )}
       <div className="mt-3 flex gap-2">
-        <Button type="submit" size="sm" disabled={busy}>
-          Send the offer
+        <Button type="submit" size="sm" busy={busy}>
+          {busy ? "Sending..." : "Send the offer"}
         </Button>
-        <Button size="sm" variant="ghost" onClick={() => setOpen(false)}>
+        <Button size="sm" variant="ghost" disabled={busy} onClick={() => setOpen(false)}>
           Cancel
         </Button>
       </div>

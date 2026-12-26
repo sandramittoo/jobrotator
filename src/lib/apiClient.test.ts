@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiFailure, apiFetch } from "./apiClient";
+import { ApiFailure, apiFetch, apiFile } from "./apiClient";
 
 const API = "https://api.test";
 const token = async () => "tok";
@@ -74,6 +74,28 @@ describe("apiFetch", () => {
     await apiFetch("/v1/jobs", { auth: false });
     const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(new Headers(init.headers).get("Authorization")).toBeNull();
+  });
+});
+
+describe("apiFile", () => {
+  it("returns the file with its type, asked for with the token", async () => {
+    const fetchMock = vi.fn(async () => new Response("%PDF-1.4", { status: 200, headers: { "Content-Type": "application/pdf" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    const file = await apiFile("/v1/me/member/resume", { getToken: token });
+    expect(file.type).toBe("application/pdf");
+    expect(await file.text()).toBe("%PDF-1.4");
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(new Headers(init.headers).get("Authorization")).toBe("Bearer tok");
+  });
+
+  it("gives the API's own message when it refuses", async () => {
+    vi.stubGlobal("fetch", reply(404, { ok: false, message: "Not found." }));
+    await expect(apiFile("/v1/me/member/resume", { getToken: token })).rejects.toMatchObject({ status: 404, message: "Not found." });
+  });
+
+  it("never treats a JSON answer as the file", async () => {
+    vi.stubGlobal("fetch", reply(200, { ok: true, url: "https://files.test/x" }));
+    await expect(apiFile("/v1/me/member/resume", { getToken: token })).rejects.toBeInstanceOf(ApiFailure);
   });
 });
 

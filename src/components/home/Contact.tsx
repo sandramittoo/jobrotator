@@ -30,13 +30,17 @@ export function Contact() {
           </div>
           <div className="on-ink relative flex flex-col justify-between gap-10 overflow-hidden rounded-[1.125rem] bg-ink p-6 text-paper sm:p-10">
             <div className="relative">
-              <Eyebrow tone="dark">Job alerts</Eyebrow>
+              <Eyebrow tone="dark">Stay in touch</Eyebrow>
               <h3 className="mt-5 font-display text-[clamp(1.75rem,3vw,2.4rem)] leading-[1.05] font-bold tracking-[-0.03em] text-balance">
-                Get new roles in your inbox.
+                Hear from Job Rotator.
               </h3>
               <p className="mt-4 max-w-sm leading-relaxed text-white/72">
-                Join the list for new openings and hiring news. No spam, and you can unsubscribe at
-                any time.
+                Leave your email and we will write when we have news about work and hiring. To be offered
+                work as it comes up,{" "}
+                <Link href="/join" className="underline underline-offset-4 hover:text-paper">
+                  create a profile
+                </Link>
+                .
               </p>
             </div>
             <SubscribeForm />
@@ -111,7 +115,7 @@ function SubscribeForm() {
   });
   const busy = status === "submitting";
   return (
-    <form noValidate onSubmit={onSubmit} onChange={onChange} aria-label="Subscribe to job alerts" className="relative flex flex-col gap-4">
+    <form noValidate onSubmit={onSubmit} onChange={onChange} aria-label="Join the email list" className="relative flex flex-col gap-4">
       <Honeypot />
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
         <Input

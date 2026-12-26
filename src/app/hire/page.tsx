@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import { EmployerDashboard } from "@/components/platform/EmployerDashboard";
+import { PlatformSkeleton } from "@/components/platform/PlatformShell";
 import { PageTransition } from "@/components/ui/PageTransition";
 
 export const metadata: Metadata = {
@@ -12,7 +14,9 @@ export const metadata: Metadata = {
 export default function HirePage() {
   return (
     <PageTransition>
-      <EmployerDashboard />
+      <Suspense fallback={<PlatformSkeleton role="employer" />}>
+        <EmployerDashboard />
+      </Suspense>
     </PageTransition>
   );
 }
