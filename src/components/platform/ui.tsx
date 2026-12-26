@@ -135,6 +135,13 @@ export function EmptyPanel({
 }
 
 /** A row of tab buttons. Keeps state in the parent; arrow keys move between tabs. */
+const TABS_ID = "dashboard-tabs";
+
+/** Brings a dashboard's tabs up the screen, for shortcuts in the card at the top. On a phone the tab they open sits well below it. */
+export function revealTabs() {
+  setTimeout(() => document.getElementById(TABS_ID)?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
+}
+
 export function Tabs<T extends string>({
   tabs,
   value,
@@ -148,9 +155,10 @@ export function Tabs<T extends string>({
 }) {
   return (
     <div
+      id={TABS_ID}
       role="tablist"
       aria-label={label}
-      className="flex max-w-full gap-0.5 overflow-x-auto rounded-xl border border-line bg-surface/80 p-1 [scrollbar-width:none] sm:inline-flex [&::-webkit-scrollbar]:hidden"
+      className="flex max-w-full scroll-mt-28 gap-0.5 overflow-x-auto rounded-xl border border-line bg-surface/80 p-1 [scrollbar-width:none] sm:inline-flex [&::-webkit-scrollbar]:hidden"
       onKeyDown={(e) => {
         if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
         const i = tabs.findIndex((t) => t.id === value);

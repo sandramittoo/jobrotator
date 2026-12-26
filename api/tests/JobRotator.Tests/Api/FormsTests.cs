@@ -123,7 +123,6 @@ public class FormsTests(ApiFactory factory, PostgresFixture postgres) : IClassFi
             ["phone"] = "416-555-0100",
             ["coverNote"] = "I can start Monday.",
             ["consent"] = "on",
-            ["cvSource"] = "upload",
         };
         if (set is not null) foreach (var (k, v) in set) fields[k] = v;
         foreach (var (k, v) in fields) form.Add(new StringContent(v), k);
@@ -342,7 +341,7 @@ public class FormsTests(ApiFactory factory, PostgresFixture postgres) : IClassFi
         var mail = Assert.Single(factory.Mailer.Sent);
         Assert.Equal("Application: Line cook cover from Ada Member", mail.Subject);
         Assert.Contains("Role: Line cook cover, Lumen Kitchens (Toronto)", mail.Text);
-        Assert.Contains("CV: Attached: cv-ada-member.pdf (uploaded as \"cv.pdf\")", mail.Text);
+        Assert.Contains("Resume: Attached: cv-ada-member.pdf (uploaded as \"cv.pdf\")", mail.Text);
         var attachment = Assert.Single(mail.Attachments);
         Assert.Equal("cv-ada-member.pdf", attachment.FileName);
         Assert.Equal(Pdf, attachment.Content);
@@ -401,30 +400,13 @@ public class FormsTests(ApiFactory factory, PostgresFixture postgres) : IClassFi
     }
 
     [Fact]
-    public async Task Application_with_the_cv_builder_keeps_the_built_cv_and_no_file()
+    public async Task Application_with_a_cv_from_the_old_builder_asks_for_a_file()
     {
         var res = await factory.CreateClient().PostAsync("/v1/applications",
             ApplyForm(await SeedJobAsync(), null, set: new() { ["cvSource"] = "builder", ["builtCv"] = BuiltCv }), Ct);
 
-        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
-        var row = Assert.Single(await Applications());
-        Assert.Null(row.CvKey);
-        Assert.Equal("Ada Member", JsonDocument.Parse(row.BuiltCv!).RootElement.GetProperty("name").GetString());
-        Assert.Equal(0, factory.Storage.Count);
-        var mail = Assert.Single(factory.Mailer.Sent);
-        Assert.Contains("CV: Built with the CV builder. Line cook Experience: Cook at Lumen.", mail.Text);
-        Assert.Empty(mail.Attachments);
-    }
-
-    [Fact]
-    public async Task Application_with_an_unreadable_built_cv_is_422()
-    {
-        var res = await factory.CreateClient().PostAsync("/v1/applications",
-            ApplyForm(await SeedJobAsync(), null, set: new() { ["cvSource"] = "builder", ["builtCv"] = """{"name":"A"}""" }), Ct);
-
         Assert.Equal(HttpStatusCode.UnprocessableEntity, res.StatusCode);
-        Assert.Equal("Your built CV could not be read. Please open the CV builder and check it.",
-            (await Body(res)).GetProperty("errors").GetProperty("cv").GetString());
+        Assert.Equal("Please attach your resume.", (await Body(res)).GetProperty("errors").GetProperty("cv").GetString());
         Assert.Empty(await Applications());
     }
 
@@ -436,7 +418,7 @@ public class FormsTests(ApiFactory factory, PostgresFixture postgres) : IClassFi
         Assert.Equal(HttpStatusCode.UnprocessableEntity, res.StatusCode);
         var body = await Body(res);
         Assert.False(body.GetProperty("ok").GetBoolean());
-        Assert.Equal("Your CV must be a PDF or DOCX file.", body.GetProperty("errors").GetProperty("cv").GetString());
+        Assert.Equal("Your resume must be a PDF or DOCX file.", body.GetProperty("errors").GetProperty("cv").GetString());
         Assert.Empty(await Applications());
         Assert.Equal(0, factory.Storage.Count);
         Assert.Empty(factory.Mailer.Sent);
@@ -453,7 +435,7 @@ public class FormsTests(ApiFactory factory, PostgresFixture postgres) : IClassFi
         Assert.Equal(HttpStatusCode.RequestEntityTooLarge, res.StatusCode);
         var body = await Body(res);
         Assert.False(body.GetProperty("ok").GetBoolean());
-        Assert.Equal("Your CV must be 5 MB or smaller.", body.GetProperty("message").GetString());
+        Assert.Equal("Your resume must be 5 MB or smaller.", body.GetProperty("message").GetString());
         Assert.Empty(await Applications());
         Assert.Equal(0, factory.Storage.Count);
     }
@@ -471,7 +453,7 @@ public class FormsTests(ApiFactory factory, PostgresFixture postgres) : IClassFi
         Assert.Equal("Please enter a valid phone number.", errors.GetProperty("phone").GetString());
         Assert.Equal("Please confirm we can share your details with the employer.", errors.GetProperty("consent").GetString());
         Assert.Equal("Please enter a valid email address.", errors.GetProperty("email").GetString());
-        Assert.Equal("Please attach your CV.", errors.GetProperty("cv").GetString());
+        Assert.Equal("Please attach your resume.", errors.GetProperty("cv").GetString());
 
         foreach (var id in new[] { Guid.NewGuid().ToString(), "not-a-guid" })
         {
@@ -520,8 +502,11 @@ public class FormsTests(ApiFactory factory, PostgresFixture postgres) : IClassFi
     [Fact]
     public async Task Cv_link_is_404_for_a_built_cv_and_writes_no_audit_row()
     {
-        await factory.CreateClient().PostAsync("/v1/applications", ApplyForm(await SeedJobAsync(), null, set: new() { ["cvSource"] = "builder", ["builtCv"] = BuiltCv }), Ct);
+        await factory.CreateClient().PostAsync("/v1/applications", ApplyForm(await SeedJobAsync(), Pdf), Ct);
+        // An application from when the site had a CV builder: the CV itself and no file.
+        await InDb(db => db.Applications.ExecuteUpdateAsync(set => set.SetProperty(a => a.CvKey, (string?)null).SetProperty(a => a.BuiltCv, BuiltCv), Ct));
         var application = Assert.Single(await Applications());
+        Assert.NotNull(application.BuiltCv);
 
         var res = await factory.CreateClient().SignedInAs(Admin).GetAsync($"/v1/admin/applications/{application.Id}/cv", Ct);
 

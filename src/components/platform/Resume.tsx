@@ -1,57 +1,48 @@
 "use client";
 
 import { FileText, LoaderCircle, Mail, Phone, Trash2, Upload } from "lucide-react";
-import { useState, useSyncExternalStore, type ReactNode } from "react";
-import { CvPage } from "@/components/tools/CvPage";
+import { useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/dialog";
 import { FormMessage } from "@/components/ui/FormMessage";
 import { Skeleton } from "@/components/ui/Skeleton";
-import { cvSnapshot, emptyCv, readCv, subscribeCv, type CvData } from "@/lib/cv";
+import { emptyCv, type CvData } from "@/lib/cv";
 import { shortDate } from "@/lib/platform/format";
 import { applicantCv, deleteResume, ownResume, saveResume, useApplicants, type OpenResume } from "@/lib/platform/remote";
 import type { ResumeMeta } from "@/lib/platform/types";
 import { CV_ACCEPT, validateCv } from "@/lib/schemas";
+import { BuiltCv } from "./BuiltCv";
 import { Chip, Panel, PanelTitle } from "./ui";
-
-/** "file" opens in a new tab; "built" was made in the CV builder, so it is drawn here. */
-export type ResumeKind = "file" | "built";
 
 function errorText(e: unknown) {
   return e instanceof Error && e.message ? e.message : "Something went wrong. Please try again.";
 }
 
-/** Opens someone's resume: a new tab for a file, a window on this page for one made in the CV builder. */
+/** Opens someone's resume file in a new tab. */
 export function ResumeButton({
-  kind,
   whose,
   load,
   children = "View resume",
 }: {
-  kind: ResumeKind;
-  /** "Ana's resume", the window's title and what screen readers hear. */
+  /** "Ana's resume", what screen readers hear. */
   whose: string;
   load: () => Promise<OpenResume>;
   children?: ReactNode;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [built, setBuilt] = useState<CvData | null>(null);
 
   async function open() {
     // Opened before the request, or the browser blocks it as a pop-up.
-    const tab = kind === "file" ? window.open("", "_blank") : null;
+    const tab = window.open("", "_blank");
     setBusy(true);
     setError("");
     try {
-      const { url, builtCv } = await load();
-      if (builtCv) {
-        tab?.close();
-        setBuilt({ ...emptyCv, ...builtCv });
-      } else if (url && tab) {
+      const { url } = await load();
+      if (tab) {
         tab.opener = null;
         tab.location.href = url;
-      } else if (url) window.location.href = url;
+      } else window.location.href = url;
     } catch (e) {
       tab?.close();
       setError(errorText(e));
@@ -71,12 +62,23 @@ export function ResumeButton({
           <FormMessage status="error" message={error} />
         </div>
       )}
-      <Modal open={built !== null} onClose={() => setBuilt(null)} title={whose} description="Made with the CV builder">
-        {built && (
-          <div className="@container overflow-hidden rounded-xl border border-line">
-            <CvPage cv={built} />
-          </div>
-        )}
+    </>
+  );
+}
+
+/** Older applications can carry a CV filled in on the site instead of a file; it opens in a window on this page. */
+function BuiltCvButton({ whose, cv }: { whose: string; cv: Partial<CvData> }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button size="sm" variant="outline" aria-label={`View resume: ${whose}`} onClick={() => setOpen(true)}>
+        <FileText aria-hidden className="size-3.5" />
+        View resume
+      </Button>
+      <Modal open={open} onClose={() => setOpen(false)} title={whose} description="Filled in on Job Rotator">
+        <div className="@container overflow-hidden rounded-xl border border-line">
+          <BuiltCv cv={{ ...emptyCv, ...cv }} />
+        </div>
       </Modal>
     </>
   );
@@ -87,9 +89,6 @@ export function ResumePanel({ resume }: { resume: ResumeMeta | null }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState("");
-  // A CV made in the builder on this device can be used instead of a file.
-  const builtRaw = useSyncExternalStore(subscribeCv, cvSnapshot, () => "");
-  const canUseBuilt = Boolean(builtRaw && readCv()?.name);
 
   async function run(action: () => Promise<unknown>, message: string) {
     setBusy(true);
@@ -113,7 +112,7 @@ export function ResumePanel({ resume }: { resume: ResumeMeta | null }) {
       setError(problem);
       return;
     }
-    void run(() => saveResume({ file }), "Your resume is saved.");
+    void run(() => saveResume(file), "Your resume is saved.");
   }
 
   return (
@@ -130,7 +129,7 @@ export function ResumePanel({ resume }: { resume: ResumeMeta | null }) {
             <span className="block truncate font-medium text-fg">{resume.name}</span>
             <span className="block text-mute">Added {shortDate(resume.uploadedAt, true)}</span>
           </span>
-          <ResumeButton kind={resume.built ? "built" : "file"} whose="Your resume" load={() => ownResume()}>
+          <ResumeButton whose="Your resume" load={() => ownResume()}>
             View
           </ResumeButton>
           <Button
@@ -162,16 +161,6 @@ export function ResumePanel({ resume }: { resume: ResumeMeta | null }) {
             }}
           />
         </label>
-        {canUseBuilt && (
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={busy}
-            onClick={() => void run(() => saveResume({ builtCv: JSON.stringify(readCv()) }), "Your CV from the builder is now your resume.")}
-          >
-            Use my built CV
-          </Button>
-        )}
         <span className="text-sm text-mute">PDF or DOCX, up to 5 MB</span>
       </div>
       {(error || saved) && (
@@ -215,9 +204,9 @@ export function Applicants({ openingId }: { openingId: string }) {
               <p className="mt-1.5 text-sm text-mute">Applied {shortDate(a.createdAt, true)}</p>
             </div>
             {a.builtCv ? (
-              <ResumeButton kind="built" whose={`${a.name}'s resume`} load={async () => ({ url: null, builtCv: a.builtCv })} />
+              <BuiltCvButton whose={`${a.name}'s resume`} cv={a.builtCv} />
             ) : (
-              a.hasCv && <ResumeButton kind="file" whose={`${a.name}'s resume`} load={() => applicantCv(openingId, a.id)} />
+              a.hasCv && <ResumeButton whose={`${a.name}'s resume`} load={() => applicantCv(openingId, a.id)} />
             )}
           </li>
         ))}

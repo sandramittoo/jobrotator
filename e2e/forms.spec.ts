@@ -48,7 +48,7 @@ test.describe("forms on the real API", () => {
     await form.getByLabel("Email").fill("e2e-applicant@example.com");
     await form.getByLabel("Phone").fill("416 555 0123");
     // The smallest file that sniffs as a PDF.
-    await form.getByLabel("CV").setInputFiles({ name: "cv.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\n%%EOF\n") });
+    await form.getByLabel("Resume").setInputFiles({ name: "cv.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\n%%EOF\n") });
     await form.getByLabel(/I agree that Job Rotator may store my details/).check();
 
     const sent = page.waitForResponse((r) => r.url().endsWith("/v1/applications") && r.request().method() === "POST");

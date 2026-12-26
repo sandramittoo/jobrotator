@@ -30,7 +30,6 @@ const GROUPS = [
       { href: "/join", label: "Create your profile" },
       { href: "/jobs?remote=1", label: "Remote roles" },
       { href: "/jobs?tool=quiz", label: "Work style quiz" },
-      { href: "/jobs?tool=cv", label: "CV builder" },
       { href: "/certificates", label: "Get certificates" },
     ],
   },

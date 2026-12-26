@@ -163,7 +163,7 @@ public static class EmployersEndpoints
         var memberIds = row.QueueEntries.Select(q => q.MemberId).ToArray();
         // Only the name, skills and whether there is a resume are read: nothing else about a member is loaded, let alone returned.
         var members = await db.Members.AsNoTracking().Where(m => memberIds.Contains(m.Id))
-            .Select(m => new { m.Id, m.Name, HasFile = m.ResumeKey != null, HasBuilt = m.BuiltResume != null, Skills = m.Skills.OrderBy(s => s.Rank).Select(s => new Skill(s.Field, s.Title, s.Years)).ToList() })
+            .Select(m => new { m.Id, m.Name, HasResume = m.ResumeKey != null, Skills = m.Skills.OrderBy(s => s.Rank).Select(s => new Skill(s.Field, s.Title, s.Years)).ToList() })
             .ToDictionaryAsync(m => m.Id, ct);
 
         // The privacy promise is kept here, not only in the page: a name leaves the API only when Queue.NameShown says so.
@@ -179,7 +179,7 @@ public static class EmployersEndpoints
                     shown ? q.MemberId : null,
                     opening.Decisions.FirstOrDefault(d => d.MemberId == q.MemberId)?.Accepted,
                     opening.Applicants.Any(a => a.MemberId == q.MemberId),
-                    Queue.ResumeShown(opening, q) ? CandidatesEndpoints.KindOf(member.HasFile, member.HasBuilt) : null);
+                    member.HasResume && Queue.ResumeShown(opening, q));
             })
             .ToList();
         return Envelope.Ok(new { line });

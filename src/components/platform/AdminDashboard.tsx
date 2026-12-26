@@ -68,7 +68,7 @@ import { OpeningForm } from "./OpeningForm";
 import { ResumeButton } from "./Resume";
 import { RotationLineView, type LineRow } from "./RotationLine";
 import { DashboardSkeleton, PlatformShell, RemoteShell, SignOutButton } from "./PlatformShell";
-import { Chip, DashboardHero, EmptyPanel, Panel, PanelTitle, StatTile, Tabs, type HeroFocus } from "./ui";
+import { Chip, DashboardHero, EmptyPanel, Panel, PanelTitle, StatTile, revealTabs, Tabs, type HeroFocus } from "./ui";
 import { PHONE_CHECK } from "@/lib/platform/phoneCheck";
 
 type Tab =
@@ -298,6 +298,12 @@ function AdminView({
 }) {
   const [tab, setTab] = useState<Tab>("overview");
 
+  /** For the shortcuts outside the tabs themselves. */
+  function show(next: Tab) {
+    setTab(next);
+    revealTabs();
+  }
+
   return (
     <div className="mt-5">
       <DashboardHero
@@ -307,14 +313,14 @@ function AdminView({
         subtitle="Every opening, member, employer and buyout in one place."
         actions={
           <>
-            <Button variant="light" size="sm" onClick={() => setTab("post")}>
+            <Button variant="light" size="sm" onClick={() => show("post")}>
               <Plus aria-hidden className="size-4" />
               Add an opening
             </Button>
             <SignOutButton />
           </>
         }
-        focus={focus(setTab)}
+        focus={focus(show)}
         stats={[
           { label: "Memberships / mo", value: stats.revenue, hint: stats.revenueHint, icon: DollarSign },
           { label: "Members", value: stats.members, hint: `${stats.available} available`, icon: Users },
@@ -634,7 +640,7 @@ function MembersTable({
                   )}
                   {m.resume && (
                     <span className="mt-2 flex flex-wrap font-normal">
-                      <ResumeButton kind={m.resume.built ? "built" : "file"} whose={`${m.name}'s resume`} load={() => memberResumeAsAdmin(m.id)}>
+                      <ResumeButton whose={`${m.name}'s resume`} load={() => memberResumeAsAdmin(m.id)}>
                         Resume
                       </ResumeButton>
                     </span>
@@ -1387,7 +1393,7 @@ function AdminRemoteLine({
     stintStart: e.stintStart,
     stintEnd: e.stintEnd,
     approved: rotation ? e.approved : undefined,
-    resume: e.resume ? <ResumeButton kind={e.resume} whose={`${e.name}'s resume`} load={() => memberResumeAsAdmin(e.memberId)} /> : undefined,
+    resume: e.hasResume ? <ResumeButton whose={`${e.name}'s resume`} load={() => memberResumeAsAdmin(e.memberId)} /> : undefined,
   }));
   return (
     <RotationLineView

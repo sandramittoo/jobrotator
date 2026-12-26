@@ -21,7 +21,6 @@ namespace JobRotator.Api.Endpoints;
 public static class CandidatesEndpoints
 {
     private static readonly TimeSpan LinkLifetime = TimeSpan.FromMinutes(5);
-    private const string BuiltName = "Made with the CV builder";
     private const int MaxApplicants = 200;
 
     public static void MapCandidates(this RouteGroupBuilder v1)
@@ -45,9 +44,9 @@ public static class CandidatesEndpoints
 
     // ---- the member's own resume ----
 
-    /// <summary>Saves the member's resume, replacing the last one: a PDF or Word file, or the CV they made in the builder.</summary>
+    /// <summary>Saves the member's resume, replacing the last one: a PDF or Word file.</summary>
     private static async Task<IResult> SaveResumeAsync(
-        HttpRequest request, CurrentUser user, AppDbContext db, IStorage storage, IValidator<BuiltCvInput> cvValidator, TimeProvider time,
+        HttpRequest request, CurrentUser user, AppDbContext db, IStorage storage, TimeProvider time,
         ILogger<RotationEngine> log, CancellationToken ct)
     {
         var memberId = await user.MemberIdAsync();
@@ -55,26 +54,15 @@ public static class CandidatesEndpoints
         var form = await FormsEndpoints.ReadFormAsync(request, ct);
         var oldKey = row.ResumeKey;
 
-        if (FormsEndpoints.Field(form, "cvSource") == "builder")
-        {
-            if (FormsEndpoints.ReadBuiltCv(FormsEndpoints.Field(form, "builtCv")) is not { } built || !(await cvValidator.ValidateAsync(built, ct)).IsValid)
-                throw Refuse(FormsEndpoints.BadBuiltCv);
-            (row.ResumeKey, row.ResumeName, row.ResumeSize) = (null, BuiltName, null);
-            row.BuiltResume = JsonSerializer.Serialize(built, Json.Options);
-        }
-        else
-        {
-            var file = form.Files.GetFile("file");
-            if (file is null || file.Length == 0) throw Refuse("Choose a file to upload.");
-            if (file.Length > CredentialsEndpoints.MaxFileBytes) throw ApiException.TooLarge(FormsEndpoints.TooLarge);
-            var type = await FormsEndpoints.SniffAsync(file, ct) ?? throw Refuse(FormsEndpoints.WrongType);
-            // The key comes from ids and a fresh guid, never from anything the client named.
-            var key = $"resume/{memberId}/{Guid.NewGuid():N}";
-            await using (var content = file.OpenReadStream()) await storage.PutAsync(key, content, type, ct);
-            var name = FormsEndpoints.SafeName(file.FileName);
-            (row.ResumeKey, row.ResumeName, row.ResumeSize) = (key, name.Length > 0 ? name : type == FileSniffer.Pdf ? "resume.pdf" : "resume.docx", file.Length);
-            row.BuiltResume = null;
-        }
+        var file = form.Files.GetFile("file");
+        if (file is null || file.Length == 0) throw Refuse("Choose a file to upload.");
+        if (file.Length > CredentialsEndpoints.MaxFileBytes) throw ApiException.TooLarge(FormsEndpoints.TooLarge);
+        var type = await FormsEndpoints.SniffAsync(file, ct) ?? throw Refuse(FormsEndpoints.WrongType);
+        // The key comes from ids and a fresh guid, never from anything the client named.
+        var key = $"resume/{memberId}/{Guid.NewGuid():N}";
+        await using (var content = file.OpenReadStream()) await storage.PutAsync(key, content, type, ct);
+        var name = FormsEndpoints.SafeName(file.FileName);
+        (row.ResumeKey, row.ResumeName, row.ResumeSize) = (key, name.Length > 0 ? name : type == FileSniffer.Pdf ? "resume.pdf" : "resume.docx", file.Length);
         row.ResumeUploadedAt = time.GetUtcNow();
         try
         {
@@ -82,11 +70,11 @@ public static class CandidatesEndpoints
         }
         catch
         {
-            if (row.ResumeKey is { } stored && stored != oldKey) await DeleteQuietlyAsync(storage, stored, log);
+            await DeleteQuietlyAsync(storage, key, log);
             throw;
         }
         if (oldKey is not null) await DeleteQuietlyAsync(storage, oldKey, log);
-        return Envelope.Ok(new { resume = new ResumeMeta(row.ResumeName!, row.ResumeSize ?? 0, row.BuiltResume is not null, row.ResumeUploadedAt.Value) });
+        return Envelope.Ok(new { resume = new ResumeMeta(row.ResumeName!, row.ResumeSize ?? 0, row.ResumeUploadedAt.Value) });
     }
 
     private static async Task<IResult> OwnResumeAsync(CurrentUser user, AppDbContext db, IStorage storage, CancellationToken ct) =>
@@ -97,7 +85,7 @@ public static class CandidatesEndpoints
         var memberId = await user.MemberIdAsync();
         var row = await db.Members.FirstOrDefaultAsync(m => m.Id == memberId, ct) ?? throw ApiException.NotFound();
         var key = row.ResumeKey;
-        (row.ResumeKey, row.ResumeName, row.ResumeSize, row.BuiltResume, row.ResumeUploadedAt) = (null, null, null, null, null);
+        (row.ResumeKey, row.ResumeName, row.ResumeSize, row.ResumeUploadedAt) = (null, null, null, null);
         await db.SaveChangesAsync(ct);
         if (key is not null) await DeleteQuietlyAsync(storage, key, log);
         return Envelope.Ok();
@@ -202,19 +190,12 @@ public static class CandidatesEndpoints
 
     // ---- shared ----
 
-    internal static ResumeKind? KindOf(bool file, bool built) => file ? ResumeKind.File : built ? ResumeKind.Built : null;
-
-    /// <summary>A five-minute link to the file, or the CV itself when it was made in the builder. Saves any audit row waiting on the context first.</summary>
+    /// <summary>A five-minute link to the file. Saves any audit row waiting on the context first.</summary>
     private static async Task<IResult> OpenAsync(AppDbContext db, IStorage storage, Guid memberId, CancellationToken ct)
     {
-        var resume = await db.Members.AsNoTracking().Where(m => m.Id == memberId).Select(m => new { m.ResumeKey, m.BuiltResume }).FirstOrDefaultAsync(ct);
-        if (resume is null || (resume.ResumeKey is null && resume.BuiltResume is null)) throw ApiException.NotFound();
+        var key = await db.Members.AsNoTracking().Where(m => m.Id == memberId).Select(m => m.ResumeKey).FirstOrDefaultAsync(ct) ?? throw ApiException.NotFound();
         await db.SaveChangesAsync(ct);
-        return Envelope.Ok(new
-        {
-            url = resume.ResumeKey is { } key ? await storage.SignedGetUrlAsync(key, LinkLifetime, ct) : null,
-            builtCv = resume.BuiltResume is { } json ? JsonNode.Parse(json) : null,
-        });
+        return Envelope.Ok(new { url = await storage.SignedGetUrlAsync(key, LinkLifetime, ct) });
     }
 
     private static ApiException Refuse(string message) =>

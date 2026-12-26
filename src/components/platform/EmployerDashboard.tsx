@@ -57,7 +57,7 @@ import { OpeningForm } from "./OpeningForm";
 import { DashboardSkeleton, PlatformShell, RemoteShell, SignOutButton } from "./PlatformShell";
 import { Applicants, ResumeButton } from "./Resume";
 import { RotationLineView, type LineRow } from "./RotationLine";
-import { Chip, DashboardHero, EmptyPanel, initialsOf, Panel, PanelTitle, Tabs, type HeroFocus } from "./ui";
+import { Chip, DashboardHero, EmptyPanel, initialsOf, Panel, PanelTitle, revealTabs, Tabs, type HeroFocus } from "./ui";
 
 type Tab = "openings" | "people" | "post";
 
@@ -174,6 +174,12 @@ function EmployerView({
   const [coverToday, setCoverToday] = useState(false);
   const cards = openings(justPosted);
 
+  /** For the shortcuts outside the tabs themselves. */
+  function show(next: Tab) {
+    setTab(next);
+    revealTabs();
+  }
+
   // People to choose first (nothing moves until then), then the offer closest to its deadline, or the same-day cover shortcut.
   function employerFocus(): HeroFocus {
     if (review)
@@ -182,7 +188,7 @@ function EmployerView({
         icon: UserRoundCheck,
         title: `${review.count} ${review.count === 1 ? "person" : "people"} to review for ${review.title}`,
         meta: "Accept who you want in the group. Turns are only offered to people you accept.",
-        action: { label: "See your openings", onClick: () => setTab("openings") },
+        action: { label: "See your openings", onClick: () => show("openings") },
       };
     const owed = buyouts.find((b) => b.pay);
     if (owed)
@@ -199,14 +205,14 @@ function EmployerView({
         icon: BellRing,
         title: waiting.title,
         meta: waiting.meta,
-        action: { label: "See your openings", onClick: () => setTab("openings") },
+        action: { label: "See your openings", onClick: () => show("openings") },
       };
     return {
       label: "Quick action",
       icon: Siren,
       title: "Someone called in sick?",
       meta: "Post same-day cover and the first person in line gets it.",
-      action: { label: "Need cover today", onClick: () => { setCoverToday(true); setTab("post"); } },
+      action: { label: "Need cover today", onClick: () => { setCoverToday(true); show("post"); } },
     };
   }
 
@@ -215,7 +221,7 @@ function EmployerView({
     setCoverToday(false);
     setJustPosted(id);
     setPostedRotation(!!input.rotation);
-    setTab("openings");
+    show("openings");
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
@@ -233,7 +239,7 @@ function EmployerView({
               size="sm"
               onClick={() => {
                 setCoverToday(false);
-                setTab("post");
+                show("post");
               }}
             >
               <Plus aria-hidden className="size-4" />
@@ -328,7 +334,7 @@ function EmployerView({
               className="mt-5 w-full"
               onClick={() => {
                 setCoverToday(true);
-                setTab("post");
+                show("post");
               }}
             >
               Need cover today
@@ -340,7 +346,7 @@ function EmployerView({
               Want to keep someone who worked for you? Buy out their contract with Job Rotator. The buyout is paid
               to them as startup money for the new job.
             </p>
-            <Button size="sm" variant="outline" className="mt-4" onClick={() => setTab("people")}>
+            <Button size="sm" variant="outline" className="mt-4" onClick={() => show("people")}>
               <Handshake aria-hidden className="size-4" />
               Request a buyout
             </Button>
@@ -661,8 +667,8 @@ function RemoteLine({
     approved: rotation ? e.approved : undefined,
     applied: e.applied,
     resume:
-      e.resume && e.memberId ? (
-        <ResumeButton kind={e.resume} whose={`${e.firstName ?? "Their"}${e.firstName ? "'s" : ""} resume`} load={() => candidateResume(id, e.memberId!)} />
+      e.hasResume && e.memberId ? (
+        <ResumeButton whose={`${e.firstName ?? "Their"}${e.firstName ? "'s" : ""} resume`} load={() => candidateResume(id, e.memberId!)} />
       ) : undefined,
     tier: e.tier,
     sameCity: e.sameCity,

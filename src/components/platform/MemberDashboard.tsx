@@ -114,6 +114,7 @@ import {
   Panel,
   PanelTitle,
   StatTile,
+  revealTabs,
   Tabs,
 } from "./ui";
 import { PHONE_CHECK, finishedJoining } from "@/lib/platform/phoneCheck";
@@ -441,6 +442,12 @@ function MemberView({
   const [tab, setTab] = useState<Tab>("overview");
   const references = member.placements.filter((p) => p.reference).length;
 
+  /** For the shortcuts outside the tabs themselves. */
+  function show(next: Tab) {
+    setTab(next);
+    revealTabs();
+  }
+
   function jump(id: string, toTab: Tab = "overview") {
     setTab(toTab);
     setTimeout(() => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
@@ -493,7 +500,7 @@ function MemberView({
                 meta: PHONE_CHECK ? "Confirm your phone and sign the member agreement" : "Sign the member agreement",
                 action: { label: "Finish joining", onClick: onFinish },
               }
-            : focus({ jump, setTab })
+            : focus({ jump, setTab: show })
         }
         stats={[
           { label: "Offers to answer", value: offerCount, hint: offerCount ? "answer soon" : undefined, icon: BellRing },
@@ -582,14 +589,14 @@ function MemberView({
                     place.
                   </p>
                 </Panel>
-                {apply?.(setTab)}
-                {unlock?.(setTab)}
+                {apply?.(show)}
+                {unlock?.(show)}
               </div>
               <aside
                 aria-label="Your profile at a glance"
                 className="flex flex-col gap-4 lg:sticky lg:top-24"
               >
-                <ProfileCard member={member} onEdit={() => setTab("profile")} />
+                <ProfileCard member={member} onEdit={() => show("profile")} />
                 {card}
                 <HowTheLineWorks />
               </aside>

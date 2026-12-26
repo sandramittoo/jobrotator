@@ -156,12 +156,12 @@ export type JobBoardApplicant = {
   phone: string;
   coverNote: string;
   hasCv: boolean;
-  /** Set when the CV was made in the CV builder instead of uploaded. */
+  /** Only on older applications: a CV filled in on the site instead of uploaded. */
   builtCv: Partial<CvData> | null;
   createdAt: string;
 };
-/** A resume to open: a five-minute link to the file, or the CV itself when it was made in the builder. */
-export type OpenResume = { url: string | null; builtCv: Partial<CvData> | null };
+/** A resume to open: a five-minute link to the file. */
+export type OpenResume = { url: string };
 export type AdminOpening = OpeningWithCounts & { employerId: string; employerName: string };
 
 export type LineEntry = S["LineEntry"];

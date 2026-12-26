@@ -246,7 +246,7 @@ public class EmployersTests(ApiFactory factory, PostgresFixture postgres) : ICla
             Assert.DoesNotContain(s, text);
         var line = Assert.Single(JsonDocument.Parse(text).RootElement.GetProperty("line").EnumerateArray());
         Assert.Equal("Ana", line.GetProperty("firstName").GetString());
-        Assert.Equal(JsonValueKind.Null, line.GetProperty("resume").ValueKind);
+        Assert.False(line.GetProperty("hasResume").GetBoolean());
         Assert.Equal("Line cook", Assert.Single(line.GetProperty("skills").EnumerateArray()).GetProperty("title").GetString());
         Assert.Equal("offered", line.GetProperty("state").GetString());
     }

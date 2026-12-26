@@ -17,7 +17,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261226032435_BuyoutPayments";
+    public override string LastMigrationId => "20261226042133_RemoveBuiltResume";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -495,10 +495,6 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.Property<DateOnly>("AvailableFrom")
                     .HasColumnType("date")
                     .HasColumnName("available_from");
-
-                b.Property<string>("BuiltResume")
-                    .HasColumnType("jsonb")
-                    .HasColumnName("built_resume");
 
                 b.Property<string>("CardToken")
                     .HasMaxLength(32)

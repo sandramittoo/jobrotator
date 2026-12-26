@@ -1,6 +1,6 @@
 "use client";
 
-import { Bookmark, FileText, Sparkles, Wifi } from "lucide-react";
+import { Bookmark, Sparkles, Wifi } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, ViewTransition } from "react";
 import { Sheet } from "@/components/ui/dialog";
@@ -57,25 +57,15 @@ export function JobBoard() {
     <>
       <JobFilters query={query} update={update} savedCount={saved.size} resultCount={results.length} />
 
-      {/* Phones and tablets: the career tools stay one tap away above the results. */}
-      <div className="mt-3 grid grid-cols-2 gap-2 lg:hidden">
-        <Link
-          href={href({ tool: "quiz" })}
-          scroll={false}
-          className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-surface px-3 text-sm font-medium transition-colors hover:bg-tint"
-        >
-          <Sparkles aria-hidden className="size-4 text-ink" />
-          Work style quiz
-        </Link>
-        <Link
-          href={href({ tool: "cv" })}
-          scroll={false}
-          className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-surface px-3 text-sm font-medium transition-colors hover:bg-tint"
-        >
-          <FileText aria-hidden className="size-4 text-ink" />
-          CV builder
-        </Link>
-      </div>
+      {/* Phones and tablets: the quiz stays one tap away above the results. */}
+      <Link
+        href={href({ tool: "quiz" })}
+        scroll={false}
+        className="mt-3 flex h-11 items-center justify-center gap-2 rounded-xl bg-surface px-3 text-sm font-medium transition-colors hover:bg-tint lg:hidden"
+      >
+        <Sparkles aria-hidden className="size-4 text-ink" />
+        Not sure what fits? Take the work style quiz
+      </Link>
 
       <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
         <p aria-live="polite" className="text-sm font-medium text-ink-soft">

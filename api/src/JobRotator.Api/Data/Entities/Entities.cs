@@ -61,13 +61,11 @@ public class MemberEntity
     public DateTimeOffset? PhoneVerifiedAt { get; set; }
 
     /// <summary>
-    /// The member's resume: a stored file (<see cref="ResumeKey"/>) or one made in the CV builder (<see cref="BuiltResume"/>,
-    /// JSON text stored as jsonb). Never both. Companies open it from a line this member is in.
+    /// The member's resume, a stored file. Companies open it from a line this member is in.
     /// </summary>
     public string? ResumeKey { get; set; }
     public string? ResumeName { get; set; }
     public long? ResumeSize { get; set; }
-    public string? BuiltResume { get; set; }
     public DateTimeOffset? ResumeUploadedAt { get; set; }
 
     /// <summary>The random code in the member's QR card link. Unique; the member can swap it for a new one.</summary>
@@ -314,6 +312,7 @@ public class ApplicationEntity
     public string CoverNote { get; set; } = "";
     public string? CvKey { get; set; }
     /// <summary>JSON text, stored as jsonb.</summary>
+    /// <summary>Only on older applications, from when the site had a CV builder: the CV as JSON, kept so companies can still read it.</summary>
     public string? BuiltCv { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
 }

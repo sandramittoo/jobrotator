@@ -36,15 +36,6 @@ public record StartupInput(
 /// <summary>The text fields of an application, read from the multipart form.</summary>
 public record ApplyInput(string? JobId, string? Name, string? Email, string? Phone, string? CoverNote, string? Consent);
 
-/// <summary>The CV builder's data (src/lib/cv.ts). Every field is required to be present, as in the zod schema.</summary>
-public record BuiltCvInput(
-    string? Name, string? Headline, string? Email, string? Phone, string? Location, string? Summary,
-    List<BuiltCvExperience>? Experience, List<BuiltCvEducation>? Education, string? Skills);
-
-public record BuiltCvExperience(string? Role, string? Company, string? Dates, string? Details);
-
-public record BuiltCvEducation(string? Qualification, string? School, string? Year);
-
 /// <summary>Reads a JSON string or number as text.</summary>
 public sealed class TextOrNumberConverter : JsonConverter<string?>
 {
@@ -195,35 +186,5 @@ public sealed class ApplyValidator : AbstractValidator<ApplyInput>
         RuleFor(x => x.Phone).PhoneNumber();
         RuleFor(x => x.CoverNote).OptionalText(1500, "Please keep your note under 1500 characters.");
         RuleFor(x => x.Consent).Must(v => v == "on").WithMessage("Please confirm we can share your details with the employer.");
-    }
-}
-
-/// <summary>The same limits as <c>cvSchema</c> in src/lib/cv.ts. Any failure is one message to the applicant, so the messages here are not shown.</summary>
-public sealed class BuiltCvValidator : AbstractValidator<BuiltCvInput>
-{
-    public BuiltCvValidator()
-    {
-        RuleFor(x => x.Name).Text(2, "Add your full name.", 80, "Too long.");
-        RuleFor(x => x.Headline).NotNull().OptionalText(100, "Too long.");
-        RuleFor(x => x.Email).NotNull().Must(v => v is null or "" || (FormRules.IsEmail(v) && v.Trim().Length <= 120)).WithMessage("Bad email.");
-        RuleFor(x => x.Phone).NotNull().OptionalText(30, "Too long.");
-        RuleFor(x => x.Location).NotNull().OptionalText(80, "Too long.");
-        RuleFor(x => x.Summary).NotNull().OptionalText(800, "Too long.");
-        RuleFor(x => x.Skills).NotNull().OptionalText(400, "Too long.");
-        RuleFor(x => x.Experience).NotNull().Must(l => l is null || l.Count <= 6).WithMessage("Too many.");
-        RuleForEach(x => x.Experience).ChildRules(e =>
-        {
-            e.RuleFor(x => x.Role).NotNull().OptionalText(80, "Too long.");
-            e.RuleFor(x => x.Company).NotNull().OptionalText(80, "Too long.");
-            e.RuleFor(x => x.Dates).NotNull().OptionalText(40, "Too long.");
-            e.RuleFor(x => x.Details).NotNull().OptionalText(600, "Too long.");
-        });
-        RuleFor(x => x.Education).NotNull().Must(l => l is null || l.Count <= 4).WithMessage("Too many.");
-        RuleForEach(x => x.Education).ChildRules(e =>
-        {
-            e.RuleFor(x => x.Qualification).NotNull().OptionalText(100, "Too long.");
-            e.RuleFor(x => x.School).NotNull().OptionalText(100, "Too long.");
-            e.RuleFor(x => x.Year).NotNull().OptionalText(20, "Too long.");
-        });
     }
 }

@@ -73,7 +73,7 @@ export default function PrivacyPage() {
               <p>
                 <strong>Your resume is shown as you wrote it,</strong> including any phone number or address in it. We
                 record each time an employer opens it, and you can replace or remove it at any time. If you apply from
-                the job board, that employer sees the details and CV you send with the form.
+                the job board, that employer sees the details and resume you send with the form.
               </p>
               <p>
                 <strong>Your optional private details are never shown to employers</strong> and never change your place

@@ -276,14 +276,10 @@ export function decideCandidateAsAdmin(openingId: string, memberId: string, acce
 
 /* ---------- resumes ---------- */
 
-/** Member: save a resume on the profile, replacing the last one: a PDF or DOCX file, or the CV made in the builder (its saved JSON). */
-export async function saveResume(resume: { file: File } | { builtCv: string }, opts?: Opts) {
+/** Member: save a resume on the profile, a PDF or DOCX file, replacing the last one. */
+export async function saveResume(file: File, opts?: Opts) {
   const form = new FormData();
-  if ("file" in resume) form.set("file", resume.file, resume.file.name);
-  else {
-    form.set("cvSource", "builder");
-    form.set("builtCv", resume.builtCv);
-  }
+  form.set("file", file, file.name);
   await apiFetch("/v1/me/member/resume", { method: "POST", form, getToken: opts?.getToken });
   await revalidate("/v1/me/member");
 }
@@ -292,17 +288,15 @@ export function deleteResume(opts?: Opts) {
   return send("DELETE", "/v1/me/member/resume", undefined, opts, "/v1/me/member");
 }
 
-/** Each of these gives a link that lasts five minutes, or the CV itself when it was made in the builder. Company and staff reads are recorded. */
+/** Each of these gives a link that lasts five minutes. Company and staff reads are recorded. */
 export const ownResume = (opts?: Opts) => apiFetch<OpenResume>("/v1/me/member/resume", { getToken: opts?.getToken });
 export const candidateResume = (openingId: string, memberId: string, opts?: Opts) =>
   apiFetch<OpenResume>(`/v1/me/openings/${openingId}/candidates/${memberId}/resume`, { getToken: opts?.getToken });
 export const memberResumeAsAdmin = (memberId: string, opts?: Opts) =>
   apiFetch<OpenResume>(`/v1/admin/members/${memberId}/resume`, { getToken: opts?.getToken });
 /** Employer: the CV file someone sent with a job board application. */
-export async function applicantCv(openingId: string, applicationId: string, opts?: Opts): Promise<OpenResume> {
-  const res = await apiFetch<{ url: string }>(`/v1/me/openings/${openingId}/applications/${applicationId}/cv`, { getToken: opts?.getToken });
-  return { url: res.url, builtCv: null };
-}
+export const applicantCv = (openingId: string, applicationId: string, opts?: Opts) =>
+  apiFetch<OpenResume>(`/v1/me/openings/${openingId}/applications/${applicationId}/cv`, { getToken: opts?.getToken });
 
 /** Employer: pass on the next person in line. The reason goes to Job Rotator staff, never to the member. */
 export function passOnNext(openingId: string, reason: string, opts?: Opts) {

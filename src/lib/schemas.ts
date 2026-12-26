@@ -116,13 +116,13 @@ export const CV_ACCEPT = ".pdf,.docx," + Object.values(CV_TYPES).join(",");
 
 /** Returns an error message, or null when the file is an acceptable CV. */
 export function validateCv(file: File | null | undefined): string | null {
-  if (!file || file.size === 0) return "Please attach your CV.";
+  if (!file || file.size === 0) return "Please attach your resume.";
   const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
   const expected = CV_TYPES[ext];
   if (!expected || (file.type && file.type !== expected)) {
-    return "Your CV must be a PDF or DOCX file.";
+    return "Your resume must be a PDF or DOCX file.";
   }
-  if (file.size > CV_MAX_BYTES) return "Your CV must be 5 MB or smaller.";
+  if (file.size > CV_MAX_BYTES) return "Your resume must be 5 MB or smaller.";
   return null;
 }
 

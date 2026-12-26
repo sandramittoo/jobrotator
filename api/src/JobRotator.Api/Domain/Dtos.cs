@@ -2,13 +2,6 @@ using System.Text.Json.Serialization;
 
 namespace JobRotator.Api.Domain;
 
-/// <summary>How a resume opens: a stored file through a link, or a CV made in the site's builder, which the site draws.</summary>
-public enum ResumeKind
-{
-    [JsonStringEnumMemberName("file")] File,
-    [JsonStringEnumMemberName("built")] Built,
-}
-
 /// <summary>One person in an opening's line, as an admin sees them: the full name, in line order.</summary>
 public record AdminLineEntry(
     Guid MemberId,
@@ -22,7 +15,7 @@ public record AdminLineEntry(
     DateOnly? StintStart,
     DateOnly? StintEnd,
     bool? Approved = null,
-    ResumeKind? Resume = null);
+    bool HasResume = false);
 
 /// <summary>
 /// One place in an opening's line as its employer sees it: first name and skills, never a surname or contact details.
@@ -44,7 +37,7 @@ public record LineEntry(
     Guid? MemberId = null,
     bool? Approved = null,
     bool Applied = false,
-    ResumeKind? Resume = null);
+    bool HasResume = false);
 
 /// <summary>Someone who applied to this opening from the job board, as its employer sees them. They agreed to share these details with it.</summary>
 public record JobBoardApplicant(

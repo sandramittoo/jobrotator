@@ -297,12 +297,12 @@ public static class AdminEndpoints
 
         var memberIds = entries.Select(q => q.MemberId).ToArray();
         var members = await db.Members.AsNoTracking().Where(m => memberIds.Contains(m.Id))
-            .Select(m => new { m.Id, m.Name, HasFile = m.ResumeKey != null, HasBuilt = m.BuiltResume != null }).ToDictionaryAsync(m => m.Id, ct);
+            .Select(m => new { m.Id, m.Name, HasResume = m.ResumeKey != null }).ToDictionaryAsync(m => m.Id, ct);
         var decided = await db.LineDecisions.AsNoTracking().Where(d => d.OpeningId == id).ToDictionaryAsync(d => d.MemberId, d => d.Accepted, ct);
         var line = entries.Where(q => members.ContainsKey(q.MemberId))
             .Select(q => new AdminLineEntry(
                 q.MemberId, members[q.MemberId].Name, q.Position, q.Tier, q.SameCity, q.State, q.OfferedAt, q.RespondBy, q.StintStart, q.StintEnd,
-                decided.TryGetValue(q.MemberId, out var accepted) ? accepted : null, CandidatesEndpoints.KindOf(members[q.MemberId].HasFile, members[q.MemberId].HasBuilt)))
+                decided.TryGetValue(q.MemberId, out var accepted) ? accepted : null, members[q.MemberId].HasResume))
             .ToList();
         return Envelope.Ok(new { line });
     }

@@ -28,7 +28,6 @@ public class CandidatesTests(ApiFactory factory, PostgresFixture postgres) : ICl
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
     private static readonly byte[] Pdf = [.. "%PDF-1.7\n"u8, .. new byte[200]];
-    private const string BuiltCv = """{"name":"Ana Lopez","headline":"Line cook","email":"","phone":"","location":"Toronto","summary":"","experience":[],"education":[],"skills":"Grill"}""";
 
     private HttpClient As(string clerkId) => factory.CreateClient().SignedInAs(clerkId);
 
@@ -89,16 +88,8 @@ public class CandidatesTests(ApiFactory factory, PostgresFixture postgres) : ICl
         Assert.NotEqual(first, Assert.Single(factory.Storage.Keys));
         Assert.NotNull((await Body(await As("m1").GetAsync("/v1/me/member/resume", Ct))).GetProperty("url").GetString());
 
-        // One made in the CV builder replaces the file.
-        var built = await As("m1").PostAsync("/v1/me/member/resume",
-            new MultipartFormDataContent { { new StringContent("builder"), "cvSource" }, { new StringContent(BuiltCv), "builtCv" } }, Ct);
-        Assert.Equal(HttpStatusCode.OK, built.StatusCode);
-        Assert.Empty(factory.Storage.Keys);
-        var open = await Body(await As("m1").GetAsync("/v1/me/member/resume", Ct));
-        Assert.Equal(JsonValueKind.Null, open.GetProperty("url").ValueKind);
-        Assert.Equal("Line cook", open.GetProperty("builtCv").GetProperty("headline").GetString());
-
         Assert.Equal(HttpStatusCode.OK, (await As("m1").DeleteAsync("/v1/me/member/resume", Ct)).StatusCode);
+        Assert.Empty(factory.Storage.Keys);
         Assert.Equal(HttpStatusCode.NotFound, (await As("m1").GetAsync("/v1/me/member/resume", Ct)).StatusCode);
     }
 
@@ -126,7 +117,7 @@ public class CandidatesTests(ApiFactory factory, PostgresFixture postgres) : ICl
         var role = await OpeningWithAsync("sam", member, rotation: true);
 
         var line = (await Body(await As("sam").GetAsync($"/v1/me/openings/{role}/line", Ct))).GetProperty("line")[0];
-        Assert.Equal("file", line.GetProperty("resume").GetString());
+        Assert.True(line.GetProperty("hasResume").GetBoolean());
         var res = await As("sam").GetAsync($"/v1/me/openings/{role}/candidates/{member}/resume", Ct);
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
         Assert.NotNull((await Body(res)).GetProperty("url").GetString());
@@ -155,7 +146,7 @@ public class CandidatesTests(ApiFactory factory, PostgresFixture postgres) : ICl
         var job = await OpeningWithAsync("sam", member, rotation: false, state, status);
 
         var line = (await Body(await As("sam").GetAsync($"/v1/me/openings/{job}/line", Ct))).GetProperty("line")[0];
-        Assert.Equal(opens ? "file" : null, line.GetProperty("resume").GetString());
+        Assert.Equal(opens, line.GetProperty("hasResume").GetBoolean());
         var res = await As("sam").GetAsync($"/v1/me/openings/{job}/candidates/{member}/resume", Ct);
         Assert.Equal(opens ? HttpStatusCode.OK : HttpStatusCode.NotFound, res.StatusCode);
     }

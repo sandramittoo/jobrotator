@@ -28,9 +28,8 @@ public static class FormsEndpoints
     public const string RateLimitPolicy = "forms";
 
     private const int ListLimit = 200;
-    internal const string TooLarge = "Your CV must be 5 MB or smaller.";
-    internal const string WrongType = "Your CV must be a PDF or DOCX file.";
-    internal const string BadBuiltCv = "Your built CV could not be read. Please open the CV builder and check it.";
+    internal const string TooLarge = "Your resume must be 5 MB or smaller.";
+    internal const string WrongType = "Your resume must be a PDF or DOCX file.";
     private const string ApplicationSent = "Application sent. We will be in touch if your profile is a match.";
     private const string JobGone = "That job is no longer available.";
     private const int MaxFileNameLength = 120;
@@ -129,7 +128,7 @@ public static class FormsEndpoints
 
     private static async Task<IResult> ApplyAsync(
         HttpRequest request, AppDbContext db, IStorage storage, FormSubmitter submitter, IValidator<ApplyInput> applyValidator,
-        IValidator<BuiltCvInput> cvValidator, TimeProvider time, ILogger<FormSubmitter> log, CancellationToken ct)
+        TimeProvider time, ILogger<FormSubmitter> log, CancellationToken ct)
     {
         var form = await ReadFormAsync(request, ct);
         if (!string.IsNullOrWhiteSpace(Field(form, "jr_hp"))) return Envelope.Ok(new { message = ApplicationSent });
@@ -137,27 +136,12 @@ public static class FormsEndpoints
         var input = new ApplyInput(Field(form, "jobId"), Field(form, "name"), Field(form, "email"), Field(form, "phone"), Field(form, "coverNote"), Field(form, "consent"));
         var errors = ValidationFilter<ApplyInput>.FieldErrors(await applyValidator.ValidateAsync(input, ct));
 
-        // The CV is either an uploaded file or one made in the CV builder.
-        string? builtCvJson = null, cvLine = null;
-        IFormFile? file = null;
         string? fileType = null;
-        if (Field(form, "cvSource") == "builder")
-        {
-            if (ReadBuiltCv(Field(form, "builtCv")) is { } built && (await cvValidator.ValidateAsync(built, ct)).IsValid)
-            {
-                builtCvJson = JsonSerializer.Serialize(built, Json.Options);
-                cvLine = BuilderSummary(built);
-            }
-            else errors["cv"] = BadBuiltCv;
-        }
-        else
-        {
-            file = form.Files.GetFile("cv");
-            if (file is null || file.Length == 0) errors["cv"] = "Please attach your CV.";
-            else if (file.Length > CredentialsEndpoints.MaxFileBytes) throw ApiException.TooLarge(TooLarge);
-            else if (await SniffAsync(file, ct) is { } type) fileType = type;
-            else errors["cv"] = WrongType;
-        }
+        var file = form.Files.GetFile("cv");
+        if (file is null || file.Length == 0) errors["cv"] = "Please attach your resume.";
+        else if (file.Length > CredentialsEndpoints.MaxFileBytes) throw ApiException.TooLarge(TooLarge);
+        else if (await SniffAsync(file, ct) is { } type) fileType = type;
+        else errors["cv"] = WrongType;
         if (errors.Count > 0) throw ApiException.Validation(errors);
 
         var job = await FindJobAsync(db, input.JobId!, ct) ?? throw new ApiException(404, JobGone);
@@ -166,20 +150,18 @@ public static class FormsEndpoints
 
         var id = Guid.NewGuid();
         var name = input.Name!.Trim();
-        string? cvKey = null;
-        byte[]? attachment = null;
-        if (file is not null)
+        var cvKey = $"cv/{id}";
+        byte[] attachment;
+        await using (var content = file!.OpenReadStream())
         {
-            cvKey = $"cv/{id}";
-            await using var content = file.OpenReadStream();
             using var buffer = new MemoryStream();
             await content.CopyToAsync(buffer, ct);
             attachment = buffer.ToArray();
             buffer.Position = 0;
             await storage.PutAsync(cvKey, buffer, fileType!, ct);
-            var sentAs = SafeName(file.FileName);
-            cvLine = $"Attached: {AttachmentName(name, fileType!)}{(sentAs.Length > 0 ? $" (uploaded as \"{sentAs}\")" : "")}";
         }
+        var sentAs = SafeName(file.FileName);
+        var cvLine = $"Attached: {AttachmentName(name, fileType!)}{(sentAs.Length > 0 ? $" (uploaded as \"{sentAs}\")" : "")}";
 
         db.Applications.Add(new ApplicationEntity
         {
@@ -190,7 +172,6 @@ public static class FormsEndpoints
             Phone = input.Phone!.Trim(),
             CoverNote = input.CoverNote?.Trim() ?? "",
             CvKey = cvKey,
-            BuiltCv = builtCvJson,
             CreatedAt = time.GetUtcNow(),
         });
         try
@@ -199,17 +180,17 @@ public static class FormsEndpoints
         }
         catch
         {
-            if (cvKey is not null) await DeleteQuietlyAsync(storage, cvKey, log);
+            await DeleteQuietlyAsync(storage, cvKey, log);
             throw;
         }
 
         var mail = MailTemplates.TeamNotification(
             $"Application: {job.Title} from {name}",
             [("Role", $"{job.Title}, {job.Company} ({job.Location})"), ("Name", name), ("Email", input.Email), ("Phone", input.Phone!.Trim()),
-             ("Cover note", Trim(input.CoverNote)), ("CV", cvLine)],
+             ("Cover note", Trim(input.CoverNote)), ("Resume", cvLine)],
             input.Email);
         // The attachment is named by us from what the bytes are, never by the uploader: "cv.pdf.exe" or "invoice.pdf" cannot reach staff.
-        if (attachment is not null) mail = mail with { Attachments = [new MailAttachment(AttachmentName(name, fileType!), attachment)] };
+        mail = mail with { Attachments = [new MailAttachment(AttachmentName(name, fileType!), attachment)] };
         // The application is already saved and staff can read it under /admin, so a lost email is logged, not shown to the applicant.
         await submitter.SendToTeamAsync(mail, $"application {id}", ct);
         return Envelope.Ok(new { message = ApplicationSent });
@@ -243,26 +224,6 @@ public static class FormsEndpoints
     }
 
     internal static string? Field(IFormCollection form, string key) => form.TryGetValue(key, out var v) ? v.ToString() : null;
-
-    internal static BuiltCvInput? ReadBuiltCv(string? json)
-    {
-        try
-        {
-            return string.IsNullOrWhiteSpace(json) ? null : JsonSerializer.Deserialize<BuiltCvInput>(json, Json.Options);
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
-    }
-
-    /// <summary>The CV line in the team email, as <c>route.ts</c> wrote it.</summary>
-    private static string BuilderSummary(BuiltCvInput cv)
-    {
-        var roles = cv.Experience!.Where(x => !string.IsNullOrWhiteSpace(x.Role))
-            .Select(x => $"{x.Role!.Trim()}{(string.IsNullOrWhiteSpace(x.Company) ? "" : $" at {x.Company.Trim()}")}").ToList();
-        return $"Built with the CV builder. {cv.Headline?.Trim()}{(roles.Count > 0 ? $" Experience: {string.Join("; ", roles)}." : "")}".Trim();
-    }
 
     /// <summary>The CV's real type, PDF or a Word document without macros; null for anything else.</summary>
     internal static async Task<string?> SniffAsync(IFormFile file, CancellationToken ct)

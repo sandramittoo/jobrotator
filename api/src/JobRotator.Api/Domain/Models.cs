@@ -9,10 +9,10 @@ public record Skill(Category Field, string Title, int Years);
 public record ProofMeta(string Name, long Size, string Type, DateTimeOffset UploadedAt);
 
 /// <summary>
-/// The resume on a member's profile: an uploaded file, or one made in the site's CV builder (<paramref name="Built"/>).
+/// The resume file on a member's profile.
 /// Only its details; the file itself is opened through a short-lived link.
 /// </summary>
-public record ResumeMeta(string Name, long Size, bool Built, DateTimeOffset UploadedAt);
+public record ResumeMeta(string Name, long Size, DateTimeOffset UploadedAt);
 
 public record Credential(
     Guid Id,

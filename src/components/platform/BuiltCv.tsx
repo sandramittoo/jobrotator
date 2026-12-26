@@ -1,21 +1,21 @@
-import type { ReactNode, Ref } from "react";
+import type { ReactNode } from "react";
 import { skillList, type CvData } from "@/lib/cv";
 
 /**
- * The CV itself, as the builder previews and prints it and as a company sees
+ * A CV that was filled in on the site instead of uploaded, as a company sees
  * it. It carries its own spacing, sized to its container: wrap it in an
  * element with container-type inline-size.
  */
-export function CvPage({ cv, ref }: { cv: CvData; ref?: Ref<HTMLDivElement> }) {
+export function BuiltCv({ cv }: { cv: CvData }) {
   const skills = skillList(cv.skills);
   const experience = cv.experience.filter((x) => x.role || x.company);
   const education = cv.education.filter((x) => x.qualification || x.school);
   const contact = [cv.email, cv.phone, cv.location].filter(Boolean);
   return (
-    <div ref={ref} className="aspect-[210/297] w-full bg-white p-[7%] font-sans text-[#111] [font-size:2.1cqw] print:aspect-auto print:min-h-[297mm] print:w-[210mm] print:[font-size:10pt]">
+    <div className="aspect-[210/297] w-full bg-white p-[7%] font-sans text-[#111] [font-size:2.1cqw]">
       <header className="border-b border-[#e6e3df] pb-[1.4em]">
         <h1 className="font-display text-[2.6em] leading-[1.05] font-bold tracking-[-0.04em]">
-          {cv.name || <span className="text-[#bbb]">Your name</span>}
+          {cv.name}
         </h1>
         {cv.headline && <p className="mt-[0.3em] text-[1.15em] text-[#545454]">{cv.headline}</p>}
         {contact.length > 0 && <p className="mt-[0.8em] text-[0.95em] text-[#545454]">{contact.join("  ·  ")}</p>}

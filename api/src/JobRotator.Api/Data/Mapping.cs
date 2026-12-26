@@ -36,8 +36,8 @@ public static class Mapping
             ? new SignedAgreement(version, e.AgreementName ?? "", signedAt)
             : null,
         e.PhoneVerifiedAt,
-        e.ResumeUploadedAt is { } added && (e.ResumeKey is not null || e.BuiltResume is not null)
-            ? new ResumeMeta(e.ResumeName ?? "", e.ResumeSize ?? 0, e.BuiltResume is not null, added)
+        e.ResumeUploadedAt is { } added && e.ResumeKey is not null
+            ? new ResumeMeta(e.ResumeName ?? "", e.ResumeSize ?? 0, added)
             : null);
 
     public static Agreement ToDomain(AgreementEntity e) => new(e.Version, e.Title, e.Body, e.PublishedAt);

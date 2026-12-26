@@ -135,7 +135,6 @@ public class ProductionWiringTests
                  {
                      typeof(JobRotator.Api.Endpoints.ContactInput), typeof(JobRotator.Api.Endpoints.SubscribeInput), typeof(JobRotator.Api.Endpoints.TalentInput),
                      typeof(JobRotator.Api.Endpoints.SponsorInput), typeof(JobRotator.Api.Endpoints.StartupInput), typeof(JobRotator.Api.Endpoints.ApplyInput),
-                     typeof(JobRotator.Api.Endpoints.BuiltCvInput),
                  })
             Assert.NotNull(scope.ServiceProvider.GetRequiredService(typeof(FluentValidation.IValidator<>).MakeGenericType(input)));
     }

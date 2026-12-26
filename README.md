@@ -29,8 +29,7 @@ The hero's signature piece (desktop): ten people sit on a ring shaped like the l
 
 ### Career tools (on the job board)
 - **Work style quiz**: six quick questions, scored against categories, job types and locations, ending in a result and the top three matching roles. Linked from the home page hero.
-- **CV builder**: a form with a live A4 preview that saves to the browser as you type and prints to PDF. When applying, candidates can send their built CV instead of uploading a file; the server validates it with the same zod schema.
-- The open tool lives in the URL (`/jobs?tool=quiz`, `/jobs?tool=cv`), so the site stays at two pages and every tool can be linked to.
+- The quiz lives in the URL (`/jobs?tool=quiz`), so it can be linked to.
 
 ### Payments (Stripe Checkout, CAD)
 - **Adverts**: a visitor picks a package on the job board or the pricing page and pays; the team and the buyer both get an email
@@ -39,6 +38,7 @@ The hero's signature piece (desktop): ten people sit on a ring shaped like the l
 - **Buyouts**: once a member says yes to a permanent job the company pays the buyout, then an admin marks it paid out to the member
 - **Admin**: a Payments tab with every payment, the monthly total and who is paying
 - A payment is recorded when the buyer comes back or when Stripe's webhook arrives, whichever is first, and only once. Monthly renewals need the webhook
+- Everyone pays in Canadian dollars, by card, on a Stripe page that carries Job Rotator's name. Changing plan starts the new price with the next bill, with no part-month charge
 - Paying never moves anyone in the line. Stripe Tax is not switched on, so no sales tax is added
 - With a test key every payment page says it is a test and no real money moves
 

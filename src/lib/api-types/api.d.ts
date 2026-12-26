@@ -2835,7 +2835,8 @@ export interface components {
             /** Format: date */
             stintEnd: null | string;
             approved?: null | boolean;
-            resume?: null | components["schemas"]["ResumeKind"];
+            /** @default false */
+            hasResume: boolean;
         };
         AdminMemberStatusInput: {
             status: components["schemas"]["MemberStatus"];
@@ -3034,7 +3035,8 @@ export interface components {
             approved?: null | boolean;
             /** @default false */
             applied: boolean;
-            resume?: null | components["schemas"]["ResumeKind"];
+            /** @default false */
+            hasResume: boolean;
         };
         /** @enum {string} */
         Location: "Toronto" | "Ottawa" | "Mississauga" | "Hamilton" | "Kitchener-Waterloo" | "London" | "Remote";
@@ -3279,13 +3281,10 @@ export interface components {
         RenewalInput: {
             renew: null | boolean;
         };
-        /** @enum {unknown} */
-        ResumeKind: "file" | "built" | null;
         ResumeMeta: {
             name: string;
             /** Format: int64 */
             size: number;
-            built: boolean;
             /** Format: date-time */
             uploadedAt: string;
         };

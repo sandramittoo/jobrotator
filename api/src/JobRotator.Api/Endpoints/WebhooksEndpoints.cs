@@ -219,7 +219,6 @@ public class ClerkUserSync(
                 .SetProperty(m => m.ResumeKey, (string?)null)
                 .SetProperty(m => m.ResumeName, (string?)null)
                 .SetProperty(m => m.ResumeSize, (long?)null)
-                .SetProperty(m => m.BuiltResume, (string?)null)
                 .SetProperty(m => m.ResumeUploadedAt, (DateTimeOffset?)null)
                 .SetProperty(m => m.ReferredBy, "")
                 .SetProperty(m => m.Groups, Array.Empty<Group>())

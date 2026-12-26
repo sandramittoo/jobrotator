@@ -139,11 +139,10 @@ export type Member = {
   resume?: ResumeMeta | null;
 };
 
-/** A member's resume: an uploaded file, or one made in the CV builder (built). */
+/** A member's resume, an uploaded file. */
 export type ResumeMeta = {
   name: string;
   size: number;
-  built: boolean;
   uploadedAt: string;
 };
 

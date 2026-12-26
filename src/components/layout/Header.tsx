@@ -147,13 +147,13 @@ export function Header() {
             aria-haspopup="dialog"
             aria-expanded={menuOpen}
             className={cn(
-              "inline-flex h-10 items-center gap-2 rounded-xl border px-4 text-sm font-medium transition-colors xl:hidden",
+              "inline-flex h-10 items-center gap-2 rounded-xl border px-3 text-sm font-medium transition-colors min-[360px]:px-4 xl:hidden",
               scrolled
                 ? "border-paper/30 text-paper hover:border-paper"
                 : "border-line text-fg hover:border-ink",
             )}
           >
-            Menu
+            <span className="max-[359px]:sr-only">Menu</span>
             <Menu aria-hidden className="size-4" />
           </button>
           {/* The job board has its own search box, so the header one stays away there. */}
@@ -249,7 +249,6 @@ export function Header() {
             ))}
             {[
               { href: "/jobs?tool=quiz", label: "Work style quiz" },
-              { href: "/jobs?tool=cv", label: "CV builder" },
             ].map((tool) => (
               <li key={tool.href} className="border-b border-line">
                 <Link

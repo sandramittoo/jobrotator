@@ -72,7 +72,7 @@ public class JsonShapeTests
         var json = Ser(new LineEntry("Ada", [new Skill(Category.Tech, "Dev", 2)], 0, true, QueueState.Offered, null, null, null, null));
 
         Assert.Equal(
-            ["firstName", "skills", "tier", "sameCity", "state", "offeredAt", "respondBy", "stintStart", "stintEnd", "memberId", "approved", "applied", "resume"],
+            ["firstName", "skills", "tier", "sameCity", "state", "offeredAt", "respondBy", "stintStart", "stintEnd", "memberId", "approved", "applied", "hasResume"],
             JsonDocument.Parse(json).RootElement.EnumerateObject().Select(p => p.Name));
     }
 }

@@ -58,7 +58,6 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.Property(x => x.Id).ValueGeneratedNever();
             // Unique on lower(email) is a functional index EF cannot model; the Init migration creates it.
             // One confirmed phone number per member: the check against one person holding several accounts.
-            e.Property(x => x.BuiltResume).HasColumnType("jsonb");
             e.HasIndex(x => x.PhoneE164).IsUnique().HasFilter("phone_e164 IS NOT NULL");
             e.HasIndex(x => x.CardToken).IsUnique().HasFilter("card_token IS NOT NULL");
             e.Property(x => x.AgreementName).HasMaxLength(80);
