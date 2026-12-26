@@ -6,10 +6,10 @@ The API is the .NET app in `api/`. It runs on Railway, in the project `jobrotato
 
 | Thing | Staging | Production |
 | --- | --- | --- |
-| Environment | `staging` | `production` (created at cut-over) |
+| Environment | `staging` | `production` (created 2026-12-23) |
 | Postgres | `Postgres` (Railway template) | same |
-| File bucket | `uploads` (iad) | same |
-| API service | `api`, public at https://api-staging-4c1ebf35.up.railway.app | `api` |
+| File bucket | `uploads-staging` (iad) | `uploads-production` (iad) |
+| API service | `api`, public at https://api-staging-4c1ebf35.up.railway.app | `api`, public at https://api-production-7347d5c5.up.railway.app |
 | Worker | `worker`, cron `*/5 * * * *`, start `dotnet JobRotator.Api.dll worker`, restart never | same |
 
 The API service uses the Dockerfile in `api/`, listens on 8080 (`PORT=8080`), healthcheck `/v1/health` (timeout 120 s), restart on failure up to 5 times. These settings live on the service in Railway, not in a config file.
@@ -21,24 +21,25 @@ Keep the values as shared variables, then add each one to **both** the `api` and
 References to another resource go straight on the service, not through a shared variable: a shared variable that is itself a reference does not resolve. Set these on each service:
 
 - `DATABASE_URL=${{Postgres.DATABASE_URL}}`
-- `S3_BUCKET=${{uploads.BUCKET}}`, `S3_ENDPOINT=${{uploads.ENDPOINT}}`, `S3_REGION=${{uploads.REGION}}`
-- `S3_ACCESS_KEY_ID=${{uploads.ACCESS_KEY_ID}}`, `S3_SECRET_ACCESS_KEY=${{uploads.SECRET_ACCESS_KEY}}`
+- `S3_BUCKET=${{uploads-staging.BUCKET}}`, `S3_ENDPOINT=${{uploads-staging.ENDPOINT}}`, `S3_REGION=${{uploads-staging.REGION}}` (`uploads-production` on production)
+- `S3_ACCESS_KEY_ID=${{uploads-staging.ACCESS_KEY_ID}}`, `S3_SECRET_ACCESS_KEY=${{uploads-staging.SECRET_ACCESS_KEY}}`
 
 | Name | Value |
 | --- | --- |
 | `ASPNETCORE_ENVIRONMENT` | `Production` (turns on the real mailer, S3 and Stripe, and requires every setting below except the optional Stripe pair) |
 | `DATABASE_URL` | `${{Postgres.DATABASE_URL}}` |
-| `S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | `${{uploads.ENDPOINT}}` and so on |
+| `S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | `${{uploads-staging.ENDPOINT}}` and so on |
 | `ALLOWED_ORIGINS`, `CLERK_AUTHORIZED_PARTIES` | comma-separated site origins (`https://jobrotator.vercel.app,http://localhost:3000` on staging) |
 | `SITE_URL` | the site's address, used for links in emails |
 | `CLERK_ISSUER` | the Clerk Frontend API URL, e.g. `https://<app>.clerk.accounts.dev` |
 | `CLERK_SECRET_KEY` | from the Clerk dashboard |
-| `CLERK_WEBHOOK_SECRET` | from the Clerk webhook endpoint (`whsec_...`) pointing at `/v1/webhooks/clerk`, events `user.updated`, `user.deleted` |
+| `CLERK_WEBHOOK_SECRET` | from the Clerk webhook endpoint (`whsec_...`) pointing at `/v1/webhooks/clerk`, events `user.created`, `user.updated`, `user.deleted` |
 | `RESEND_API_KEY` | a sending-only Resend key (staging: `jobrotator-staging`) |
 | `EMAIL_FROM` | staging: `Job Rotator <jobrotator@joincite.com>` (joincite.com is the verified Resend domain for now; move to a jobrotator.com address once that domain is verified). Defaults to `onboarding@resend.dev`, which only delivers to the Resend account owner. |
 | `CONTACT_INBOX` | where form submissions go |
 | `STRIPE_SECRET_KEY` | optional, but set together with `STRIPE_WEBHOOK_SECRET` (one without the other fails startup). Test key on staging, live key on production. With both unset the API boots with payments off: checkout endpoints and `/v1/webhooks/stripe` answer 503 "Payments are not set up yet." until they are set. |
-| `STRIPE_WEBHOOK_SECRET` | optional, both-or-neither with `STRIPE_SECRET_KEY`. From the Stripe webhook endpoint pointing at `/v1/webhooks/stripe`, events `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted` |
+| `STRIPE_WEBHOOK_SECRET` | optional, both-or-neither with `STRIPE_SECRET_KEY`. From the Stripe webhook endpoint pointing at `/v1/webhooks/stripe`, events `checkout.session.completed`, `invoice.paid` (monthly renewals), `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted` |
+| `STRIPE_API_BASE` | never on Railway. Development only: the address of a Stripe stand-in (`node scripts/stripe-standin.mjs`); ignored in every other environment |
 | `FORMS_PER_MINUTE` | optional, default 10 per visitor IP |
 | `WRITES_PER_MINUTE` | optional, default 30 changes per signed-in account (reads are not counted) |
 | `CARD_LOOKUPS_PER_MINUTE` | optional, default 60 QR card lookups per visitor IP |
@@ -57,6 +58,12 @@ npx clerk@latest config patch --app app_3NeZztCRmxurKikEb5gwT9mGCHv --instance p
 ```
 
 Texts go only to the countries on Clerk's SMS allowlist (US and Canada by default), and production SMS needs a paid Clerk plan.
+
+Production also requires a first and last name at sign-up, and its session token carries `email`, like the development instance.
+
+## Who has signed up
+
+The `users` table has one row per person from the moment they sign up: name, email and date. Clerk's `user.created` webhook fills it, and making a profile fills it too. `members` and `employers` hold only people who finished a profile. The e2e suite writes test people (Ezra, Rory) to staging and refuses to run against production.
 
 ## Deploy
 

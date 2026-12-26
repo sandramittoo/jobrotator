@@ -32,10 +32,15 @@ The hero's signature piece (desktop): ten people sit on a ring shaped like the l
 - **CV builder**: a form with a live A4 preview that saves to the browser as you type and prints to PDF. When applying, candidates can send their built CV instead of uploading a file; the server validates it with the same zod schema.
 - The open tool lives in the URL (`/jobs?tool=quiz`, `/jobs?tool=cv`), so the site stays at two pages and every tool can be linked to.
 
-### Payments (demo, test mode)
-- "Advertise a role" opens a checkout modal with two sample packages (CAD)
-- **Stripe Checkout**: the server creates the session, the visitor pays on Stripe's hosted page, and on return the site confirms the session server-side before showing a confirmation
-- Packages and prices are sample values for demonstration only
+### Payments (Stripe Checkout, CAD)
+- **Adverts**: a visitor picks a package on the job board or the pricing page and pays; the team and the buyer both get an email
+- **Featured openings**: a company pays to put an opening first on the job board and the home page for 30 days
+- **Memberships**: members pay monthly, change plan, cancel at the end of the month and see their receipts
+- **Buyouts**: once a member says yes to a permanent job the company pays the buyout, then an admin marks it paid out to the member
+- **Admin**: a Payments tab with every payment, the monthly total and who is paying
+- A payment is recorded when the buyer comes back or when Stripe's webhook arrives, whichever is first, and only once. Monthly renewals need the webhook
+- Paying never moves anyone in the line. Stripe Tax is not switched on, so no sales tax is added
+- With a test key every payment page says it is a test and no real money moves
 
 ## The platform (front end, demo data)
 
@@ -104,8 +109,9 @@ The admin marks credentials as checked.
 
 Screens only call the `platform` API and `usePlatform()`. Replacing those
 with API calls (same names and arguments), plus the zod schemas in
-`src/lib/platform/schemas.ts` for validation and Stripe subscriptions for
-memberships, connects everything without touching the screens.
+`src/lib/platform/schemas.ts` for validation, connects everything without
+touching the screens. With Clerk keys and `NEXT_PUBLIC_API_URL` set the site
+uses the API in `api/` instead of the demo store.
 
 ## Highlights
 - **Validation on both sides.** The client and the API route handlers share the same zod schemas, so the browser and server always agree on what is valid. Every form has a hidden honeypot field for spam.
@@ -134,6 +140,14 @@ The form endpoints (`/api/contact`, `/api/talent-request`, `/api/apply`, `/api/s
 
 ### Payment keys (optional)
 Copy `.env.example` to `.env.local` and add a Stripe test key. Without them the site still works, and the checkout explains that payments are not configured.
+
+With the API connected, payments run through the API instead, so the key goes in the API's settings together with `STRIPE_WEBHOOK_SECRET` (see `docs/backend-runbook.md`).
+
+To try every payment with no Stripe account, run the stand-in and start the API in Development with the three settings listed at the top of the script:
+
+```bash
+node scripts/stripe-standin.mjs
+```
 
 | Variable | Where to get it |
 |---|---|
