@@ -1,7 +1,8 @@
 "use client";
 
 import { useAuth, useUser } from "@clerk/nextjs";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback } from "react";
+import useSWR from "swr";
 import { lookUpRole } from "@/lib/authApi";
 import { clerkEnabled } from "@/lib/authMode";
 import { currentEmployer, currentMember, usePlatform } from "@/lib/platform/store";
@@ -67,50 +68,34 @@ function useClerkAccount(): Account {
   const { getToken } = useAuth();
   const userId = user?.id ?? null;
   const metaRole = asRole(user?.publicMetadata?.role);
-  const [looked, setLooked] = useState<{ userId: string; role: Role | null; error: string } | null>(null);
-  // Bumped to ask the API again: after an error, or after a profile is created.
-  const [attempt, setAttempt] = useState(0);
+  // Shared by everything on the page that asks (header, reminder, page), so the API is asked once.
+  const looked = useSWR<Role | null, unknown>(
+    userId && !metaRole ? ["account-role", userId] : null,
+    () => lookUpRole(() => getToken()),
+    { shouldRetryOnError: false, revalidateOnFocus: false, revalidateOnReconnect: false },
+  );
+  const ask = looked.mutate;
 
-  useEffect(() => {
-    if (!userId || metaRole) return;
-    let live = true;
-    lookUpRole(() => getToken()).then(
-      (role) => live && setLooked({ userId, role, error: "" }),
-      (e: unknown) =>
-        live &&
-        setLooked({
-          userId,
-          role: null,
-          error: e instanceof Error && e.message ? e.message : "We could not check your account. Please try again.",
-        }),
-    );
-    return () => {
-      live = false;
-    };
-  }, [userId, metaRole, getToken, attempt]);
+  const retry = useCallback(() => void ask().catch(noop), [ask]);
 
-  const retry = useCallback(() => {
-    setLooked(null);
-    setAttempt((n) => n + 1);
-  }, []);
-
+  // A failed reload must not undo a profile that was just saved: asking the API again finds the role either way.
   const refresh = useCallback(async () => {
-    setLooked(null);
-    await user?.reload();
-    setAttempt((n) => n + 1);
-  }, [user]);
+    await user?.reload().catch(noop);
+    await ask().catch(noop);
+  }, [user, ask]);
 
   if (!isLoaded) return { ready: false, signedIn: false, role: null, name: "", email: "", error: "", retry, refresh };
   if (!isSignedIn || !user)
     return { ready: true, signedIn: false, role: null, name: "", email: "", error: "", retry, refresh };
-  const lookedUp = metaRole === null && looked?.userId === user.id ? looked : null;
+  const failed = metaRole === null && looked.error !== undefined;
   return {
-    ready: metaRole !== null || lookedUp !== null,
+    // Trying again after an error counts as not knowing yet.
+    ready: metaRole !== null || looked.data !== undefined || (failed && !looked.isValidating),
     signedIn: true,
-    role: metaRole ?? lookedUp?.role ?? null,
+    role: metaRole ?? looked.data ?? null,
     name: user.fullName ?? "",
     email: user.primaryEmailAddress?.emailAddress ?? "",
-    error: lookedUp?.error ?? "",
+    error: !failed || looked.isValidating ? "" : looked.error instanceof Error && looked.error.message ? looked.error.message : "Please try again.",
     retry,
     refresh,
   };

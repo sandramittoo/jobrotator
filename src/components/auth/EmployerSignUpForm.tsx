@@ -85,7 +85,8 @@ function EmployerForm({
     setErrors(found);
     if (!parsed.success || Object.keys(found).length) return;
     setBusy(true);
-    const outcome = await onSubmit(parsed.data, d.password);
+    // Anything unexpected must hand the form back, not leave the button spinning.
+    const outcome = await onSubmit(parsed.data, d.password).catch(() => ({ errors: undefined, failure: "Something went wrong. Please try again." }));
     if (outcome) {
       setBusy(false);
       setErrors(outcome.errors ?? {});

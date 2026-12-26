@@ -4,7 +4,7 @@ import { ArrowRight, Briefcase, CircleAlert, LoaderCircle, ShieldCheck, UserRoun
 import { SignIn } from "@clerk/nextjs";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/fields";
 import { issues, signInSchema } from "@/lib/platform/schemas";
@@ -12,6 +12,7 @@ import { ADMIN_EMAIL, DEMO_PASSWORD } from "@/lib/platform/seed";
 import { platform } from "@/lib/platform/store";
 import { clerkEnabled } from "@/lib/authMode";
 import { safeNext } from "@/lib/safeNext";
+import { setupPath } from "@/lib/setupPath";
 import { AccountError } from "./AccountError";
 import { AuthHeading } from "./AuthLayout";
 import { clerkFormTheme } from "./ClerkTheme";
@@ -128,29 +129,65 @@ function DemoSignInForm() {
   );
 }
 
+const watchHash = (changed: () => void) => {
+  window.addEventListener("hashchange", changed);
+  return () => window.removeEventListener("hashchange", changed);
+};
+
+/**
+ * What Clerk's form is doing. An email it does not know turns the form from
+ * sign in to sign up without a word ("unknown"), so the heading has to say so,
+ * or a typo looks like a forgotten password. The steps after that, and someone
+ * new coming back from Google with a detail missing, are "creating".
+ */
+function useFormStage(): "signin" | "unknown" | "creating" {
+  return useSyncExternalStore(
+    watchHash,
+    () => {
+      const step = window.location.hash.split("?")[0].replace(/\/$/, "");
+      return step === "#/create" ? "unknown" : step.startsWith("#/create/") ? "creating" : "signin";
+    },
+    () => "signin",
+  );
+}
+
 /**
  * Clerk's sign in under the same heading. Clerk brings the person back to
  * this page once they are in; it then sends them to their dashboard, or to
- * /signup if they have not made a member or employer profile yet.
+ * make a profile if they do not have one yet.
+ *
+ * Someone new who presses Google here is signed up, not signed in, and Clerk
+ * redirects that separately (to the home page unless told otherwise). So both
+ * redirects are set, and `withSignUp` keeps any missing detail Clerk still
+ * needs, such as a name, on this page.
  */
 function ClerkSignInForm() {
   const router = useRouter();
   const params = useSearchParams();
   const me = useAccount();
+  const stage = useFormStage();
   const next = safeNext(params.get("next"));
   const back = next ? `/signin?next=${encodeURIComponent(next)}` : "/signin";
 
   useEffect(() => {
     // An API error is not "no profile": stay here and offer a retry instead of routing.
     if (!me.ready || !me.signedIn || me.error) return;
-    router.replace(me.role ? (next ?? ROLE_HOME[me.role]) : "/signup");
+    router.replace(me.role ? (next ?? ROLE_HOME[me.role]) : setupPath(next));
   }, [me.ready, me.signedIn, me.role, me.error, next, router]);
 
   return (
     <div>
-      <AuthHeading eyebrow="Welcome back" title="Sign in">
-        One sign in for members, employers and the Job Rotator team.
-      </AuthHeading>
+      {stage === "signin" ? (
+        <AuthHeading eyebrow="Welcome back" title="Sign in">
+          One sign in for members, employers and the Job Rotator team.
+        </AuthHeading>
+      ) : (
+        <AuthHeading eyebrow={stage === "unknown" ? "No account with that email" : "Nearly there"} title="Create your account">
+          {stage === "unknown"
+            ? "We could not find an account for the email you entered. Check it for a typo, or choose a password to join with it."
+            : "Finish this step, then you can set up your profile."}
+        </AuthHeading>
+      )}
       <div className="mt-8">
         {me.signedIn && me.error ? (
           <AccountError message={me.error} onRetry={me.retry} />
@@ -160,14 +197,28 @@ function ClerkSignInForm() {
             Signing in
           </p>
         ) : (
-          <SignIn routing="hash" forceRedirectUrl={back} signUpUrl="/signup" appearance={clerkFormTheme} />
+          <SignIn
+            routing="hash"
+            withSignUp
+            forceRedirectUrl={back}
+            signUpForceRedirectUrl={back}
+            signUpUrl="/signup"
+            appearance={clerkFormTheme}
+          />
         )}
       </div>
       <p className="mt-6 text-center text-ink-soft">
-        New to Job Rotator?{" "}
-        <Link href="/signup" className="font-medium text-ink underline underline-offset-4">
-          Create an account
-        </Link>
+        {stage === "signin" ? "New to Job Rotator?" : "Already have an account?"}{" "}
+        {stage === "signin" ? (
+          <Link href="/signup" className="font-medium text-ink underline underline-offset-4">
+            Create an account
+          </Link>
+        ) : (
+          // Clerk's own steps live in the hash, so this has to be a plain link for it to notice.
+          <a href="#/" className="font-medium text-ink underline underline-offset-4">
+            Back to sign in
+          </a>
+        )}
       </p>
     </div>
   );

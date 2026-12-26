@@ -1,10 +1,10 @@
 "use client";
 
 import { useClerk } from "@clerk/nextjs";
-import { FlaskConical, LogIn, LogOut, RotateCcw } from "lucide-react";
+import { ArrowRight, FlaskConical, LogIn, LogOut, RotateCcw, UserRound } from "lucide-react";
 import { useEffect, type ReactNode } from "react";
 import { AccountError } from "@/components/auth/AccountError";
-import { useAccount } from "@/components/auth/useAccount";
+import { ROLE_HOME, useAccount } from "@/components/auth/useAccount";
 import { Button } from "@/components/ui/Button";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { Container } from "@/components/ui/SectionHeading";
@@ -29,19 +29,24 @@ const ROLE_COPY: Record<Role, { title: string; body: string; signup?: { href: st
   },
 };
 
-const ROLE_PATH: Record<Role, string> = { member: "/account", employer: "/hire", admin: "/admin" };
+/** Who each dashboard is for, and what the other kinds of account are called. */
+const ROLE_FOR: Record<Role, { page: string; you: string; home: string }> = {
+  member: { page: "This page is for people looking for work", you: "a member", home: "Go to my profile" },
+  employer: { page: "This page is for companies", you: "a company", home: "Go to my hiring dashboard" },
+  admin: { page: "This page is for the Job Rotator team", you: "an admin", home: "Go to the admin view" },
+};
 
 function useDemoSignOut() {
   return () => platform.signOut();
 }
 
-function useClerkSignOut() {
+function useClerkSignOut(to = "/") {
   const { signOut } = useClerk();
-  return () => void signOut({ redirectUrl: "/" });
+  return () => void signOut({ redirectUrl: to });
 }
 
-/** Signs out of whichever sign-in the site is using. Picked once per build, like useAccount. */
-export const useSignOut: () => () => void = clerkEnabled ? useClerkSignOut : useDemoSignOut;
+/** Signs out of whichever sign-in the site is using, then opens `to` (the home page). Picked once per build, like useAccount. */
+export const useSignOut: (to?: string) => () => void = clerkEnabled ? useClerkSignOut : useDemoSignOut;
 
 /** The dashboards' sign-out button, on the dark header. */
 export function SignOutButton() {
@@ -112,51 +117,92 @@ export function RemoteShell({ role, children }: { role: Role; children: ReactNod
         <DashboardSkeleton role={role} />
       ) : account.signedIn && account.role === role ? (
         <div className="content-in">{children}</div>
+      ) : !account.signedIn ? (
+        <SignInCard role={role} />
+      ) : account.role || role === "admin" ? (
+        <WrongAccountCard page={role} mine={account.role} />
       ) : (
-        <SignInCard role={role} signedInElsewhere={account.signedIn} />
+        <NoProfileCard page={role} name={account.name} />
       )}
     </Container>
   );
 }
 
-export function SignInCard({ role, signedInElsewhere = false }: { role: Role; signedInElsewhere?: boolean }) {
-  const copy = ROLE_COPY[role];
+function MessageCard({ icon, title, body, children }: { icon: ReactNode; title: string; body: ReactNode; children: ReactNode }) {
   return (
     <div className="mx-auto mt-10 max-w-lg animate-rise rounded-[1.125rem] border border-line bg-paper p-7 text-center sm:p-10">
-      <span className="mx-auto grid size-14 place-items-center rounded-full bg-ink text-paper">
-        <LogIn aria-hidden className="size-6" />
-      </span>
-      <h1 className="mt-6 font-display text-3xl font-bold tracking-[-0.04em]">{copy.title}</h1>
-      <p className="mt-3 text-ink-soft">{copy.body}</p>
-      {signedInElsewhere && (
-        <p className="mt-3 text-sm text-mute">You are signed in with an account that cannot open this page.</p>
-      )}
-      <div className="mt-7 flex flex-col gap-2">
-        {signedInElsewhere ? (
-          <SignOutAndSwitch />
-        ) : (
-          <Button size="lg" href={`/signin?next=${ROLE_PATH[role]}`} className="w-full">
-            Sign in
-          </Button>
-        )}
-        {copy.signup && (
-          <Button size="lg" variant="outline" href={copy.signup.href} className="w-full">
-            {copy.signup.label}
-          </Button>
-        )}
-      </div>
+      <span className="mx-auto grid size-14 place-items-center rounded-full bg-ink text-paper">{icon}</span>
+      <h1 className="mt-6 font-display text-3xl font-bold tracking-[-0.04em]">{title}</h1>
+      <p className="mt-3 text-ink-soft">{body}</p>
+      <div className="mt-7 flex flex-col gap-2">{children}</div>
     </div>
   );
 }
 
-/** Signed in with the wrong account: sign out, then sign in again with the right one. */
-function SignOutAndSwitch() {
-  const signOut = useSignOut();
+export function SignInCard({ role }: { role: Role }) {
+  const copy = ROLE_COPY[role];
   return (
-    <Button size="lg" onClick={signOut} className="w-full">
-      <LogOut aria-hidden className="size-4" />
-      Sign out
-    </Button>
+    <MessageCard icon={<LogIn aria-hidden className="size-6" />} title={copy.title} body={copy.body}>
+      <Button size="lg" href={`/signin?next=${ROLE_HOME[role]}`} className="w-full">
+        Sign in
+      </Button>
+      {copy.signup && (
+        <Button size="lg" variant="outline" href={copy.signup.href} className="w-full">
+          {copy.signup.label}
+        </Button>
+      )}
+    </MessageCard>
+  );
+}
+
+/** Signed in, with no member or company profile yet: the next step is making one, not signing in again. */
+function NoProfileCard({ page, name }: { page: "member" | "employer"; name: string }) {
+  const signOut = useSignOut(`/signin?next=${ROLE_HOME[page]}`);
+  const first = name.trim().split(/\s+/)[0];
+  const work = { href: "/join", label: "Create my work profile" };
+  const hire = { href: "/register", label: "Register my company" };
+  const [main, other] = page === "member" ? [work, hire] : [hire, work];
+  return (
+    <MessageCard
+      icon={<UserRound aria-hidden className="size-6" />}
+      title={first ? `One more step, ${first}` : "One more step"}
+      body={
+        page === "member"
+          ? "You are signed in. Now tell us your skills and when you can work, and we will put you in line."
+          : "You are signed in. Now tell us about your company, and you can post your first opening."
+      }
+    >
+      <Button size="lg" href={main.href} className="w-full">
+        {main.label}
+        <ArrowRight aria-hidden className="size-4" />
+      </Button>
+      <Button size="lg" variant="outline" href={other.href} className="w-full">
+        {other.label} instead
+      </Button>
+      <button type="button" onClick={signOut} className="mt-3 text-sm font-medium text-ink underline-offset-4 hover:underline">
+        Use a different account
+      </button>
+    </MessageCard>
+  );
+}
+
+/** Signed in with another kind of account: back to their own dashboard, or sign in as someone else. */
+function WrongAccountCard({ page, mine }: { page: Role; mine: Role | null }) {
+  const signOut = useSignOut(`/signin?next=${ROLE_HOME[page]}`);
+  return (
+    <MessageCard
+      icon={<LogIn aria-hidden className="size-6" />}
+      title={ROLE_FOR[page].page}
+      body={mine ? `You are signed in as ${ROLE_FOR[mine].you}, and each account is one kind only.` : "The account you are signed in with does not have access."}
+    >
+      <Button size="lg" href={mine ? ROLE_HOME[mine] : "/"} className="w-full">
+        {mine ? ROLE_FOR[mine].home : "Go to the home page"}
+      </Button>
+      <Button size="lg" variant="outline" onClick={signOut} className="w-full">
+        <LogOut aria-hidden className="size-4" />
+        Sign out and use another account
+      </Button>
+    </MessageCard>
   );
 }
 
