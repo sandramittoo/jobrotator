@@ -262,6 +262,18 @@ public class MembersTests(ApiFactory factory, PostgresFixture postgres) : IClass
         Assert.Equal(1, ada.GetProperty("lines")[0].GetProperty("place").GetInt32());
     }
 
+    [Theory]
+    [InlineData(0, HttpStatusCode.Created)]
+    [InlineData(-1, HttpStatusCode.UnprocessableEntity)]
+    public async Task Someone_just_starting_can_join_with_no_years_of_experience(int years, HttpStatusCode expected)
+    {
+        var res = await As("user_ada").PostAsJsonAsync("/v1/members", Join(skills: new[] { new { field = "Culinary", title = "Line cook", years } }), Ct);
+
+        Assert.Equal(expected, res.StatusCode);
+        if (expected == HttpStatusCode.Created)
+            Assert.Equal(0, (await Body(res)).GetProperty("member").GetProperty("skills")[0].GetProperty("years").GetInt32());
+    }
+
     [Fact]
     public async Task Patch_changes_only_what_is_sent_and_replaces_skills()
     {

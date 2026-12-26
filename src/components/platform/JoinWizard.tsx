@@ -23,6 +23,8 @@ import {
   memberSkillsSchema,
   passwordSchema,
 } from "@/lib/platform/schemas";
+import { getMembership } from "@/lib/platform/membership";
+import { useCheckoutConfig } from "@/lib/platform/remote";
 import { platform } from "@/lib/platform/store";
 import {
   AvailabilitySection,
@@ -70,6 +72,8 @@ type WizardProps = {
   /** With Clerk the email is the one the person signed up with. */
   lockEmail?: boolean;
   phoneRequired?: boolean;
+  /** Card payments are on, so paying for the membership comes right after the profile. */
+  payNext?: boolean;
   initial?: Partial<MemberDraft>;
   /** Keeps a half-filled profile in this tab under this name, so a refresh or a wrong turn does not lose it. */
   keepAs?: string;
@@ -91,7 +95,7 @@ function readKept(key: string | undefined): { step: number; draft: Partial<Membe
   }
 }
 
-function Wizard({ withPassword, lockEmail = false, phoneRequired = false, initial, keepAs, checkBasics, finish }: WizardProps) {
+function Wizard({ withPassword, lockEmail = false, phoneRequired = false, payNext = false, initial, keepAs, checkBasics, finish }: WizardProps) {
   const [kept] = useState(() => readKept(keepAs));
   const [step, setStep] = useState(kept?.step ?? 0);
   const [draft, setDraft] = useState<MemberDraft>(() => ({
@@ -112,11 +116,21 @@ function Wizard({ withPassword, lockEmail = false, phoneRequired = false, initia
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [failure, setFailure] = useState("");
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const failureRef = useRef<HTMLParagraphElement>(null);
+  // The button is at the bottom of a long form and the reason is at the top, so bring it into view.
+  useEffect(() => {
+    if (failure) failureRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [failure]);
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
 
   const current = STEPS[step];
   const last = step === STEPS.length - 1;
+  const finishLabel = withPassword
+    ? "Join and see my place in line"
+    : payNext && getMembership(draft.plan).price > 0
+      ? "Continue to payment"
+      : "Create my profile";
 
   function go(to: number) {
     setErrors({});
@@ -143,6 +157,7 @@ function Wizard({ withPassword, lockEmail = false, phoneRequired = false, initia
     if (!last) return go(step + 1);
 
     setBusy(true);
+    // Cleared first, so the same reason twice is shown twice.
     setFailure("");
     // Anything unexpected must hand the form back, not leave the button spinning.
     const outcome = await finish(draft, password).catch(() => ({ errors: undefined, failure: "Something went wrong. Please try again." }));
@@ -176,7 +191,7 @@ function Wizard({ withPassword, lockEmail = false, phoneRequired = false, initia
 
       <form noValidate onSubmit={next} className="mt-8">
         {failure && (
-          <p role="alert" className="mb-6 flex items-start gap-2 rounded-xl bg-[#fdecea] px-3.5 py-3 text-sm font-medium text-danger">
+          <p ref={failureRef} role="alert" className="mb-6 flex items-start gap-2 rounded-xl bg-[#fdecea] px-3.5 py-3 text-sm font-medium text-danger">
             <CircleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
             {failure}
           </p>
@@ -236,7 +251,7 @@ function Wizard({ withPassword, lockEmail = false, phoneRequired = false, initia
             <span />
           )}
           <Button type="submit" size="lg" busy={busy}>
-            {busy ? "Creating your profile" : last ? "Join and see my place in line" : "Continue"}
+            {busy ? "Creating your profile" : last ? finishLabel : "Continue"}
             {!busy && <ArrowRight aria-hidden className="size-4" />}
           </Button>
         </div>
@@ -296,6 +311,7 @@ function ClerkJoinWizard() {
   const created = useRef(false);
   const added = useRef(new Set<string>());
   const keepAs = `jobrotator:join:${me.email}`;
+  const payNext = useCheckoutConfig().data?.enabled ?? false;
 
   // Someone who already has a profile has nothing to join. Once this wizard
   // has created the profile, the new role must not trigger this redirect:
@@ -341,6 +357,7 @@ function ClerkJoinWizard() {
       withPassword={false}
       lockEmail
       phoneRequired
+      payNext={payNext}
       initial={{ name: me.name, email: me.email }}
       keepAs={keepAs}
       checkBasics={(draft): Record<string, string> =>

@@ -2,9 +2,11 @@
 
 import { useUser } from "@clerk/nextjs";
 import { isClerkAPIResponseError } from "@clerk/nextjs/errors";
-import { CircleCheck, MessageSquareText, PenLine, ShieldCheck } from "lucide-react";
+import { CircleCheck, CreditCard, MessageSquareText, PenLine, ShieldCheck } from "lucide-react";
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Letter } from "@/components/illustrations/Spots";
+import { PayStep } from "@/components/payments/PayStep";
+import { useCheckoutReturn } from "@/components/payments/useCheckoutReturn";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/fields";
 import { FormMessage } from "@/components/ui/FormMessage";
@@ -12,16 +14,24 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { cn } from "@/lib/format";
 import { SAMPLE_AGREEMENT } from "@/lib/platform/agreement";
 import { shortDate } from "@/lib/platform/format";
+import { getMembership } from "@/lib/platform/membership";
 import { formatPhone, toE164 } from "@/lib/platform/phone";
 import { PHONE_CHECK } from "@/lib/platform/phoneCheck";
-import { confirmPhone, signAgreement, updateMember, useAgreement, type ApiMember } from "@/lib/platform/remote";
+import {
+  confirmPhone,
+  signAgreement,
+  updateMember,
+  useAgreement,
+  useCheckoutConfig,
+  useMySubscription,
+  type ApiMember,
+} from "@/lib/platform/remote";
 import { DUPLICATE_PHONE, platform } from "@/lib/platform/store";
 import type { Agreement, Member } from "@/lib/platform/types";
 import { AgreementText } from "./AgreementText";
 import { toast } from "@/lib/toast";
-import { SignOutButton } from "./PlatformShell";
+import { DashboardSkeleton, SignOutButton } from "./PlatformShell";
 import { Panel } from "./ui";
-
 
 /** What the phone step does, from Clerk's text codes or the demo's stand-in. */
 type PhoneActions = {
@@ -32,9 +42,12 @@ type PhoneActions = {
 };
 
 /** API: the phone is confirmed by a text from Clerk, then the API checks with Clerk itself. */
-export function RemoteFinishJoining({ member, onLater }: { member: ApiMember; onLater: () => void }) {
+export function RemoteFinishJoining({ member, onLater, onSigned }: { member: ApiMember; onLater: () => void; onSigned: () => void }) {
   const { user } = useUser();
   const agreement = useAgreement();
+  const checkout = useCheckoutConfig();
+  const billing = useMySubscription();
+  const back = useCheckoutReturn();
   // The Clerk phone number a code was sent to, kept between sending and checking.
   const pending = useRef<NonNullable<typeof user>["phoneNumbers"][number] | null>(null);
 
@@ -73,16 +86,40 @@ export function RemoteFinishJoining({ member, onLater }: { member: ApiMember; on
     },
   };
 
+  // The steps are counted, so wait until it is known whether paying is one of them.
+  if ((!checkout.data && !checkout.error) || (!billing.data && !billing.error)) return <DashboardSkeleton role="member" />;
+  const { price } = getMembership(member.plan);
+  const paid = !!billing.data?.subscription?.live;
+
   return (
     <FinishJoining
       name={member.name}
       phone={member.phone}
       phoneConfirmed={!!member.phoneVerifiedAt}
       signed={!!member.agreement}
+      payment={
+        checkout.data?.enabled && billing.data && (paid || price > 0)
+          ? {
+              paid,
+              paidText: `Paid. Your ${getMembership(member.plan).name} membership is $${price} a month.`,
+              step: (onPayLater) => (
+                <PayStep
+                  member={member}
+                  confirming={back.checking || (!!back.result?.paid && back.result.kind === "membership")}
+                  testMode={checkout.data?.testMode ?? false}
+                  onLater={onPayLater}
+                />
+              ),
+            }
+          : undefined
+      }
       agreement={agreement.data}
       agreementFailed={agreement.error}
       phoneActions={actions}
-      onSign={(version, name) => signAgreement(version, name)}
+      onSign={async (version, name) => {
+        await signAgreement(version, name);
+        onSigned();
+      }}
       onLater={onLater}
     />
   );
@@ -142,15 +179,18 @@ function clerkError(e: unknown): Error {
 }
 
 /**
- * The two steps between signing up and joining the lines. Shown in place of
- * the dashboard until both are done; "Look around first" shows the dashboard
- * with a reminder instead.
+ * The steps between signing up and joining the lines: pay for the membership,
+ * confirm a phone number (when that is on) and sign the agreement. Shown in
+ * place of the dashboard until they have signed; "Look around first" shows the
+ * dashboard with a reminder instead. Paying can be left for later, because
+ * only signing decides whether someone is offered work.
  */
 function FinishJoining({
   name,
   phone,
   phoneConfirmed,
   signed,
+  payment,
   agreement,
   agreementFailed,
   phoneActions,
@@ -162,6 +202,8 @@ function FinishJoining({
   phone: string;
   phoneConfirmed: boolean;
   signed: boolean;
+  /** Left out when there is nothing to pay: a free plan, payments switched off, or the demo. */
+  payment?: { paid: boolean; paidText: string; step: (onPayLater: () => void) => ReactNode };
   agreement: Agreement | undefined;
   agreementFailed?: unknown;
   phoneActions: PhoneActions;
@@ -170,7 +212,11 @@ function FinishJoining({
   demo?: boolean;
 }) {
   const e164 = toE164(phone);
-  const left = Number(PHONE_CHECK && !phoneConfirmed) + Number(!signed);
+  const [payLater, setPayLater] = useState(false);
+  const toPay = !!payment && !payment.paid && !payLater;
+  const left = Number(toPay) + Number(PHONE_CHECK && !phoneConfirmed) + Number(!signed);
+  const phoneStep = payment ? 2 : 1;
+  const signStep = phoneStep + Number(PHONE_CHECK);
 
   return (
     <div className="mt-5">
@@ -183,26 +229,44 @@ function FinishJoining({
           <div className="max-w-2xl">
             <p className="text-sm text-white/70">Welcome to Job Rotator, {name.split(" ")[0]}</p>
             <h1 className="mt-0.5 font-display text-[clamp(1.9rem,3.6vw,2.6rem)] leading-[1.04] font-bold tracking-[-0.035em]">
-              {left === 2 ? "Two steps and you are in line" : "One step and you are in line"}
+              {left === 3 ? "Three steps" : left === 2 ? "Two steps" : "One step"} and you are in line
             </h1>
             <p className="mt-2 text-white/80">
-              One account per person and the same rules for everyone keep the line fair. Nobody is offered work until{" "}
-              {PHONE_CHECK ? "both steps are done. It takes about two minutes." : "they have signed. It takes about a minute."}
+              {toPay && "Start with your membership. "}
+              One account per person and the same rules for everyone keep the line fair, and nobody is offered work until{" "}
+              {PHONE_CHECK ? "they have confirmed their phone and signed." : "they have signed."} It takes about{" "}
+              {left > 1 ? "two minutes" : "a minute"}.
             </p>
           </div>
           <SignOutButton />
         </div>
         <ol className="relative mt-6 flex flex-wrap gap-2">
-          {PHONE_CHECK && <StepPill n={1} done={phoneConfirmed} label="Confirm your phone" />}
-          <StepPill n={PHONE_CHECK ? 2 : 1} done={signed} label="Sign the member agreement" />
+          {payment && <StepPill n={1} done={payment.paid} label="Pay for your membership" />}
+          {PHONE_CHECK && <StepPill n={phoneStep} done={phoneConfirmed} label="Confirm your phone" />}
+          <StepPill n={signStep} done={signed} label="Sign the member agreement" />
         </ol>
       </section>
 
       <div className="mt-6 grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
         <div className="flex min-w-0 flex-col gap-6">
+          {payment && (
+            <StepPanel n={1} title="Pay for your membership" done={payment.paid} doneText={payment.paidText}>
+              {payLater ? (
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                  <p className="text-ink-soft">You left this for later.</p>
+                  <Button size="sm" variant="outline" onClick={() => setPayLater(false)}>
+                    Pay now
+                  </Button>
+                </div>
+              ) : (
+                payment.step(() => setPayLater(true))
+              )}
+            </StepPanel>
+          )}
           {PHONE_CHECK && (
             <StepPanel
-              n={1}
+              n={phoneStep}
+              waiting={toPay}
               title="Confirm your phone number"
               done={phoneConfirmed}
               doneText={e164 ? `${formatPhone(e164)} is confirmed.` : "Your number is confirmed."}
@@ -210,7 +274,7 @@ function FinishJoining({
               <PhoneStep phone={phone} actions={phoneActions} demo={demo} />
             </StepPanel>
           )}
-          <StepPanel n={PHONE_CHECK ? 2 : 1} title="Sign the member agreement" done={signed} doneText="Signed. Thank you.">
+          <StepPanel n={signStep} title="Sign the member agreement" done={signed} doneText="Signed. Thank you." waiting={toPay}>
             <SignStep name={name} agreement={agreement} failed={agreementFailed} onSign={onSign} />
           </StepPanel>
         </div>
@@ -220,6 +284,12 @@ function FinishJoining({
             <Letter className="mx-auto -mt-2 mb-2 w-40" />
             <h2 className="font-display text-lg font-bold tracking-[-0.02em] text-fg">Why we ask</h2>
             <ul className="mt-3 flex flex-col gap-3 text-sm text-ink-soft">
+              {payment && (
+                <li className="flex gap-2.5">
+                  <CreditCard aria-hidden className="mt-0.5 size-4 shrink-0 text-ink" />
+                  Your membership shows you your place in line for every opening that fits you.
+                </li>
+              )}
               {PHONE_CHECK && (
                 <li className="flex gap-2.5">
                   <ShieldCheck aria-hidden className="mt-0.5 size-4 shrink-0 text-ink" />
@@ -232,14 +302,14 @@ function FinishJoining({
               </li>
               <li className="flex gap-2.5">
                 <CircleCheck aria-hidden className="mt-0.5 size-4 shrink-0 text-ink" />
-                Once {PHONE_CHECK ? "both are done" : "you have signed"}, your profile shows a check mark, and your member card shows companies you are verified.
+                Once {PHONE_CHECK ? "you have confirmed your phone and signed" : "you have signed"}, your profile shows a check mark, and your member card shows companies you are verified.
               </li>
             </ul>
             <div className="mt-5 border-t border-line pt-4">
               <Button variant="outline" size="sm" className="w-full" onClick={onLater}>
                 Look around first
               </Button>
-              <p className="mt-2 text-xs text-mute">You can finish later. You will not be offered work until you do.</p>
+              <p className="mt-2 text-xs text-mute">You can finish later. You will not be offered work until you have signed.</p>
             </div>
           </Panel>
         </aside>
@@ -270,21 +340,40 @@ function StepPill({ n, done, label }: { n: number; done: boolean; label: string 
   );
 }
 
-function StepPanel({ n, title, done, doneText, children }: { n: number; title: string; done: boolean; doneText: string; children: ReactNode }) {
+function StepPanel({
+  n,
+  title,
+  done,
+  doneText,
+  waiting = false,
+  children,
+}: {
+  n: number;
+  title: string;
+  done: boolean;
+  doneText: string;
+  /** The step before it comes first, so this one stays closed. */
+  waiting?: boolean;
+  children: ReactNode;
+}) {
   return (
     <Panel className={cn(done && "bg-surface/60")}>
       <h2 className="flex items-center gap-3 font-display text-xl font-bold tracking-[-0.03em] text-fg">
         <span
           className={cn(
             "grid size-8 shrink-0 place-items-center rounded-full text-sm font-semibold",
-            done ? "bg-success text-paper" : "bg-ink text-paper",
+            done ? "bg-success text-paper" : waiting ? "bg-surface text-fg" : "bg-ink text-paper",
           )}
         >
           {done ? <CircleCheck aria-hidden className="size-5" /> : n}
         </span>
         {title}
       </h2>
-      {done ? <p className="mt-2 pl-11 text-ink-soft">{doneText}</p> : <div className="mt-4 sm:pl-11">{children}</div>}
+      {done || waiting ? (
+        <p className="mt-2 pl-11 text-ink-soft">{done ? doneText : "This comes next."}</p>
+      ) : (
+        <div className="mt-4 sm:pl-11">{children}</div>
+      )}
     </Panel>
   );
 }

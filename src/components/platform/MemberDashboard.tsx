@@ -34,7 +34,7 @@ import type { Category } from "@/data/jobs";
 import { ApiFailure, apiFetch } from "@/lib/apiClient";
 import { cn } from "@/lib/format";
 import { remoteEnabled } from "@/lib/platform";
-import { dateRange, duration, formatPay, ordinal, shortDate, TIER_LABELS, timeLeft } from "@/lib/platform/format";
+import { dateRange, duration, formatPay, ordinal, shortDate, TIER_LABELS, timeLeft, yearsText } from "@/lib/platform/format";
 import { getMembership } from "@/lib/platform/membership";
 import {
   applied,
@@ -406,6 +406,7 @@ type MemberLike = Omit<
  */
 function MemberView({
   member,
+  justJoined = false,
   offerCount,
   lineCount,
   focus,
@@ -424,6 +425,8 @@ function MemberView({
   apply,
 }: {
   member: MemberLike;
+  /** Finished joining a moment ago, so say so. */
+  justJoined?: boolean;
   offerCount: number;
   lineCount: number;
   focus: (tools: FocusTools) => HeroFocus | null;
@@ -465,7 +468,7 @@ function MemberView({
 
   return (
     <div className="mt-5">
-      {params.get("welcome") && (
+      {(justJoined || params.get("welcome")) && !onFinish && (
         <div className="mb-6 flex animate-rise items-start gap-3 rounded-[0.875rem] bg-ink p-5 text-paper">
           <PartyPopper aria-hidden className="mt-0.5 size-5 shrink-0 text-paper" />
           <p>
@@ -689,7 +692,7 @@ function ProfileCard({
               <span className="min-w-0">
                 <span className="block truncate font-medium text-fg">{sk.title}</span>
                 <span className="block text-xs text-mute">
-                  {sk.field} · {sk.years} {sk.years === 1 ? "year" : "years"}
+                  {sk.field} · {yearsText(sk.years)}
                 </span>
               </span>
             </li>
@@ -1501,6 +1504,8 @@ const REQUIRED = " (required)";
  */
 function RemoteMemberDashboard() {
   const [later, setLater] = useFinishLater();
+  // Signed just now, on this page. Coming back from Stripe loses the ?welcome=1 they arrived with.
+  const [justJoined, setJustJoined] = useState(false);
   const mine = useMyMember();
   const offers = useMyOffers();
   const buyouts = useMyBuyouts();
@@ -1524,7 +1529,14 @@ function RemoteMemberDashboard() {
   const finished = finishedJoining(member);
   if (!finished && !later)
     return (
-      <RemoteFinishJoining member={member} onLater={() => setLater(true)} />
+      <RemoteFinishJoining
+        member={member}
+        onLater={() => setLater(true)}
+        onSigned={() => {
+          setJustJoined(true);
+          window.scrollTo({ top: 0 });
+        }}
+      />
     );
   const myOffers = offers.data ?? [];
   const allBuyouts = buyouts.data ?? [];
@@ -1583,14 +1595,6 @@ function RemoteMemberDashboard() {
         meta: "Send it to your bank account under Getting paid.",
         action: { label: "Open Getting paid", onClick: () => setTab("paid") },
       };
-    if (reviewing[0] && !member.resume)
-      return {
-        label: "Next step",
-        icon: FileText,
-        title: "Add your resume",
-        meta: `${reviewing[0].employer} is choosing who joins its ${reviewing[0].title} group`,
-        action: { label: "Add it now", onClick: () => jump("resume-title", "profile") },
-      };
     const price = getMembership(member.plan).price;
     if (checkout?.enabled && price > 0 && billing.data && !billing.data.subscription?.live)
       return {
@@ -1599,6 +1603,14 @@ function RemoteMemberDashboard() {
         title: "Pay for your membership",
         meta: `$${price} a month by card. It never changes your place in line.`,
         action: { label: "Go to payment", onClick: () => setTab("membership") },
+      };
+    if (reviewing[0] && !member.resume)
+      return {
+        label: "Next step",
+        icon: FileText,
+        title: "Add your resume",
+        meta: `${reviewing[0].employer} is choosing who joins its ${reviewing[0].title} group`,
+        action: { label: "Add it now", onClick: () => jump("resume-title", "profile") },
       };
     if (inLine[0])
       return {
@@ -1634,6 +1646,7 @@ function RemoteMemberDashboard() {
       )}
       <MemberView
         member={member}
+        justJoined={justJoined}
         offerCount={myOffers.length}
         lineCount={inLine.length + reviewing.length}
         focus={focus}

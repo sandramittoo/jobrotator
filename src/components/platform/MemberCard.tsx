@@ -423,8 +423,14 @@ export function CardView({ card, loadResume }: { card: MemberCardView; loadResum
                     </span>
                   </span>
                   <span className="shrink-0 text-right">
-                    <span className="block font-display text-xl leading-none font-bold tabular-nums">{s.years}</span>
-                    <span className="text-xs text-mute">{s.years === 1 ? "year" : "years"}</span>
+                    {s.years === 0 ? (
+                      <span className="text-sm text-ink-soft">Just starting</span>
+                    ) : (
+                      <>
+                        <span className="block font-display text-xl leading-none font-bold tabular-nums">{s.years}</span>
+                        <span className="text-xs text-mute">{s.years === 1 ? "year" : "years"}</span>
+                      </>
+                    )}
                   </span>
                 </li>
               ))}

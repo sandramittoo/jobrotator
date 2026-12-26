@@ -74,3 +74,6 @@ export function ordinal(n: number) {
 }
 
 export const TIER_LABELS = ["Primary skill", "Second skill", "Third skill"] as const;
+
+/** How long someone has done a kind of work. Everyone starts somewhere, so none yet reads as a fact and not a zero. */
+export const yearsText = (years: number) => (years === 0 ? "just starting" : `${years} ${years === 1 ? "year" : "years"}`);

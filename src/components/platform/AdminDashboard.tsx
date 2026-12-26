@@ -25,7 +25,7 @@ import { ApiFailure } from "@/lib/apiClient";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { cn } from "@/lib/format";
 import { remoteEnabled } from "@/lib/platform";
-import { shortDate, timeLeft } from "@/lib/platform/format";
+import { shortDate, timeLeft, yearsText } from "@/lib/platform/format";
 import { getMembership } from "@/lib/platform/membership";
 import { money } from "@/lib/platform/payments";
 import {
@@ -695,7 +695,7 @@ function MembersTable({
                         <span className="text-mute tabular-nums">{i + 1}.</span>{" "}
                         {s.title}{" "}
                         <span className="text-mute">
-                          ({s.field}, {s.years} yr)
+                          ({s.field}, {yearsText(s.years)})
                         </span>
                       </li>
                     ))}

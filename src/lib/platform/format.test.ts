@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dateRange, isFuture, shortDate } from "./format";
+import { dateRange, isFuture, shortDate, yearsText } from "./format";
 
 describe("shortDate", () => {
   it("keeps a plain date as it is", () => {
@@ -9,6 +9,14 @@ describe("shortDate", () => {
   it("puts an evening on its own day in Toronto, not the next one", () => {
     expect(shortDate("2026-12-26T03:38:00Z", true)).toBe("Dec 25, 2026");
     expect(shortDate("2026-12-26T14:00:00Z")).toBe("Dec 26");
+  });
+});
+
+describe("yearsText", () => {
+  it("does not call a beginner someone with 0 years", () => {
+    expect(yearsText(0)).toBe("just starting");
+    expect(yearsText(1)).toBe("1 year");
+    expect(yearsText(12)).toBe("12 years");
   });
 });
 

@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/Button";
 import { Textarea } from "@/components/ui/fields";
 import { FormMessage } from "@/components/ui/FormMessage";
 import { cn } from "@/lib/format";
-import { dateRange, TIER_LABELS, timeLeft } from "@/lib/platform/format";
+import { dateRange, TIER_LABELS, timeLeft, yearsText } from "@/lib/platform/format";
 import { businessDay, nameShown } from "@/lib/platform/rotation";
 import { platform } from "@/lib/platform/store";
 import type { Member, Opening, OpeningStatus, QueueState, RotationPlan } from "@/lib/platform/types";
@@ -369,7 +369,7 @@ function canChange(entry: LineRow, today: string) {
 
 /** The line under a name: what they do, how they match, where they are, and when an answer is due. */
 function RowFacts({ entry, openToAnyone, certified }: { entry: LineRow; openToAnyone: boolean; certified: boolean }) {
-  const skills = (entry.skills ?? []).map((k) => `${k.title}, ${k.years} ${k.years === 1 ? "year" : "years"}`).join(" · ");
+  const skills = (entry.skills ?? []).map((k) => `${k.title}, ${yearsText(k.years)}`).join(" · ");
   return (
     <>
       {skills && <p className="mt-0.5 text-sm text-fg">{skills}</p>}

@@ -246,6 +246,7 @@ export function SkillsSection({ value, onChange, errors }: SectionProps) {
                 max={60}
                 inputMode="numeric"
                 value={s.years}
+                hint="0 is fine"
                 onChange={(e) => setSkill(i, { years: e.target.value })}
                 error={errors[`skills.${i}.years`]}
               />

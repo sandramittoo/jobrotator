@@ -13,7 +13,11 @@ const required = (msg: string, max = 120) => z.string().trim().min(1, msg).max(m
 export const skillSchema = z.object({
   field: z.enum(CATEGORIES, { error: "Choose a field." }),
   title: required("Say what you do, for example Line cook.", 60),
-  years: z.number({ error: "Add years of experience." }).int().min(0).max(60),
+  years: z
+    .number({ error: "Add your years. 0 is fine." })
+    .int("Use a whole number of years.")
+    .min(0, "Use 0 or more.")
+    .max(60, "Use 60 or less."),
 });
 
 export const memberBasicsSchema = z.object({
