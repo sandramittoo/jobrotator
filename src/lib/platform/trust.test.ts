@@ -40,24 +40,38 @@ describe("member card", () => {
     expect(isCardToken("AAAAAAAAAAAAAAAAAAAA..")).toBe(false);
   });
 
-  it("carries the checks and checked certificates, never contact details", () => {
+  it("carries the working profile, never contact details or private groups", () => {
     const state = seedState();
     const member = state.members[0];
     const base = state.members.flatMap((m) => m.credentials)[0];
     const card = cardFromMember({
       ...member,
+      about: `Reach me at ${member.email} or 416 555 0100. Cooking from 2019 - 2024.`,
+      groups: ["fair-chance"],
+      placements: [
+        { id: "p1", openingId: "o1", title: "Prep cook", employer: "Lumen", start: "2026-01-01", end: "2026-01-10", reference: false },
+        { id: "p2", openingId: "o1", title: "Prep cook", employer: "Lumen", start: "2026-02-01", end: "2026-02-10", reference: true },
+        { id: "p3", openingId: "o2", title: "Secret supper", employer: "Lumen", start: "2026-09-01", end: null, reference: false },
+      ],
       credentials: [
         { ...base, id: "c1", name: "Checked", issuer: "Example College", verified: true },
         { ...base, id: "c2", name: "Unchecked", issuer: "Example College", verified: false },
       ],
-    });
+    }, "2026-06-01");
     expect(card.agreementVersion).toBe(1);
     expect(card.phoneVerified).toBe(true);
-    expect(card.credentials.map((c) => c.name)).toEqual(["Checked"]);
+    expect(card.credentials.map((c) => [c.name, c.verified])).toEqual([["Checked", true], ["Unchecked", false]]);
+    expect(card.about).toBe("Reach me at [hidden] or [hidden]. Cooking from 2019 - 2024.");
+    expect(card.location).toBe(member.location);
+    expect(card.skills).toHaveLength(member.skills.length);
+    expect(card.work).toEqual([
+      { title: "Prep cook", employer: "Lumen", start: "2026-01-01", end: "2026-02-10", stints: 2, reference: true, hired: false },
+    ]);
+    expect([card.placements, card.references, card.daysWorked]).toEqual([2, 1, 20]);
     const text = JSON.stringify(card);
     expect(text).not.toContain(member.email);
     expect(text).not.toContain(member.phone);
-    expect(text).not.toContain(member.location);
+    expect(text).not.toContain("fair-chance");
   });
 });
 

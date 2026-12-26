@@ -151,7 +151,12 @@ public record ConfirmPhoneInput(string Phone);
 /// </param>
 public record PublishAgreementInput(string Title, string Body, bool EveryoneSignsAgain);
 
-/// <summary>What a member's QR card shows. Holds nothing a member would not show by handing over the card.</summary>
+/// <summary>
+/// What a member's QR card shows: their working profile, for someone deciding whether to take them on. Never contact
+/// details, the private groups, the membership plan or who referred them.
+/// </summary>
+/// <param name="AvailableFrom">Null when they can start now.</param>
+/// <param name="DaysWorked">Days on placements so far, each day counted once.</param>
 public record MemberCard(
     string Name,
     DateTimeOffset MemberSince,
@@ -159,11 +164,26 @@ public record MemberCard(
     DateTimeOffset? AgreementSignedAt,
     int? AgreementVersion,
     bool PhoneVerified,
+    string Headline,
+    string About,
+    Location Location,
+    bool AnyLocation,
+    IReadOnlyList<Skill> Skills,
+    IReadOnlyList<WorkKind> Kinds,
+    Hours Hours,
+    DateOnly? AvailableFrom,
+    bool ResumeOnFile,
     IReadOnlyList<CardCredential> Credentials,
+    IReadOnlyList<CardWork> Work,
     int Placements,
-    int References);
+    int References,
+    int DaysWorked);
 
-public record CardCredential(string Name, string Issuer, DateOnly? Expires);
+public record CardCredential(CredentialKind Kind, string Name, string Issuer, string Year, DateOnly? Expires, bool Verified);
+
+/// <summary>A role at one company. Turns in the same rotation are one entry.</summary>
+/// <param name="End">Null while they are still on it.</param>
+public record CardWork(string Title, string Employer, DateOnly Start, DateOnly? End, int Stints, bool Reference, bool Hired);
 
 public sealed class SignAgreementInputValidator : AbstractValidator<SignAgreementInput>
 {

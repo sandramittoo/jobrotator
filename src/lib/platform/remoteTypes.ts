@@ -30,8 +30,8 @@ export type CredentialBody = S["CredentialInput"];
 
 /**
  * A member's QR card, as anyone who scans it sees it (TrustEndpoints.CardAsync):
- * first name and last initial, the agreement and phone checks, and only the
- * certificates staff have checked. No contact details or location.
+ * their working profile. First name and last initial, never contact details,
+ * the private groups or the membership plan.
  */
 export type MemberCardView = {
   name: string;
@@ -40,9 +40,22 @@ export type MemberCardView = {
   agreementSignedAt: string | null;
   agreementVersion: number | null;
   phoneVerified: boolean;
-  credentials: { name: string; issuer: string; expires: string | null }[];
+  headline: string;
+  about: string;
+  location: string;
+  anyLocation: boolean;
+  skills: { field: string; title: string; years: number }[];
+  kinds: S["WorkKind"][];
+  hours: "full" | "part" | "either";
+  /** Null when they can start now. */
+  availableFrom: string | null;
+  resumeOnFile: boolean;
+  credentials: { kind: S["CredentialKind"]; name: string; issuer: string; year: string; expires: string | null; verified: boolean }[];
+  /** One entry for each role at each company; turns in the same rotation count as stints. End is null while they are still on it. */
+  work: { title: string; employer: string; start: string; end: string | null; stints: number; reference: boolean; hired: boolean }[];
   placements: number;
   references: number;
+  daysWorked: number;
 };
 
 /** Where a member stands in a rotation group: "You are 3rd of 6". */

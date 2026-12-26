@@ -1,23 +1,42 @@
 "use client";
 
-import { Award, BadgeCheck, CircleAlert, CircleCheck, ExternalLink, FileText, Phone, QrCode as QrIcon, RefreshCw } from "lucide-react";
+import {
+  Award,
+  BadgeCheck,
+  Briefcase,
+  CalendarDays,
+  Check,
+  CircleAlert,
+  CircleCheck,
+  Clock,
+  Download,
+  ExternalLink,
+  FileText,
+  Link2,
+  MapPin,
+  Phone,
+  QrCode as QrIcon,
+  RefreshCw,
+} from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { CategoryIcon } from "@/components/jobs/CategoryIcon";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/dialog";
 import { FormMessage } from "@/components/ui/FormMessage";
 import { Skeleton } from "@/components/ui/Skeleton";
+import type { Category } from "@/data/jobs";
 import { cn } from "@/lib/format";
 import { remoteEnabled } from "@/lib/platform";
 import { SAMPLE_AGREEMENT } from "@/lib/platform/agreement";
 import { cardFromMember, cardUrl, isCardToken } from "@/lib/platform/card";
-import { shortDate } from "@/lib/platform/format";
+import { shortDate, TIER_LABELS } from "@/lib/platform/format";
 import { resetCard, useAgreement, useCard, useMyCard, type MemberCardView } from "@/lib/platform/remote";
 import { platform, usePlatform } from "@/lib/platform/store";
-import type { Agreement, Member, SignedAgreement } from "@/lib/platform/types";
+import { CREDENTIAL_KIND_LABELS, type Agreement, type Member, type SignedAgreement } from "@/lib/platform/types";
 import { AgreementText } from "./AgreementText";
-import { QrCode } from "./QrCode";
-import { Panel, PanelTitle } from "./ui";
+import { QrCode, saveQrCode } from "./QrCode";
+import { Chip, initialsOf, KindChip, Panel, PanelTitle } from "./ui";
 import { PHONE_CHECK } from "@/lib/platform/phoneCheck";
 
 /* ---------- the member's own panel ---------- */
@@ -72,9 +91,9 @@ function AgreementBody({ agreement }: { agreement: Agreement }) {
 }
 
 /**
- * The check marks and the QR card. The card opens a page anyone can see, so
- * it says only what handing over a membership card would: first name and
- * last initial, the checks, and certificates staff have checked.
+ * The check marks and the QR card. The card opens a page anyone with the code
+ * can see: the member's working profile, without a surname, contact details
+ * or anything they told us in private.
  */
 function MemberCardPanel({
   agreement,
@@ -93,6 +112,18 @@ function MemberCardPanel({
   const [confirmReset, setConfirmReset] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [copied, setCopied] = useState(false);
+  const code = useRef<HTMLDivElement>(null);
+
+  async function copyLink() {
+    try {
+      await navigator.clipboard.writeText(cardUrl(token!));
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setError("We could not copy the link. Open the card and copy its address instead.");
+    }
+  }
 
   async function reset() {
     setBusy(true);
@@ -123,15 +154,26 @@ function MemberCardPanel({
       <div className="mt-5 rounded-xl border border-line bg-surface/60 p-4">
         {token ? (
           <div className="flex flex-col items-center text-center">
-            <QrCode value={cardUrl(token)} label="QR code for your member card" className="w-44 rounded-lg" />
+            <div ref={code}>
+              <QrCode value={cardUrl(token)} label="QR code for your member card" className="w-48 rounded-lg" />
+            </div>
             <p className="mt-3 text-sm text-ink-soft">
-              Show this to a company or to Job Rotator staff. It confirms you are a verified member, without your phone number
-              or address.
+              Show this to a company. Scanning it opens your working profile: your skills and experience, about you, your
+              certificates, your work record and when you can start.
             </p>
+            <p className="mt-1.5 text-sm text-mute">Never your surname, phone, email, address or private details.</p>
             <div className="mt-3 flex flex-wrap justify-center gap-2">
               <Button size="sm" variant="outline" href={`/card/${token}`} target="_blank" rel="noopener">
                 <ExternalLink aria-hidden className="size-4" />
                 Open card
+              </Button>
+              <Button size="sm" variant="outline" onClick={copyLink}>
+                {copied ? <Check aria-hidden className="size-4" /> : <Link2 aria-hidden className="size-4" />}
+                <span aria-live="polite">{copied ? "Link copied" : "Copy link"}</span>
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => saveQrCode(code.current?.querySelector("svg"))}>
+                <Download aria-hidden className="size-4" />
+                Save QR code
               </Button>
               {!confirmReset && (
                 <Button size="sm" variant="ghost" onClick={() => setConfirmReset(true)}>
@@ -213,114 +255,303 @@ function RemoteCard({ token }: { token: string }) {
   const card = useCard(token);
   if (card.data) return <CardView card={card.data} />;
   if (card.error) return <CardMissing />;
-  return <Skeleton className="mx-auto h-[30rem] w-full max-w-md rounded-[1.25rem]" />;
+  return <Skeleton className="mx-auto h-[30rem] w-full max-w-4xl rounded-[1.25rem]" />;
 }
 
 function DemoCard({ token }: { token: string }) {
   const state = usePlatform();
-  if (!state) return <Skeleton className="mx-auto h-[30rem] w-full max-w-md rounded-[1.25rem]" />;
+  if (!state) return <Skeleton className="mx-auto h-[30rem] w-full max-w-4xl rounded-[1.25rem]" />;
   const member = platform.memberForCard(token);
   return member ? <CardView card={cardFromMember(member)} /> : <CardMissing />;
 }
 
 const STATUS: Record<MemberCardView["status"], string> = {
-  available: "Available for placements",
+  available: "Available for work",
   placed: "On a placement now",
   paused: "Not taking offers right now",
   hired: "Hired permanently",
 };
 
+const HOURS: Record<MemberCardView["hours"], string> = {
+  full: "Full-time",
+  part: "Part-time",
+  either: "Full-time or part-time",
+};
+
+/** "3 days", "5 weeks", "8 months". */
+function workedFor(days: number) {
+  if (days < 14) return `${days} ${days === 1 ? "day" : "days"}`;
+  if (days < 70) return `${Math.round(days / 7)} weeks`;
+  return `${Math.round(days / 30)} months`;
+}
+
+/** The working profile a scan opens: who they are, what they can do, what they have done and what we checked. */
 export function CardView({ card }: { card: MemberCardView }) {
   const verified = !!card.agreementSignedAt && (card.phoneVerified || !PHONE_CHECK);
-  const checkedAt = new Date().toLocaleString("en-CA", { dateStyle: "medium", timeStyle: "short" });
-  return (
-    <article className="mx-auto w-full max-w-md overflow-hidden rounded-[1.25rem] border border-line bg-paper shadow-pop">
-      <header className="on-ink relative bg-[linear-gradient(135deg,var(--color-ink)_0%,var(--color-ink-2)_55%,var(--color-ink-3)_100%)] px-6 pt-6 pb-8 text-paper">
-        <p className="flex items-center gap-2 text-sm text-white/75">
-          <QrIcon aria-hidden className="size-4" />
-          Job Rotator member card
-        </p>
-        <h1 className="mt-2 flex items-center gap-2 font-display text-[2rem] leading-none font-bold tracking-[-0.035em]">
-          {card.name}
-          {verified && <BadgeCheck aria-label="Verified member" className="size-7 shrink-0 text-[#8fe0b0]" />}
-        </h1>
-        <p className="mt-2 text-white/80">Member since {shortDate(card.memberSince, true)}</p>
-        <p className="mt-3 inline-flex rounded-full bg-white/10 px-3 py-1 text-sm ring-1 ring-white/20">{STATUS[card.status]}</p>
-      </header>
-      <div className="px-6 py-6">
-        <ul className="flex flex-col gap-3">
-          <CardCheck ok={!!card.agreementSignedAt}>
-            {card.agreementSignedAt
-              ? `Signed the member agreement (version ${card.agreementVersion}) on ${shortDate(card.agreementSignedAt, true)}`
-              : "Has not signed the current member agreement"}
-          </CardCheck>
-          {(card.phoneVerified || PHONE_CHECK) && (
-            <CardCheck ok={card.phoneVerified}>
-              {card.phoneVerified ? "Phone number confirmed, one account per person" : "Phone number not confirmed yet"}
-            </CardCheck>
-          )}
-        </ul>
+  const now = new Date();
+  const today = now.toLocaleDateString("en-CA");
+  const first = card.name.split(" ")[0];
+  const checked = card.credentials.filter((c) => c.verified).length;
+  const open = card.status === "available" || card.status === "placed";
+  const stats = [
+    { icon: Briefcase, label: "Placements", value: card.placements },
+    { icon: CalendarDays, label: "Time worked", value: card.daysWorked ? workedFor(card.daysWorked) : "New" },
+    { icon: Award, label: "References", value: card.references },
+    { icon: BadgeCheck, label: "Certificates", value: card.credentials.length },
+  ];
 
-        <h2 className="mt-6 text-xs font-semibold tracking-[0.06em] text-mute uppercase">Certificates checked by Job Rotator</h2>
-        {card.credentials.length === 0 ? (
-          <p className="mt-2 text-sm text-ink-soft">None checked yet.</p>
-        ) : (
-          <ul className="mt-2.5 flex flex-col gap-2">
-            {card.credentials.map((c) => {
-              const expired = c.expires !== null && c.expires < new Date().toLocaleDateString("en-CA");
-              return (
-                <li key={`${c.name}-${c.issuer}`} className="flex items-start gap-2.5">
-                  <BadgeCheck aria-hidden className={cn("mt-0.5 size-4 shrink-0", expired ? "text-mute" : "text-success")} />
-                  <span className="text-sm">
-                    <span className="block font-medium text-fg">{c.name}</span>
-                    <span className="block text-xs text-mute">
-                      {[c.issuer, c.expires && `${expired ? "Expired" : "Valid to"} ${shortDate(c.expires, true)}`].filter(Boolean).join(" · ")}
+  return (
+    <article className="mx-auto w-full max-w-4xl overflow-hidden rounded-[1.25rem] border border-line bg-paper shadow-pop">
+      <header className="on-ink bg-[linear-gradient(135deg,var(--color-ink)_0%,var(--color-ink-2)_55%,var(--color-ink-3)_100%)] text-paper">
+        <div className="px-6 pt-6 pb-7 sm:px-9 sm:pt-8">
+          <p className="flex items-center gap-2 text-sm text-white/75">
+            <QrIcon aria-hidden className="size-4" />
+            Job Rotator member card
+          </p>
+          <div className="mt-5 flex items-start gap-4 sm:gap-6">
+            <span
+              aria-hidden
+              className="grid size-16 shrink-0 place-items-center rounded-full bg-accent font-display text-2xl font-bold text-fg sm:size-20 sm:text-3xl"
+            >
+              {initialsOf(card.name)}
+            </span>
+            <div className="min-w-0">
+              <h1 className="flex items-center gap-2 font-display text-[2rem] leading-none font-bold tracking-[-0.035em] sm:text-[2.6rem]">
+                {card.name}
+                {verified && <BadgeCheck role="img" aria-label="Verified member" className="size-7 shrink-0 text-[#8fe0b0]" />}
+              </h1>
+              {card.headline && <p className="mt-2 text-lg leading-snug text-white/90">{card.headline}</p>}
+              <ul className="mt-3 flex flex-wrap gap-x-5 gap-y-1.5 text-sm text-white/80">
+                <li className="flex items-center gap-1.5">
+                  <MapPin aria-hidden className="size-4" />
+                  {card.location}
+                  {card.anyLocation && ", will travel"}
+                </li>
+                <li className="flex items-center gap-1.5">
+                  <CalendarDays aria-hidden className="size-4" />
+                  Member since {shortDate(card.memberSince, true)}
+                </li>
+              </ul>
+            </div>
+          </div>
+          <p className="mt-5 inline-flex items-center gap-2 rounded-full bg-white/10 px-3.5 py-1.5 text-sm font-medium ring-1 ring-white/20">
+            <span aria-hidden className={cn("size-2 rounded-full", card.status === "available" ? "bg-[#8fe0b0]" : "bg-white/50")} />
+            {STATUS[card.status]}
+          </p>
+        </div>
+        <dl className="grid grid-cols-2 border-t border-white/15 sm:grid-cols-4">
+          {stats.map(({ icon: Icon, label, value }, i) => (
+            <div
+              key={label}
+              className={cn("border-white/15 px-6 py-4 sm:px-7", i === 0 && "sm:pl-9", i % 2 === 1 && "border-l", i > 1 && "border-t sm:border-t-0", i === 2 && "sm:border-l")}
+            >
+              <dt className="flex items-center gap-1.5 text-xs text-white/75">
+                <Icon aria-hidden className="size-3.5" />
+                {label}
+              </dt>
+              <dd className="mt-1 font-display text-2xl font-bold tracking-[-0.03em] tabular-nums">{value}</dd>
+            </div>
+          ))}
+        </dl>
+      </header>
+
+      <div className="grid gap-x-10 gap-y-9 px-6 py-8 sm:px-9 lg:grid-cols-[minmax(0,1fr)_17rem]">
+        <div className="flex min-w-0 flex-col gap-9">
+          {card.about && (
+            <CardSection title={`About ${first}`}>
+              <p className="leading-relaxed whitespace-pre-line text-ink-soft">{card.about}</p>
+            </CardSection>
+          )}
+
+          <CardSection title={`What ${first} can do`}>
+            <ol className="flex flex-col gap-2">
+              {card.skills.map((s, i) => (
+                <li key={`${s.title}-${i}`} className="flex items-center gap-3 rounded-xl bg-surface px-4 py-3">
+                  <span className={cn("grid size-10 shrink-0 place-items-center rounded-xl", i === 0 ? "bg-ink text-paper" : "bg-paper text-ink")}>
+                    <CategoryIcon category={s.field as Category} className="size-4" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-medium text-fg">{s.title}</span>
+                    <span className="block text-sm text-mute">
+                      {s.field} · {TIER_LABELS[i] ?? "Skill"}
                     </span>
                   </span>
+                  <span className="shrink-0 text-right">
+                    <span className="block font-display text-xl leading-none font-bold tabular-nums">{s.years}</span>
+                    <span className="text-xs text-mute">{s.years === 1 ? "year" : "years"}</span>
+                  </span>
                 </li>
-              );
-            })}
-          </ul>
-        )}
+              ))}
+            </ol>
+          </CardSection>
 
-        <dl className="mt-6 grid grid-cols-2 gap-3">
-          <div className="rounded-xl bg-surface px-4 py-3">
-            <dt className="flex items-center gap-1.5 text-xs text-mute">
-              <Award aria-hidden className="size-3.5" />
-              Placements
-            </dt>
-            <dd className="mt-0.5 font-display text-2xl font-bold tabular-nums">{card.placements}</dd>
-          </div>
-          <div className="rounded-xl bg-surface px-4 py-3">
-            <dt className="text-xs text-mute">References</dt>
-            <dd className="mt-0.5 font-display text-2xl font-bold tabular-nums">{card.references}</dd>
-          </div>
-        </dl>
+          <CardSection title="Work through Job Rotator">
+            {card.work.length === 0 ? (
+              <p className="text-ink-soft">No placements yet. {first} is new to the rotation.</p>
+            ) : (
+              <ol className="relative flex flex-col gap-5 border-l-2 border-line pl-6">
+                {card.work.map((w) => (
+                  <li key={`${w.title}-${w.employer}`} className="relative">
+                    <span
+                      aria-hidden
+                      className={cn("absolute top-1.5 -left-[31px] size-3 rounded-full border-2 border-paper ring-2 ring-line", w.end ? "bg-line-strong" : "bg-ink")}
+                    />
+                    <p className="font-medium text-fg">{w.title}</p>
+                    <p className="text-sm text-ink-soft">
+                      {w.employer} ·{" "}
+                      {w.start === w.end ? shortDate(w.start, true) : `${shortDate(w.start, true)} to ${w.end ? shortDate(w.end, true) : "now"}`}
+                    </p>
+                    {(w.stints > 1 || w.reference || w.hired) && (
+                      <p className="mt-1.5 flex flex-wrap gap-1.5">
+                        {w.hired && <Chip tone="ink">Hired permanently</Chip>}
+                        {w.reference && <Chip tone="success">Reference given</Chip>}
+                        {w.stints > 1 && <Chip>{w.stints} stints</Chip>}
+                      </p>
+                    )}
+                  </li>
+                ))}
+              </ol>
+            )}
+          </CardSection>
 
-        <div className="mt-6 border-t border-line pt-4 text-xs text-mute">
-          <p className="font-medium text-ink-soft">Checked live with Job Rotator: {checkedAt}</p>
-          <p className="mt-1">
-            If the name does not match the person showing you this card, do not rely on it. Questions?{" "}
-            <Link href="/#contact" className="font-medium text-ink underline-offset-4 hover:underline">
-              Contact us
-            </Link>
-            .
-          </p>
+          <CardSection title="Education and certificates">
+            {card.credentials.length === 0 ? (
+              <p className="text-ink-soft">None added yet.</p>
+            ) : (
+              <ul className="grid gap-2 sm:grid-cols-2">
+                {card.credentials.map((c, i) => {
+                  const expired = c.expires !== null && c.expires < today;
+                  return (
+                    <li key={`${c.name}-${i}`} className="flex flex-col gap-2 rounded-xl border border-line px-4 py-3.5">
+                      <span>
+                        <span className="block font-medium text-fg">{c.name}</span>
+                        <span className="block text-sm text-mute">
+                          {[CREDENTIAL_KIND_LABELS[c.kind], [c.issuer, c.year].filter(Boolean).join(", ")].filter(Boolean).join(" · ")}
+                        </span>
+                        {c.expires && (
+                          <span className="block text-sm text-mute">
+                            {expired ? "Expired" : "Valid to"} {shortDate(c.expires, true)}
+                          </span>
+                        )}
+                      </span>
+                      <span className="mt-auto">
+                        {expired ? (
+                          <Chip tone="danger">Expired</Chip>
+                        ) : c.verified ? (
+                          <Chip tone="success">
+                            <CircleCheck aria-hidden className="size-3" />
+                            Checked by us
+                          </Chip>
+                        ) : (
+                          <Chip>Not checked yet</Chip>
+                        )}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </CardSection>
+        </div>
+
+        <div className="flex flex-col gap-7">
+          {open && (
+            <div className="rounded-[1rem] bg-accent-soft p-5">
+              <p className="font-display text-lg leading-snug font-bold tracking-[-0.02em]">Want {first} on your team?</p>
+              <p className="mt-1.5 text-sm text-ink-soft">
+                Post an opening that fits and it is offered in turn to the people in line for it, {first} among them.
+              </p>
+              <Button href="/register" size="sm" className="mt-4 w-full">
+                Post an opening
+              </Button>
+            </div>
+          )}
+
+          <CardSection title="Looking for">
+            <p className="flex flex-wrap gap-1.5">
+              {card.kinds.map((k) => (
+                <KindChip key={k} kind={k} />
+              ))}
+            </p>
+            <ul className="mt-3 flex flex-col gap-2 text-sm text-ink-soft">
+              <li className="flex items-center gap-2">
+                <Clock aria-hidden className="size-4 shrink-0 text-ink" />
+                {HOURS[card.hours]}
+              </li>
+              {open && (
+                <li className="flex items-center gap-2">
+                  <CalendarDays aria-hidden className="size-4 shrink-0 text-ink" />
+                  {card.availableFrom
+                    ? `Can start ${shortDate(card.availableFrom, true)}`
+                    : card.status === "placed"
+                      ? "Free between placements"
+                      : "Can start now"}
+                </li>
+              )}
+              <li className="flex items-center gap-2">
+                <MapPin aria-hidden className="size-4 shrink-0 text-ink" />
+                {card.anyLocation ? `${card.location} or anywhere in Ontario` : card.location}
+              </li>
+            </ul>
+          </CardSection>
+
+          <CardSection title="What we have checked">
+            <ul className="flex flex-col gap-3">
+              <CardCheck ok={!!card.agreementSignedAt}>
+                {card.agreementSignedAt
+                  ? `Signed the member agreement (version ${card.agreementVersion}) on ${shortDate(card.agreementSignedAt, true)}`
+                  : "Has not signed the current member agreement"}
+              </CardCheck>
+              {(card.phoneVerified || PHONE_CHECK) && (
+                <CardCheck ok={card.phoneVerified}>
+                  {card.phoneVerified ? "Phone number confirmed, one account per person" : "Phone number not confirmed yet"}
+                </CardCheck>
+              )}
+              {checked > 0 && (
+                <CardCheck ok>
+                  {checked} {checked === 1 ? "certificate" : "certificates"} seen and checked by our team
+                </CardCheck>
+              )}
+              {card.resumeOnFile && <CardCheck ok>Resume on file, open to companies {first} is in line for</CardCheck>}
+            </ul>
+          </CardSection>
+
+          <div className="border-t border-line pt-4 text-xs text-mute">
+            <p className="font-medium text-ink-soft">
+              Read live from Job Rotator: {now.toLocaleString("en-CA", { dateStyle: "medium", timeStyle: "short" })}
+            </p>
+            <p className="mt-1">
+              If the name does not match the person showing you this card, do not rely on it. Questions?{" "}
+              <Link href="/#contact" className="font-medium text-ink underline-offset-4 hover:underline">
+                Contact us
+              </Link>
+              .
+            </p>
+          </div>
         </div>
       </div>
     </article>
   );
 }
 
+function CardSection({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <section>
+      <h2 className="mb-3 font-display text-lg font-bold tracking-[-0.02em]">{title}</h2>
+      {children}
+    </section>
+  );
+}
+
 function CardCheck({ ok, children }: { ok: boolean; children: React.ReactNode }) {
   return (
-    <li className="flex items-start gap-3">
+    <li className="flex items-start gap-2.5">
       {ok ? (
-        <CircleCheck aria-hidden className="mt-0.5 size-5 shrink-0 text-success" />
+        <CircleCheck aria-hidden className="mt-0.5 size-4 shrink-0 text-success" />
       ) : (
-        <CircleAlert aria-hidden className="mt-0.5 size-5 shrink-0 text-danger" />
+        <CircleAlert aria-hidden className="mt-0.5 size-4 shrink-0 text-danger" />
       )}
-      <span className={cn("text-[0.9375rem]", ok ? "text-fg" : "text-danger")}>{children}</span>
+      <span className={cn("text-sm", ok ? "text-ink-soft" : "text-danger")}>{children}</span>
     </li>
   );
 }

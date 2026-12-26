@@ -22,7 +22,7 @@ export default function MemberCardPage({ params }: PageProps<"/card/[token]">) {
   return (
     <section className="bg-surface/60 py-12 sm:py-16">
       <Container>
-        <Suspense fallback={<Skeleton className="mx-auto h-[30rem] w-full max-w-md rounded-[1.25rem]" />}>
+        <Suspense fallback={<Skeleton className="mx-auto h-[30rem] w-full max-w-4xl rounded-[1.25rem]" />}>
           {params.then(({ token }) => (
             <CardPage token={token} />
           ))}

@@ -1,11 +1,13 @@
 using System.Buffers.Text;
 using System.Security.Cryptography;
+using System.Text.RegularExpressions;
 using JobRotator.Api.Auth;
 using JobRotator.Api.Data;
 using JobRotator.Api.Data.Entities;
 using JobRotator.Api.Domain;
 using JobRotator.Api.Engine;
 using JobRotator.Api.Http;
+using JobRotator.Api.Rotation;
 using JobRotator.Api.Services;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -16,7 +18,7 @@ namespace JobRotator.Api.Endpoints;
 /// What makes a member trusted: the agreement they sign after joining, the phone number Clerk confirms by text
 /// (one per person), and the QR card an employer or staff member can scan to check both.
 /// </summary>
-public static class TrustEndpoints
+public static partial class TrustEndpoints
 {
     public const string PhoneIndex = "ix_members_phone_e164";
     private const int UserAgentMax = 300;
@@ -160,29 +162,75 @@ public static class TrustEndpoints
     }
 
     /// <summary>
-    /// What the QR code opens. Shown to whoever holds the link, so it carries only what a member would show by handing
-    /// over the card: first name and last initial, the agreement and phone checks, and certificates staff have verified.
-    /// Never contact details, location, groups or private details.
+    /// What the QR code opens. Anyone holding the link sees it, so it is the member's working profile and nothing that
+    /// reaches them or that they told us in private: no surname, phone, email, groups, plan or referrer.
     /// </summary>
-    private static async Task<IResult> CardAsync(string token, AppDbContext db, CancellationToken ct)
+    private static async Task<IResult> CardAsync(string token, AppDbContext db, TimeProvider time, CancellationToken ct)
     {
         if (token.Length != 22 || !token.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_')) throw ApiException.NotFound();
         var row = await db.Members.AsNoTracking().Where(m => m.CardToken == token)
-            .Include(m => m.Credentials).Include(m => m.Placements).AsSplitQuery()
+            .Include(m => m.Skills).Include(m => m.Credentials).Include(m => m.Placements).AsSplitQuery()
             .FirstOrDefaultAsync(ct) ?? throw ApiException.NotFound();
-
-        var card = new MemberCard(
-            ShortName(row.Name),
-            row.Joined,
-            row.Status,
-            row.AgreementSignedAt,
-            row.AgreementVersion,
-            row.PhoneVerifiedAt is not null,
-            [.. row.Credentials.Where(c => c.Verified).OrderBy(c => c.Name).Select(c => new CardCredential(c.Name, c.Issuer, c.Expires))],
-            row.Placements.Count,
-            row.Placements.Count(p => p.Reference));
-        return Envelope.Ok(new { card });
+        return Envelope.Ok(new { card = Card(row, BusinessClock.Today(time.GetUtcNow())) });
     }
+
+    internal static MemberCard Card(MemberEntity row, DateOnly today)
+    {
+        var member = Mapping.ToDomain(row);
+        // Work booked for later is not a record yet, and where someone will be is theirs to tell.
+        var worked = member.Placements.Where(p => p.Start <= today).ToList();
+        return new MemberCard(
+            ShortName(member.Name),
+            member.Joined,
+            member.Status,
+            member.Agreement?.SignedAt,
+            member.Agreement?.Version,
+            member.PhoneVerifiedAt is not null,
+            HideContacts(member.Headline),
+            HideContacts(member.About),
+            member.Location,
+            member.AnyLocation,
+            member.Skills,
+            member.Kinds,
+            member.Hours,
+            member.AvailableFrom > today ? member.AvailableFrom : null,
+            member.Resume is not null,
+            [.. member.Credentials.OrderByDescending(c => c.Verified).ThenBy(c => c.Name)
+                .Select(c => new CardCredential(c.Kind, c.Name, c.Issuer, c.Year, c.Expires, c.Verified))],
+            [.. worked.GroupBy(p => (p.Title, p.Employer))
+                .Select(g => new CardWork(
+                    g.Key.Title, g.Key.Employer, g.Min(p => p.Start),
+                    g.Any(p => p.End is null || p.End >= today) ? null : g.Max(p => p.End),
+                    g.Count(), g.Any(p => p.Reference), g.Any(p => p.Hired)))
+                .OrderByDescending(w => w.End ?? DateOnly.MaxValue).ThenByDescending(w => w.Start)],
+            worked.Count,
+            worked.Count(p => p.Reference),
+            DaysWorked(worked, today));
+    }
+
+    private static int DaysWorked(IEnumerable<Placement> worked, DateOnly today)
+    {
+        var (days, counted) = (0, DateOnly.MinValue);
+        foreach (var p in worked.OrderBy(p => p.Start))
+        {
+            var from = p.Start > counted ? p.Start : counted.AddDays(1);
+            var to = p.End is { } end && end < today ? end : today;
+            if (to < from) continue;
+            days += to.DayNumber - from.DayNumber + 1;
+            counted = to;
+        }
+        return days;
+    }
+
+    /// <summary>Takes out an email address or phone number someone typed into their own words.</summary>
+    internal static string HideContacts(string text) =>
+        PhoneLike().Replace(EmailLike().Replace(text, "[hidden]"), m => m.Value.Count(char.IsAsciiDigit) >= 10 ? "[hidden]" : m.Value);
+
+    [GeneratedRegex(@"[^\s@<>()]+@[^\s@<>()]+\.[A-Za-z]{2,}")]
+    private static partial Regex EmailLike();
+
+    [GeneratedRegex(@"\+?\(?\d[\d\s().-]{8,}\d")]
+    private static partial Regex PhoneLike();
 
     private static async Task<IResult> PublishAsync(
         PublishAgreementInput input, CurrentUser user, AppDbContext db, RotationEngine engine, OfferNotifier notifier,

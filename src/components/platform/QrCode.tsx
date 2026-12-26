@@ -24,3 +24,24 @@ export function QrCode({ value, label, className }: { value: string; label: stri
 }
 
 const QUIET = 2;
+
+/** Downloads a drawn code as a PNG big enough to print on a resume or a badge. */
+export function saveQrCode(svg: SVGSVGElement | null | undefined) {
+  if (!svg) return;
+  const side = 1024;
+  const copy = svg.cloneNode(true) as SVGSVGElement;
+  copy.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+  copy.setAttribute("width", String(side));
+  copy.setAttribute("height", String(side));
+  const image = new Image();
+  image.onload = () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = side;
+    canvas.getContext("2d")!.drawImage(image, 0, 0, side, side);
+    const link = document.createElement("a");
+    link.download = "job-rotator-card.png";
+    link.href = canvas.toDataURL("image/png");
+    link.click();
+  };
+  image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(new XMLSerializer().serializeToString(copy))}`;
+}

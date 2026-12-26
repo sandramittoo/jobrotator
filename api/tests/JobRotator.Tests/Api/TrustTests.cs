@@ -4,6 +4,7 @@ using System.Text.Json;
 using JobRotator.Api.Data;
 using JobRotator.Api.Data.Entities;
 using JobRotator.Api.Domain;
+using JobRotator.Api.Rotation;
 using JobRotator.Api.Services;
 using JobRotator.Tests.Infrastructure;
 using Microsoft.AspNetCore.Hosting;
@@ -244,10 +245,31 @@ public class TrustTests(ApiFactory factory, PostgresFixture postgres) : IClassFi
     }
 
     [Fact]
-    public async Task The_card_shows_the_checks_and_nothing_private()
+    public async Task The_card_shows_the_working_profile_and_nothing_private()
     {
-        await JoinAsync("user_ada", "416-555-0100", confirmed: true, name: "Ada Lovelace");
+        var id = (await JoinAsync("user_ada", "416-555-0100", confirmed: true, name: "Ada Lovelace")).GetProperty("id").GetGuid();
         await As("user_ada").SignAgreementAsync("Ada Lovelace", Ct);
+        var today = BusinessClock.Today(DateTimeOffset.UtcNow);
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var row = await db.Members.SingleAsync(m => m.Id == id, Ct);
+            row.About = "Calm on a rush from 2019 - 2024. Call 416 555 0100 or ada@home.test.";
+            row.Groups = [Group.FairChance];
+            row.ReferredBy = "Grace Hopper";
+            row.AvailableFrom = today.AddDays(9);
+            PlacementEntity Work(string title, int from, int? to, bool reference = false) => new()
+            {
+                Id = Guid.NewGuid(), MemberId = id, Title = title, EmployerName = "Lumen Kitchens",
+                Start = today.AddDays(from), End = to is { } t ? today.AddDays(t) : null, Reference = reference,
+            };
+            // Two turns of one rotation, a job on now that overlaps nothing, and one still to come.
+            db.Placements.AddRange(Work("Prep cook", -40, -31), Work("Prep cook", -20, -11, reference: true), Work("Line cook", -1, 5), Work("Secret supper", 30, 31));
+            db.Credentials.AddRange(
+                new CredentialEntity { Id = Guid.NewGuid(), MemberId = id, Kind = CredentialKind.Certificate, Name = "Smart Serve", Issuer = "Smart Serve Ontario", Year = "2024", Verified = false },
+                new CredentialEntity { Id = Guid.NewGuid(), MemberId = id, Kind = CredentialKind.Certificate, Name = "Working at Heights", Issuer = "IHSA", Year = "2023", Verified = true });
+            await db.SaveChangesAsync(Ct);
+        }
         var token = (await Body(await As("user_ada").GetAsync("/v1/me/member/card", Ct))).GetProperty("token").GetString()!;
         Assert.Equal(22, token.Length);
 
@@ -255,12 +277,29 @@ public class TrustTests(ApiFactory factory, PostgresFixture postgres) : IClassFi
 
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
         var text = await res.Content.ReadAsStringAsync(Ct);
-        foreach (var s in new[] { "Lovelace", "user_ada@example.test", "555-0100", "+1416", "Toronto", "plan", "groups" })
+        foreach (var s in new[] { "Lovelace", "user_ada@example.test", "ada@home.test", "555-0100", "555 0100", "+1416", "plan", "groups", "fair", "Hopper", "Secret supper" })
             Assert.DoesNotContain(s, text);
         var card = JsonDocument.Parse(text).RootElement.GetProperty("card");
         Assert.Equal("Ada L.", card.GetProperty("name").GetString());
         Assert.True(card.GetProperty("phoneVerified").GetBoolean());
         Assert.Equal(1, card.GetProperty("agreementVersion").GetInt32());
+        Assert.Equal("Line cook", card.GetProperty("headline").GetString());
+        Assert.Equal("Calm on a rush from 2019 - 2024. Call [hidden] or [hidden].", card.GetProperty("about").GetString());
+        Assert.Equal("Toronto", card.GetProperty("location").GetString());
+        Assert.Equal(5, card.GetProperty("skills")[0].GetProperty("years").GetInt32());
+        Assert.Equal(today.AddDays(9).ToString("yyyy-MM-dd"), card.GetProperty("availableFrom").GetString());
+        Assert.False(card.GetProperty("resumeOnFile").GetBoolean());
+        Assert.Equal(["Working at Heights", "Smart Serve"], card.GetProperty("credentials").EnumerateArray().Select(c => c.GetProperty("name").GetString()!));
+        Assert.Equal([true, false], card.GetProperty("credentials").EnumerateArray().Select(c => c.GetProperty("verified").GetBoolean()));
+
+        var work = card.GetProperty("work");
+        Assert.Equal(["Line cook", "Prep cook"], work.EnumerateArray().Select(w => w.GetProperty("title").GetString()!));
+        Assert.Equal(JsonValueKind.Null, work[0].GetProperty("end").ValueKind);
+        Assert.Equal(2, work[1].GetProperty("stints").GetInt32());
+        Assert.True(work[1].GetProperty("reference").GetBoolean());
+        Assert.Equal(3, card.GetProperty("placements").GetInt32());
+        Assert.Equal(1, card.GetProperty("references").GetInt32());
+        Assert.Equal(22, card.GetProperty("daysWorked").GetInt32());
 
         // The same code every time until the member asks for a new one.
         Assert.Equal(token, (await Body(await As("user_ada").GetAsync("/v1/me/member/card", Ct))).GetProperty("token").GetString());

@@ -83,10 +83,13 @@ export default function PrivacyPage() {
                 Proof of your qualifications is seen only by the Job Rotator team members who check it.
               </p>
               <p>
-                <strong>Your member card</strong> (the QR code on your profile) shows whoever you give it to your first
-                name and last initial, when you joined, that you signed the agreement{PHONE_CHECK ? " and confirmed your phone" : ""}, the
-                certificates we have checked, and how many placements and references you have. It never shows your
-                phone number, email or address. You can replace the code at any time, and the old one stops working.
+                <strong>Your member card</strong> (the QR code on your profile) shows whoever you give it to your
+                working profile: your first name and last initial, city, headline and what you wrote about yourself, your
+                skills and experience, the work you are looking for and when you can start, your education and
+                certificates, the placements you have had through us and their references, when you joined, and that you
+                signed the agreement{PHONE_CHECK ? " and confirmed your phone" : ""}. It never shows your surname, phone number, email,
+                address, resume or optional private details. You can replace the code at any time, and the old one stops
+                working.
               </p>
             </>
           ),
