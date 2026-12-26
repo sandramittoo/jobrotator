@@ -35,6 +35,7 @@ import {
   proofUrl,
   publishAgreement,
   revokeAdmin,
+  setMemberStatusAsAdmin,
   setOpeningStatusAsAdmin,
   useAdminBuyouts,
   useAdminPayments,
@@ -567,8 +568,11 @@ function MembersTable({
   members,
   onVerify,
   onViewProof,
+  onSetStatus,
 }: {
   members: MemberRow[];
+  /** API only: pause someone, or put them back in line. A company hiring them for good takes them out until this. */
+  onSetStatus?: (memberId: string, status: "available" | "paused") => Promise<unknown>;
   onVerify: (memberId: string, credentialId: string, verified: boolean) => void | Promise<unknown>;
   /** API only: open the stored proof file. */
   onViewProof?: (credentialId: string) => Promise<void>;
@@ -740,6 +744,20 @@ function MembersTable({
                   <Chip tone={m.status === "available" || m.status === "hired" ? "success" : m.status === "placed" ? "ink" : "outline"}>
                     {{ available: "Available", placed: "Placed", paused: "Paused", hired: "Hired permanently" }[m.status]}
                   </Chip>
+                  {/* A placement ends from the line or by the member, so there is nothing to press for "placed". */}
+                  {onSetStatus && m.status !== "placed" && (
+                    <button
+                      type="button"
+                      aria-label={`${m.status === "available" ? "Pause" : "Put back in line"}: ${m.name}`}
+                      onClick={() => {
+                        if (m.status === "available" && !window.confirm(`Pause ${m.name}? Any offer they have now passes to the next person.`)) return;
+                        void run(() => onSetStatus(m.id, m.status === "available" ? "paused" : "available"));
+                      }}
+                      className="mt-2 block text-xs font-medium text-ink underline-offset-4 hover:underline"
+                    >
+                      {m.status === "available" ? "Pause" : "Put back in line"}
+                    </button>
+                  )}
                 </td>
                 <td className="px-5 py-3.5 text-ink-soft tabular-nums">{m.placements.length}</td>
                 <td className="px-5 py-3.5 text-sm text-mute">
@@ -976,7 +994,7 @@ function RemoteAdminDashboard() {
           ),
         }))}
         membersTable={
-          <MembersTable members={all} onVerify={(_m, c, verified) => verifyCredential(c, verified)} onViewProof={viewProof} />
+          <MembersTable members={all} onVerify={(_m, c, verified) => verifyCredential(c, verified)} onViewProof={viewProof} onSetStatus={(id, status) => setMemberStatusAsAdmin(id, status)} />
         }
         buyouts={
           <BuyoutsTable

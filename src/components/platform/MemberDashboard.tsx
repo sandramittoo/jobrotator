@@ -813,6 +813,11 @@ function AvailabilitySwitch({
               {status === "hired" ? "I am looking again" : "I am available again"}
             </button>
           )}
+          {status === "hired" && !onReturn && (
+            <Link href="/#contact" className="ml-1 underline underline-offset-4 hover:text-white">
+              Looking again? Tell us
+            </Link>
+          )}
         </span>
         {error && (
           <div className="mt-3 max-w-md">
