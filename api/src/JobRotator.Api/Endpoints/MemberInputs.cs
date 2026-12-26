@@ -44,8 +44,11 @@ public record MemberPatchInput(
 
 public record MemberStatusInput(MemberStatus Status);
 
-/// <summary>One line the member is in. <paramref name="Turn"/> is set when they are in the role's rotation group.</summary>
-public record MemberLine(Guid OpeningId, string Title, string Employer, int Place, QueueState State, MemberTurn? Turn = null);
+/// <summary>
+/// One line the member is in. <paramref name="Turn"/> is set when they are in the role's rotation group. While
+/// <paramref name="InReview"/>, the company has not accepted them into the group yet, and Place is 0.
+/// </summary>
+public record MemberLine(Guid OpeningId, string Title, string Employer, int Place, QueueState State, MemberTurn? Turn = null, bool InReview = false);
 
 internal static partial class MemberRules
 {

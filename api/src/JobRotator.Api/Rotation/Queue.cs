@@ -2,7 +2,8 @@ using JobRotator.Api.Domain;
 
 namespace JobRotator.Api.Rotation;
 
-public record QueueCounts(int Waiting, int Offered, int Accepted, int Passed);
+/// <summary>ToReview counts the people waiting in a rotation role's line whom the company has not accepted or turned down yet.</summary>
+public record QueueCounts(int Waiting, int Offered, int Accepted, int Passed, int ToReview = 0);
 
 /// <summary>
 /// The rotation: who is offered an opening, in what order, and what happens when someone says no.
@@ -19,6 +20,10 @@ public record QueueCounts(int Waiting, int Offered, int Accepted, int Passed);
 ///   2. The earlier application to this role (people matched without applying count from when they started waiting).
 ///   3. Whoever joined first (then Id).
 /// The membership plan never changes anyone's place.
+///
+/// On a rotation role the company chooses who joins its group (<see cref="Decide"/>): only people it has accepted are
+/// offered stints, and among them the order above still decides whose turn is next. Nobody is offered a rotation role
+/// before that. One-off lines have no such step, as cover has to move quickly.
 ///
 /// A rotation role books one stint at a time, the one under way and the next ahead (<see cref="BookAhead"/>), each
 /// starting the day after the last booked one ends. When a stint ends a new round starts: the person who worked it
@@ -86,7 +91,7 @@ public static class Queue
         var (from, to) = WorkDates(opening, now);
 
         var waiting = members
-            .Where(m => !settledIds.Contains(m.Id) && Eligibility.IsEligible(m, opening) && !Booked(m, from, to))
+            .Where(m => !settledIds.Contains(m.Id) && !TurnedDown(opening, m.Id) && Eligibility.IsEligible(m, opening) && !Booked(m, from, to))
             .Order(Compare(opening))
             .Select(m => new QueueEntry(
                 m.Id,
@@ -133,14 +138,14 @@ public static class Queue
     /// <summary>How many stints a rotation role books at once: the one under way and the next.</summary>
     public const int BookAhead = 2;
 
-    /// <summary>Offers the next stint to the first person waiting, one offer at a time, while fewer than <see cref="BookAhead"/> are booked.</summary>
+    /// <summary>Offers the next stint to the first accepted person waiting, one offer at a time, while fewer than <see cref="BookAhead"/> are booked.</summary>
     private static Opening AdvanceTurns(Opening opening, DateTimeOffset now)
     {
         var queue = opening.Queue.ToList();
         var today = BusinessClock.Today(now);
         var booked = queue.Count(e => e.State == QueueState.Accepted && e.StintEnd >= today);
         var next = NextStintStart(opening, now);
-        var i = queue.FindIndex(e => e.State == QueueState.Waiting);
+        var i = queue.FindIndex(e => e.State == QueueState.Waiting && Approved(opening, e.MemberId));
         if (i < 0 || booked >= BookAhead || queue.Any(e => e.State == QueueState.Offered) || opening.End < next) return opening;
         queue[i] = queue[i] with { State = QueueState.Offered, OfferedAt = now, RespondBy = now.AddHours(OfferWindowHours(opening, now)) };
         return opening with { Queue = queue };
@@ -196,7 +201,8 @@ public static class Queue
 
     /// <summary>
     /// Starts a new round of a rotation role once a stint has ended: the person who worked it goes back to the line
-    /// (when they are free again), and so does everyone who said no, let the offer run out or was passed over.
+    /// (when they are free again), and so does everyone who said no, let the offer run out or was passed over. Someone the
+    /// company turned down stays marked as passed over, so it can still change its mind.
     /// </summary>
     public static Opening EndStints(Opening opening, DateTimeOffset now)
     {
@@ -205,37 +211,77 @@ public static class Queue
         if (!opening.Queue.Any(e => e is { State: QueueState.Accepted, StintEnd: { } end } && end < today)) return opening;
         return opening with
         {
-            Queue = [.. opening.Queue.Where(e => e.State is QueueState.Waiting or QueueState.Offered || (e.State == QueueState.Accepted && e.StintEnd >= today))],
+            Queue = [.. opening.Queue.Where(e => e.State is QueueState.Waiting or QueueState.Offered
+                || (e.State == QueueState.Accepted && e.StintEnd >= today)
+                || (e.State == QueueState.Skipped && TurnedDown(opening, e.MemberId)))],
         };
     }
 
     /// <summary>
     /// The rotation group, in turn order: people booked for a stint (soonest first), then whoever holds the offer, then
-    /// the line, up to the group size. Empty for a one-off line or a role that is not open.
+    /// the accepted people in line, up to the group size. Empty for a one-off line or a role that is not open.
     /// </summary>
     public static IReadOnlyList<QueueEntry> Group(Opening opening, DateTimeOffset now)
     {
         if (opening.Rotation is not { } plan || opening.Status != OpeningStatus.Open) return [];
         var today = BusinessClock.Today(now);
         var booked = opening.Queue.Where(e => e.State == QueueState.Accepted && e.StintEnd >= today).OrderBy(e => e.StintStart);
-        var live = opening.Queue.Where(e => e.State == QueueState.Offered).Concat(opening.Queue.Where(e => e.State == QueueState.Waiting));
+        var live = opening.Queue.Where(e => e.State == QueueState.Offered).Concat(opening.Queue.Where(e => e.State == QueueState.Waiting && Approved(opening, e.MemberId)));
         return [.. booked.Concat(live).Take(plan.GroupSize)];
     }
 
     /// <summary>
-    /// The company passes on the next person: whoever holds the offer, or else the first in line. They are not offered
+    /// The company passes on the next person: whoever holds the offer, or else the first in line (accepted, on a rotation role). They are not offered
     /// this role again this round, and the line moves on. Skipped is null when nobody is next.
     /// </summary>
     public static (Opening Opening, Guid? Skipped) Skip(Opening opening, DateTimeOffset now)
     {
         if (opening.Status != OpeningStatus.Open) return (opening, null);
-        var next = opening.Queue.FirstOrDefault(e => e.State == QueueState.Offered) ?? opening.Queue.FirstOrDefault(e => e.State == QueueState.Waiting);
+        var next = opening.Queue.FirstOrDefault(e => e.State == QueueState.Offered)
+            ?? opening.Queue.FirstOrDefault(e => e.State == QueueState.Waiting && Approved(opening, e.MemberId));
         if (next is null) return (opening, null);
         var queue = opening.Queue
             .Select(e => e.MemberId == next.MemberId ? e with { State = QueueState.Skipped, RespondedAt = now } : e)
             .ToList();
         return (Advance(opening with { Queue = queue }, now), next.MemberId);
     }
+
+    /// <summary>Whether this person can be offered the role: always on a one-off line, and once the company accepts them on a rotation role.</summary>
+    public static bool Approved(Opening opening, Guid memberId) =>
+        opening.Rotation is null || opening.Decisions.Any(d => d.MemberId == memberId && d.Accepted);
+
+    /// <summary>Whether the company has said this person is not for its rotation group.</summary>
+    public static bool TurnedDown(Opening opening, Guid memberId) =>
+        opening.Rotation is not null && opening.Decisions.Any(d => d.MemberId == memberId && !d.Accepted);
+
+    /// <summary>
+    /// The company accepts someone into a rotation role's group, or turns them down. Accepting puts them (back) in the
+    /// line, in the usual order; turning them down takes them out of it for good, and any offer they hold with it.
+    /// Someone with a stint booked keeps it: the caller refuses that before getting here.
+    /// </summary>
+    public static Opening Decide(Opening opening, Guid memberId, bool accept, DateTimeOffset now)
+    {
+        var queue = opening.Queue.Select(e => e.MemberId != memberId || e.State == QueueState.Accepted ? e
+            : accept
+                ? e.State == QueueState.Skipped ? e with { State = QueueState.Waiting, OfferedAt = null, RespondBy = null, RespondedAt = null } : e
+                : e with { State = QueueState.Skipped, RespondedAt = now }).ToList();
+        return Advance(opening with
+        {
+            Queue = queue,
+            Decisions = [.. opening.Decisions.Where(d => d.MemberId != memberId), new Decision(memberId, accept, now)],
+        }, now);
+    }
+
+    /// <summary>
+    /// Whether the company may see this person's first name (and resume): it is choosing a rotation group, they applied
+    /// to the role themselves, or it has been offered to them. Everyone else on a one-off line is "Candidate 3".
+    /// </summary>
+    public static bool NameShown(Opening opening, QueueEntry entry) =>
+        opening.Rotation is not null || entry.OfferedAt is not null || opening.Applicants.Any(a => a.MemberId == entry.MemberId);
+
+    /// <summary>Whether the company may open this person's resume: as their name, and after the role is filled or closed only for people who took it.</summary>
+    public static bool ResumeShown(Opening opening, QueueEntry entry) =>
+        NameShown(opening, entry) && (opening.Status is OpeningStatus.Open or OpeningStatus.Paused || entry.State == QueueState.Accepted);
 
     public static Opening Respond(Opening opening, Guid memberId, bool accept, DateTimeOffset now)
     {
@@ -259,14 +305,21 @@ public static class Queue
     public static Opening WithdrawOffers(Opening opening, Guid memberId, DateTimeOffset now) =>
         Respond(opening, memberId, accept: false, now);
 
-    /// <summary>Where a member stands for an opening: 1 means they are next, or holding the offer.</summary>
+    /// <summary>
+    /// Where a member stands for an opening: 1 means they are next, or holding the offer. Null when they are not in line,
+    /// or the company has not accepted them into the rotation group yet (<see cref="InReview"/>).
+    /// </summary>
     public static int? PlaceInLine(Opening opening, Guid memberId)
     {
         if (opening.Status != OpeningStatus.Open) return null;
-        var live = opening.Queue.Where(e => e.State is QueueState.Waiting or QueueState.Offered).ToList();
+        var live = opening.Queue.Where(e => e.State == QueueState.Offered || (e.State == QueueState.Waiting && Approved(opening, e.MemberId))).ToList();
         var i = live.FindIndex(e => e.MemberId == memberId);
         return i == -1 ? null : i + 1;
     }
+
+    /// <summary>Waiting in a rotation role's line for the company to accept them or turn them down.</summary>
+    public static bool InReview(Opening opening, QueueEntry entry) =>
+        entry.State == QueueState.Waiting && !Approved(opening, entry.MemberId);
 
     public static QueueCounts Counts(Opening opening)
     {
@@ -275,6 +328,7 @@ public static class Queue
             Count(QueueState.Waiting),
             Count(QueueState.Offered),
             Count(QueueState.Accepted),
-            Count(QueueState.Declined) + Count(QueueState.Expired) + Count(QueueState.Skipped));
+            Count(QueueState.Declined) + Count(QueueState.Expired) + Count(QueueState.Skipped),
+            opening.Queue.Count(e => InReview(opening, e)));
     }
 }

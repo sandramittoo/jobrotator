@@ -17,7 +17,7 @@ public class RotationGroupTests
         return with?.Invoke(member) ?? member;
     }
 
-    /// <summary>A rotation role of 2-week stints for a group of 5, starting in a week and running for a year.</summary>
+    /// <summary>A rotation role of 2-week stints for a group of 5, starting in a week and running for a year. The company has accepted people 1 to 20.</summary>
     private static Opening Rotation(Func<Opening, Opening>? with = null)
     {
         var opening = Fixtures.Opening(o => o with
@@ -26,6 +26,7 @@ public class RotationGroupTests
             CoverReason = null,
             End = Today.AddDays(365),
             Rotation = new RotationPlan(5, 2),
+            Decisions = [.. Enumerable.Range(1, 20).Select(n => new Decision(Fixtures.Id(n), Accepted: true, Now))],
         });
         return with?.Invoke(opening) ?? opening;
     }
@@ -251,6 +252,81 @@ public class RotationGroupTests
         Assert.NotEqual(next, after.Queue.Single(e => e.State == QueueState.Offered).MemberId);
         Assert.Equal(1, Queue.Counts(after).Passed);
         Assert.Null(Queue.Skip(opening with { Queue = [] }, Now).Skipped);
+    }
+
+    private static Opening Undecided() => Rotation(o => o with { Decisions = [] });
+
+    [Fact]
+    public void Nobody_is_offered_a_rotation_role_until_the_company_accepts_them()
+    {
+        var people = Enumerable.Range(1, 3).Select(n => Temp(n)).ToList();
+        var opening = Run(Undecided(), people, Now);
+
+        Assert.All(opening.Queue, e => Assert.Equal(QueueState.Waiting, e.State));
+        Assert.Equal(new QueueCounts(3, 0, 0, 0, ToReview: 3), Queue.Counts(opening));
+        Assert.Empty(Queue.Group(opening, Now));
+        Assert.Null(Queue.PlaceInLine(opening, people[0].Id));
+        Assert.Null(Queue.Skip(opening, Now).Skipped);
+
+        // The second and third are accepted: the third has waited less, so the offer goes to the second.
+        opening = Queue.Decide(opening with { Status = OpeningStatus.Paused }, people[2].Id, accept: true, Now) with { Status = OpeningStatus.Open };
+        opening = Queue.Decide(opening, people[1].Id, accept: true, Now);
+        Assert.Equal(people[1].Id, opening.Queue.Single(e => e.State == QueueState.Offered).MemberId);
+        Assert.Equal([people[1].Id, people[2].Id], Queue.Group(opening, Now).Select(e => e.MemberId));
+        Assert.Equal(2, Queue.PlaceInLine(opening, people[2].Id));
+        Assert.Equal(1, Queue.Counts(opening).ToReview);
+    }
+
+    [Fact]
+    public void Turning_someone_down_takes_their_offer_and_keeps_them_out_of_later_rounds()
+    {
+        var people = Enumerable.Range(1, 3).Select(n => Temp(n)).ToList();
+        var opening = Run(Rotation(), people, Now);
+        Assert.Equal(people[0].Id, opening.Queue.Single(e => e.State == QueueState.Offered).MemberId);
+
+        opening = Queue.Decide(opening, people[0].Id, accept: false, Now);
+        Assert.Equal(QueueState.Skipped, opening.Queue.Single(e => e.MemberId == people[0].Id).State);
+        Assert.Equal(people[1].Id, opening.Queue.Single(e => e.State == QueueState.Offered).MemberId);
+
+        // A stint is worked and a new round starts: they are still out, and still listed so the company can change its mind.
+        opening = Queue.Respond(opening, people[1].Id, accept: true, Now);
+        opening = Run(opening, people, Now.AddDays(21));
+        Assert.Equal(QueueState.Skipped, opening.Queue.Single(e => e.MemberId == people[0].Id).State);
+
+        opening = Queue.Decide(opening, people[0].Id, accept: true, Now.AddDays(21));
+        Assert.Contains(opening.Queue, e => e.MemberId == people[0].Id && e.State is QueueState.Waiting or QueueState.Offered);
+        Assert.Single(opening.Decisions, d => d.MemberId == people[0].Id);
+    }
+
+    [Fact]
+    public void Being_accepted_lasts_across_rounds()
+    {
+        var people = Enumerable.Range(1, 2).Select(n => Temp(n)).ToList();
+        var opening = Run(Rotation(), people, Now);
+        opening = Queue.Respond(opening, people[0].Id, accept: true, Now);
+        opening = Run(opening, people, Now.AddDays(21));
+
+        // Back in the next round and offered it straight away, with no second decision needed.
+        Assert.Equal(QueueState.Offered, opening.Queue.Single(e => e.MemberId == people[0].Id).State);
+        Assert.Equal(0, Queue.Counts(opening).ToReview);
+    }
+
+    [Fact]
+    public void A_name_shows_for_a_rotation_group_an_offer_or_an_application_and_otherwise_stays_hidden()
+    {
+        var waiting = Fixtures.QueueEntry(Fixtures.Id(1), e => e with { State = QueueState.Waiting, OfferedAt = null });
+        var offered = waiting with { State = QueueState.Offered, OfferedAt = Now };
+        var oneOff = Fixtures.Opening();
+
+        Assert.False(Queue.NameShown(oneOff, waiting));
+        Assert.True(Queue.NameShown(oneOff, offered));
+        Assert.True(Queue.NameShown(oneOff with { Applicants = [new Application(Fixtures.Id(1), Now)] }, waiting));
+        Assert.True(Queue.NameShown(Undecided(), waiting));
+
+        // Once the role is over, only the resumes of people who took it can be opened.
+        Assert.True(Queue.ResumeShown(oneOff, offered));
+        Assert.False(Queue.ResumeShown(oneOff with { Status = OpeningStatus.Filled }, offered with { State = QueueState.Declined }));
+        Assert.True(Queue.ResumeShown(oneOff with { Status = OpeningStatus.Filled }, offered with { State = QueueState.Accepted }));
     }
 
     [Fact]

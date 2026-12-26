@@ -63,8 +63,8 @@ public static class Eligibility
     private static bool BasicEligibility(Member member, Opening opening)
     {
         if (member.Status != MemberStatus.Available) return false;
-        // One confirmed phone per person and a signed agreement: nobody is offered work before both.
-        if (member.Agreement is null || member.PhoneVerifiedAt is null) return false;
+        // Nobody is offered work before they have signed the agreement (and confirmed their phone, while that check is on).
+        if (!TrustRules.FinishedJoining(member.Agreement is not null, member.PhoneVerifiedAt is not null)) return false;
         // Applying stands in for a skill match and for the kinds of work they chose; the hard requirements below still apply.
         var applied = Applied(member, opening);
         if (MatchTier(member, opening) is null && !applied) return false;

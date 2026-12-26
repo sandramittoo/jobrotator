@@ -105,6 +105,13 @@ public class MembersTests(ApiFactory factory, PostgresFixture postgres) : IClass
         Assert.Equal(0, member.GetProperty("placements").GetArrayLength());
         Assert.Equal(("user_ada", Role.Member), Assert.Single(factory.Clerk.Roles));
 
+        // Clerk had no name for them, so the users table takes the one they typed.
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var user = await scope.ServiceProvider.GetRequiredService<AppDbContext>().Users.SingleAsync(Ct);
+            Assert.Equal(("user_ada", "Ada Member", "ada@example.test"), (user.ClerkUserId, user.Name, user.Email));
+        }
+
         // The new account works straight away, with no stale role from before it existed.
         var again = await As("user_ada").GetAsync("/v1/me/member", Ct);
         Assert.Equal(HttpStatusCode.OK, again.StatusCode);

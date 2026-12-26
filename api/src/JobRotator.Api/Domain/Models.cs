@@ -8,6 +8,12 @@ public record Skill(Category Field, string Title, int Years);
 
 public record ProofMeta(string Name, long Size, string Type, DateTimeOffset UploadedAt);
 
+/// <summary>
+/// The resume on a member's profile: an uploaded file, or one made in the site's CV builder (<paramref name="Built"/>).
+/// Only its details; the file itself is opened through a short-lived link.
+/// </summary>
+public record ResumeMeta(string Name, long Size, bool Built, DateTimeOffset UploadedAt);
+
 public record Credential(
     Guid Id,
     CredentialKind Kind,
@@ -50,7 +56,8 @@ public record Member(
     DateTimeOffset? LastPlaced,
     IReadOnlyList<Placement> Placements,
     SignedAgreement? Agreement,
-    DateTimeOffset? PhoneVerifiedAt);
+    DateTimeOffset? PhoneVerifiedAt,
+    ResumeMeta? Resume = null);
 
 /// <summary>The member agreement as the member signed it: which version, the full name they typed as their signature, and when.</summary>
 public record SignedAgreement(int Version, string SignedName, DateTimeOffset SignedAt);
@@ -98,6 +105,12 @@ public record RotationPlan(int GroupSize, int StintWeeks)
 /// <summary>A member who asked to join one role's line, which can take them outside their usual niche.</summary>
 public record Application(Guid MemberId, DateTimeOffset AppliedAt);
 
+/// <summary>
+/// The company's answer on one person for a rotation role: in the group or not. It lasts for as long as the role does,
+/// across rounds, until the company changes it.
+/// </summary>
+public record Decision(Guid MemberId, bool Accepted, DateTimeOffset At);
+
 public record Opening(
     Guid Id,
     Guid EmployerId,
@@ -122,7 +135,8 @@ public record Opening(
     RotationPlan? Rotation = null,
     string? Niche = null,
     bool OpenToAnyone = false,
-    IReadOnlyList<Application>? Applicants = null)
+    IReadOnlyList<Application>? Applicants = null,
+    IReadOnlyList<Decision>? Decisions = null)
 {
     /// <summary>
     /// Null for a one-off line (cover and the like). A rotation role keeps one person on a stint at a time, with the
@@ -137,6 +151,9 @@ public record Opening(
     public bool OpenToAnyone { get; init; } = OpenToAnyone;
 
     public IReadOnlyList<Application> Applicants { get; init; } = Applicants ?? [];
+
+    /// <summary>Rotation roles only: who the company has accepted into the group, and who it has not.</summary>
+    public IReadOnlyList<Decision> Decisions { get; init; } = Decisions ?? [];
 }
 
 public record Buyout(

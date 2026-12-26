@@ -22,8 +22,9 @@ public sealed partial class CredentialValidator : AbstractValidator<CredentialIn
     {
         RuleFor(x => x.Kind).IsInEnum().WithMessage("Choose degree, diploma, certificate or licence.");
         RuleFor(x => x.Name).Must(v => v is not null && v.Trim().Length is >= 2 and <= 100).WithMessage("Enter the name of the credential, between 2 and 100 characters.");
-        RuleFor(x => x.Issuer).Must(v => v is not null && v.Trim().Length is >= 1 and <= 100).WithMessage("Say who issued it, in 100 characters or fewer.");
-        RuleFor(x => x.Year).Must(v => v is not null && YearPattern().IsMatch(v)).WithMessage("Enter a four digit year.");
+        // Both are optional on the site, which sends them blank: a common certificate is added with one tap.
+        RuleFor(x => x.Issuer).Must(v => v is not null && v.Trim().Length <= 100).WithMessage("Say who issued it, in 100 characters or fewer.");
+        RuleFor(x => x.Year).Must(v => v is not null && (v.Length == 0 || YearPattern().IsMatch(v))).WithMessage("Enter a four digit year.");
     }
 }
 

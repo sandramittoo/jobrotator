@@ -35,7 +35,10 @@ public static class Mapping
         e.AgreementVersion is { } version && e.AgreementSignedAt is { } signedAt
             ? new SignedAgreement(version, e.AgreementName ?? "", signedAt)
             : null,
-        e.PhoneVerifiedAt);
+        e.PhoneVerifiedAt,
+        e.ResumeUploadedAt is { } added && (e.ResumeKey is not null || e.BuiltResume is not null)
+            ? new ResumeMeta(e.ResumeName ?? "", e.ResumeSize ?? 0, e.BuiltResume is not null, added)
+            : null);
 
     public static Agreement ToDomain(AgreementEntity e) => new(e.Version, e.Title, e.Body, e.PublishedAt);
 
@@ -105,7 +108,8 @@ public static class Mapping
         e.GroupSize is { } size && e.StintWeeks is { } weeks ? new RotationPlan(size, weeks) : null,
         e.Niche,
         e.OpenToAnyone,
-        [.. e.Applications.OrderBy(a => a.AppliedAt).Select(a => new Application(a.MemberId, a.AppliedAt))]);
+        [.. e.Applications.OrderBy(a => a.AppliedAt).Select(a => new Application(a.MemberId, a.AppliedAt))],
+        [.. e.Decisions.OrderBy(d => d.At).ThenBy(d => d.MemberId).Select(d => new Decision(d.MemberId, d.Accepted, d.At))]);
 
     /// <summary>A new row for a new opening. Its line is written by <see cref="Apply(Opening, OpeningEntity)"/>.</summary>
     public static OpeningEntity ToEntity(Opening o) => new()
@@ -176,6 +180,20 @@ public static class Mapping
                 e.Applications.Add(new RoleApplicationEntity { OpeningId = e.Id, MemberId = a.MemberId, AppliedAt = a.AppliedAt });
         }
         foreach (var gone in applied.Values) e.Applications.Remove(gone);
+
+        // Decisions the same way, updated in place when the company changes its mind.
+        var decided = e.Decisions.ToDictionary(d => d.MemberId);
+        foreach (var d in o.Decisions)
+        {
+            if (!decided.Remove(d.MemberId, out var row))
+            {
+                row = new LineDecisionEntity { OpeningId = e.Id, MemberId = d.MemberId };
+                e.Decisions.Add(row);
+            }
+            row.Accepted = d.Accepted;
+            row.At = d.At;
+        }
+        foreach (var gone in decided.Values) e.Decisions.Remove(gone);
     }
 
     public static Buyout ToDomain(BuyoutEntity e) => new(

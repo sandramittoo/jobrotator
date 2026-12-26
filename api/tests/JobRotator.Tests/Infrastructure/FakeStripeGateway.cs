@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
+using JobRotator.Api.Domain;
 using JobRotator.Api.Services;
+using Stripe;
 
 namespace JobRotator.Tests.Infrastructure;
 
@@ -30,6 +32,31 @@ public sealed class FakeStripeGateway : IStripeGateway
     /// <summary>The Checkout sessions Stripe knows, by id. Any other id is unknown.</summary>
     public ConcurrentDictionary<string, CheckoutStatus> Sessions { get; } = new();
 
+    public bool Enabled => true;
+
+    public bool TestMode => true;
+
+    /// <summary>The changes the API asked for, as "sub_1 cancel", "sub_1 renew" or "sub_1 Student".</summary>
+    public ConcurrentQueue<string> Changes { get; } = new();
+
+    public Task<Subscription> SetCancelAtPeriodEndAsync(string subscriptionId, bool cancel, CancellationToken ct) =>
+        Change(subscriptionId, cancel ? "cancel" : "renew", cancel, null);
+
+    public Task<Subscription> ChangePlanAsync(string subscriptionId, MembershipId plan, CancellationToken ct) =>
+        Change(subscriptionId, plan.ToString(), false, plan);
+
+    /// <summary>Whose subscription the fake returns: Stripe keeps the member on the subscription's own metadata.</summary>
+    public Guid SubscriptionMember { get; set; }
+
+    private Task<Subscription> Change(string id, string what, bool cancel, MembershipId? plan)
+    {
+        if (Down) throw new HttpRequestException("Stripe is down.");
+        Changes.Enqueue($"{id} {what}");
+        var metadata = new Dictionary<string, string> { ["kind"] = "membership", ["memberId"] = SubscriptionMember.ToString() };
+        if (plan is not null) metadata["plan"] = plan.Value.ToString().ToLowerInvariant();
+        return Task.FromResult(new Subscription { Id = id, Status = "active", CustomerId = "cus_1", CancelAtPeriodEnd = cancel, Metadata = metadata });
+    }
+
     public Task<CheckoutStatus?> GetCheckoutAsync(string sessionId, CancellationToken ct) =>
         Task.FromResult(Sessions.TryGetValue(sessionId, out var status) ? status : null);
 
@@ -38,6 +65,7 @@ public sealed class FakeStripeGateway : IStripeGateway
         _requests.Clear();
         Sessions.Clear();
         _cancelled.Clear();
+        Changes.Clear();
         Down = false;
     }
 

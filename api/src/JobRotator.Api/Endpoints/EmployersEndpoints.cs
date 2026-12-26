@@ -67,6 +67,7 @@ public static class EmployersEndpoints
             try
             {
                 await db.SaveChangesAsync(ct);
+                await db.SaveUserAsync(clerkId, contact, input.Contact, time.GetUtcNow(), ct);
             }
             catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation } pg)
             {
@@ -108,8 +109,14 @@ public static class EmployersEndpoints
     {
         var employerId = await user.EmployerIdAsync();
         var rows = await db.Openings.AsNoTracking().Where(o => o.EmployerId == employerId)
-            .Include(o => o.QueueEntries).AsSplitQuery().OrderByDescending(o => o.Posted).ToListAsync(ct);
-        return Envelope.Ok(new { openings = rows.Select(r => Mapping.ToDomain(r)).Select(Wrap).ToList() });
+            .Include(o => o.QueueEntries).Include(o => o.Decisions).AsSplitQuery().OrderByDescending(o => o.Posted).ToListAsync(ct);
+        var ids = rows.Select(r => r.Id.ToString()).ToArray();
+        var applied = await db.Applications.AsNoTracking().Where(a => ids.Contains(a.JobId))
+            .GroupBy(a => a.JobId).Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(g => g.Key, g => g.Count, ct);
+        return Envelope.Ok(new
+        {
+            openings = rows.Select(r => Wrap(Mapping.ToDomain(r)) with { Applications = applied.GetValueOrDefault(r.Id.ToString()), FeaturedUntil = r.FeaturedUntil }).ToList(),
+        });
     }
 
     private static async Task<IResult> PostOpeningAsync(
@@ -142,7 +149,7 @@ public static class EmployersEndpoints
         }
         await notifier.SendAsync(offers, ct);
 
-        var row = await db.Openings.AsNoTracking().Include(o => o.QueueEntries).AsSplitQuery().FirstAsync(o => o.Id == id, ct);
+        var row = await db.Openings.AsNoTracking().Include(o => o.QueueEntries).Include(o => o.Decisions).AsSplitQuery().FirstAsync(o => o.Id == id, ct);
         return Envelope.Ok(Wrap(Mapping.ToDomain(row)));
     }
 
@@ -150,20 +157,30 @@ public static class EmployersEndpoints
     {
         var employerId = await user.EmployerIdAsync();
         var row = await db.Openings.AsNoTracking().Where(o => o.Id == id && o.EmployerId == employerId)
-            .Include(o => o.QueueEntries).AsSplitQuery().FirstOrDefaultAsync(ct) ?? throw ApiException.NotFound();
+            .Include(o => o.QueueEntries).Include(o => o.Decisions).Include(o => o.Applications).AsSplitQuery().FirstOrDefaultAsync(ct) ?? throw ApiException.NotFound();
 
+        var opening = Mapping.ToDomain(row);
         var memberIds = row.QueueEntries.Select(q => q.MemberId).ToArray();
-        // Only the name and skills are read: nothing else about a member is loaded, let alone returned.
+        // Only the name, skills and whether there is a resume are read: nothing else about a member is loaded, let alone returned.
         var members = await db.Members.AsNoTracking().Where(m => memberIds.Contains(m.Id))
-            .Select(m => new { m.Id, m.Name, Skills = m.Skills.OrderBy(s => s.Rank).Select(s => new Skill(s.Field, s.Title, s.Years)).ToList() })
+            .Select(m => new { m.Id, m.Name, HasFile = m.ResumeKey != null, HasBuilt = m.BuiltResume != null, Skills = m.Skills.OrderBy(s => s.Rank).Select(s => new Skill(s.Field, s.Title, s.Years)).ToList() })
             .ToDictionaryAsync(m => m.Id, ct);
 
-        // The privacy promise is kept here, not only in the page: a name leaves the API once that person has said yes.
-        var line = row.QueueEntries.OrderBy(q => q.Position)
+        // The privacy promise is kept here, not only in the page: a name leaves the API only when Queue.NameShown says so.
+        var line = opening.Queue
             .Where(q => members.ContainsKey(q.MemberId))
-            .Select(q => new LineEntry(
-                q.State == QueueState.Accepted ? FirstName(members[q.MemberId].Name) : null,
-                members[q.MemberId].Skills, q.Tier, q.SameCity, q.State, q.OfferedAt, q.RespondBy, q.StintStart, q.StintEnd))
+            .Select(q =>
+            {
+                var shown = Queue.NameShown(opening, q);
+                var member = members[q.MemberId];
+                return new LineEntry(
+                    shown ? FirstName(member.Name) : null,
+                    member.Skills, q.Tier, q.SameCity, q.State, q.OfferedAt, q.RespondBy, q.StintStart, q.StintEnd,
+                    shown ? q.MemberId : null,
+                    opening.Decisions.FirstOrDefault(d => d.MemberId == q.MemberId)?.Accepted,
+                    opening.Applicants.Any(a => a.MemberId == q.MemberId),
+                    Queue.ResumeShown(opening, q) ? CandidatesEndpoints.KindOf(member.HasFile, member.HasBuilt) : null);
+            })
             .ToList();
         return Envelope.Ok(new { line });
     }
@@ -173,9 +190,10 @@ public static class EmployersEndpoints
     {
         var employerId = await user.EmployerIdAsync();
         var rows = await db.Openings.AsNoTracking().Where(o => o.EmployerId == employerId)
-            .Include(o => o.QueueEntries).AsSplitQuery().ToListAsync(ct);
-        var accepted = rows.SelectMany(o => o.QueueEntries).Where(q => q.State == QueueState.Accepted).Select(q => q.MemberId).Distinct().ToArray();
-        var firstNames = (await db.Members.AsNoTracking().Where(m => accepted.Contains(m.Id)).Select(m => new { m.Id, m.Name }).ToListAsync(ct))
+            .Include(o => o.QueueEntries).Include(o => o.Decisions).AsSplitQuery().ToListAsync(ct);
+        // Everyone here has been offered the work or belongs to a rotation line, so the company may know their first name.
+        var named = rows.SelectMany(o => o.QueueEntries.Where(q => q.OfferedAt != null || o.GroupSize != null)).Select(q => q.MemberId).Distinct().ToArray();
+        var firstNames = (await db.Members.AsNoTracking().Where(m => named.Contains(m.Id)).Select(m => new { m.Id, m.Name }).ToListAsync(ct))
             .ToDictionary(m => m.Id, m => FirstName(m.Name));
 
         var events = new List<EmployerEvent>();
@@ -188,7 +206,8 @@ public static class EmployersEndpoints
             {
                 var q = line[i];
                 var candidate = i + 1;
-                if (q.OfferedAt is { } offered) events.Add(new EmployerEvent("offered", offered, o.Id, o.Title, candidate, null, null));
+                var name = q.OfferedAt != null || o.GroupSize != null ? firstNames.GetValueOrDefault(q.MemberId) : null;
+                if (q.OfferedAt is { } offered) events.Add(new EmployerEvent("offered", offered, o.Id, o.Title, candidate, name, null));
                 if (q.RespondedAt is { } answered)
                 {
                     var kind = q.State switch
@@ -196,10 +215,10 @@ public static class EmployersEndpoints
                         QueueState.Accepted => "accepted", QueueState.Declined => "declined", QueueState.Expired => "expired", QueueState.Skipped => "skipped", _ => null,
                     };
                     if (kind is not null)
-                        events.Add(new EmployerEvent(kind, answered, o.Id, o.Title, candidate, q.State == QueueState.Accepted ? firstNames.GetValueOrDefault(q.MemberId) : null, null));
+                        events.Add(new EmployerEvent(kind, answered, o.Id, o.Title, candidate, name, null));
                 }
                 if (o.Status == OpeningStatus.Open && q.State == QueueState.Offered && q.RespondBy is { } due && (next is null || due < next.RespondBy))
-                    next = new NextOffer(o.Id, o.Title, candidate, line.Count(x => x.State is QueueState.Waiting or QueueState.Offered), due);
+                    next = new NextOffer(o.Id, o.Title, candidate, line.Count(x => x.State is QueueState.Waiting or QueueState.Offered), due, name);
             }
             // The opening has no filled timestamp: it filled when its last yes came in.
             if (o.Status == OpeningStatus.Filled && line.Where(q => q.State == QueueState.Accepted && q.RespondedAt != null).Select(q => q.RespondedAt).Max() is { } filled)

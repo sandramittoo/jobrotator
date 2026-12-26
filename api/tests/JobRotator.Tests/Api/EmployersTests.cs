@@ -110,6 +110,9 @@ public class EmployersTests(ApiFactory factory, PostgresFixture postgres) : ICla
         Assert.Equal("Lumen Kitchens", employer.GetProperty("name").GetString());
         Assert.Equal("sam@lumen.test", employer.GetProperty("email").GetString());
         Assert.Equal(("user_sam", Role.Employer), Assert.Single(factory.Clerk.Roles));
+        // The person's own name, not the company's.
+        await using (var scope = factory.Services.CreateAsyncScope())
+            Assert.Equal("Sam", (await scope.ServiceProvider.GetRequiredService<AppDbContext>().Users.SingleAsync(Ct)).Name);
 
         var again = await As("user_sam").GetAsync("/v1/me/employer", Ct);
         Assert.Equal(HttpStatusCode.OK, again.StatusCode);
@@ -238,11 +241,12 @@ public class EmployersTests(ApiFactory factory, PostgresFixture postgres) : ICla
 
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
         var text = await res.Content.ReadAsStringAsync(Ct);
-        // Not even the first name while the person is only offered: a name leaves the API once they say yes.
-        foreach (var s in new[] { "ana@x.com", "416 555 0100", "fair-chance", "Ms Lee", "proof", "student", "referredBy", "plan", "Lopez", "Maria", "Ana", "memberId" })
+        // The first name shows once the work has been offered to them. Nothing else about them does.
+        foreach (var s in new[] { "ana@x.com", "416 555 0100", "fair-chance", "Ms Lee", "proof", "student", "referredBy", "plan", "Lopez", "Maria" })
             Assert.DoesNotContain(s, text);
         var line = Assert.Single(JsonDocument.Parse(text).RootElement.GetProperty("line").EnumerateArray());
-        Assert.Equal(JsonValueKind.Null, line.GetProperty("firstName").ValueKind);
+        Assert.Equal("Ana", line.GetProperty("firstName").GetString());
+        Assert.Equal(JsonValueKind.Null, line.GetProperty("resume").ValueKind);
         Assert.Equal("Line cook", Assert.Single(line.GetProperty("skills").EnumerateArray()).GetProperty("title").GetString());
         Assert.Equal("offered", line.GetProperty("state").GetString());
     }
@@ -258,10 +262,11 @@ public class EmployersTests(ApiFactory factory, PostgresFixture postgres) : ICla
 
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
         var text = await res.Content.ReadAsStringAsync(Ct);
-        foreach (var s in new[] { "ana@x.com", "416 555 0100", "Lopez", "Maria", "Ana" })
+        foreach (var s in new[] { "ana@x.com", "416 555 0100", "Lopez", "Maria" })
             Assert.DoesNotContain(s, text);
         var body = JsonDocument.Parse(text).RootElement;
         var next = body.GetProperty("next");
+        Assert.Equal("Ana", next.GetProperty("firstName").GetString());
         Assert.Equal(id, next.GetProperty("openingId").GetGuid());
         Assert.Equal(1, next.GetProperty("candidate").GetInt32());
         Assert.Equal(1, next.GetProperty("inLine").GetInt32());

@@ -60,8 +60,15 @@ public static class OffersEndpoints
         var accept = input.Accept!.Value;
         // An offer made before staff asked everyone to sign a new agreement stays open, but a yes waits for the signature.
         // Passing is always allowed.
-        if (accept && !await db.Members.AsNoTracking().AnyAsync(m => m.Id == memberId && m.AgreementVersion != null && m.PhoneVerifiedAt != null, ct))
-            throw ApiException.Conflict("Sign the member agreement and confirm your phone number first. Your offer stays open until its deadline.");
+        if (accept)
+        {
+            var who = await db.Members.AsNoTracking().Where(m => m.Id == memberId)
+                .Select(m => new { Signed = m.AgreementVersion != null, Confirmed = m.PhoneVerifiedAt != null }).FirstOrDefaultAsync(ct);
+            if (who is null || !TrustRules.FinishedJoining(who.Signed, who.Confirmed))
+                throw ApiException.Conflict(TrustRules.PhoneCheck
+                    ? "Sign the member agreement and confirm your phone number first. Your offer stays open until its deadline."
+                    : "Sign the member agreement first. Your offer stays open until its deadline.");
+        }
         try
         {
             await notifier.SendAsync(await engine.RespondToOfferAsync(openingId, memberId, accept, ct), ct);

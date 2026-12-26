@@ -26,6 +26,7 @@ public sealed class NewNicheValidator : AbstractValidator<NewNicheInput>
 /// <summary>
 /// Rotation groups, niches and applying (docs/superpowers/specs/2026-12-19-rotation-groups-design.md): members apply to
 /// roles, employers pass on the next person with a reason or end a stint early, and admins add niches and read passes.
+/// Choosing who joins a group, and resumes, are in <see cref="CandidatesEndpoints"/>.
 /// </summary>
 public static class RotationEndpoints
 {
@@ -76,7 +77,7 @@ public static class RotationEndpoints
             .AsSplitQuery().FirstOrDefaultAsync(m => m.Id == id, ct) ?? throw ApiException.NotFound();
         var member = Mapping.ToDomain(row);
         var openings = (await db.Openings.AsNoTracking().Where(o => o.Status == OpeningStatus.Open)
-            .Include(o => o.QueueEntries).Include(o => o.Applications).AsSplitQuery()
+            .Include(o => o.QueueEntries).Include(o => o.Decisions).Include(o => o.Applications).AsSplitQuery()
             .OrderByDescending(o => o.Posted).ToListAsync(ct)).Select(Mapping.ToDomain).ToList();
         var employerIds = openings.Select(o => o.EmployerId).Distinct().ToArray();
         var names = await db.Employers.AsNoTracking().Where(e => employerIds.Contains(e.Id)).ToDictionaryAsync(e => e.Id, e => e.Name, ct);
@@ -86,7 +87,7 @@ public static class RotationEndpoints
             .Where(x => x.Applied || Eligibility.CanApply(member, x.Opening))
             .Take(30)
             .Select(x => new RoleToApply(OpeningSummary.From(x.Opening), names.GetValueOrDefault(x.Opening.EmployerId, ""), x.Applied,
-                x.Opening.Queue.Any(e => e.MemberId == id)))
+                x.Opening.Queue.Any(e => e.MemberId == id), x.Opening.Queue.Any(e => e.MemberId == id && Queue.InReview(x.Opening, e))))
             .ToList();
         return Envelope.Ok(new { roles });
     }
@@ -209,9 +210,9 @@ public static class RotationEndpoints
         return Envelope.Created(new { niches = await AllNichesAsync(db, ct) });
     }
 
-    private static async Task<OpeningWithCounts> WrapAsync(AppDbContext db, Guid id, CancellationToken ct)
+    internal static async Task<OpeningWithCounts> WrapAsync(AppDbContext db, Guid id, CancellationToken ct)
     {
-        var opening = Mapping.ToDomain(await db.Openings.AsNoTracking().Include(o => o.QueueEntries).AsSplitQuery().FirstAsync(o => o.Id == id, ct));
+        var opening = Mapping.ToDomain(await db.Openings.AsNoTracking().Include(o => o.QueueEntries).Include(o => o.Decisions).AsSplitQuery().FirstAsync(o => o.Id == id, ct));
         return new OpeningWithCounts(OpeningSummary.From(opening), Queue.Counts(opening));
     }
 }

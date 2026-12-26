@@ -63,6 +63,14 @@ public static class MailTemplates
                 "We will email you when your stint is offered, and you will have time to accept or pass.",
             ], "See where you stand", AccountLink(siteUrl));
 
+    /// <summary>To a company: people are waiting for it to accept them into a rotation group.</summary>
+    public static MailMessage ToReview(string to, string contact, string title, int waiting, string? siteUrl) =>
+        Member(to, $"{waiting} {(waiting == 1 ? "person" : "people")} to review: {title}", contact,
+            [
+                $"{(waiting == 1 ? "Someone is" : $"{waiting} people are")} waiting for you to accept them into the rotation group for {title}.",
+                "Open the role to see their skills and resume, then accept the people you want in the group. Turns are only offered to people you accept.",
+            ], "Review them here", string.IsNullOrWhiteSpace(siteUrl) ? null : siteUrl.TrimEnd('/') + "/hire");
+
     /// <summary>The member's stint ended and they are back in the role's line.</summary>
     public static MailMessage BackInLine(string to, string memberName, string title, string employer, string? siteUrl) =>
         Member(to, $"Your stint has ended: {title}", memberName,
@@ -109,6 +117,14 @@ public static class MailTemplates
         paragraphs.Add("Accepting means you are hired by them. You can also turn it down.");
         return Member(to, $"{employer} would like to hire you", memberName, paragraphs, "Answer here", AccountLink(siteUrl));
     }
+
+    /// <summary>To whoever bought an advert on the job board: it is paid, and what we need from them next.</summary>
+    public static MailMessage AdvertPaid(string to, string? name, string package, string amount, string? siteUrl) =>
+        Member(to, $"We have your payment: {package}", string.IsNullOrWhiteSpace(name) ? "there" : name,
+            [
+                $"Thank you. We received {amount} for a {package.ToLowerInvariant()} on the Job Rotator job board.",
+                "We will email you soon to set it up. To save time, have the job title, location, pay and a short description ready.",
+            ], "See the job board", string.IsNullOrWhiteSpace(siteUrl) ? null : siteUrl.TrimEnd('/') + "/jobs");
 
     /// <summary>"Fri 18 Dec, 3:00 pm" in Toronto time, the same whatever the server's culture or timezone.</summary>
     public static string Moment(DateTimeOffset at)

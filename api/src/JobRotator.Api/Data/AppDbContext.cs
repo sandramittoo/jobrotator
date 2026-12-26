@@ -7,6 +7,7 @@ namespace JobRotator.Api.Data;
 public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options)
 {
     public DbSet<AccountEntity> Accounts => Set<AccountEntity>();
+    public DbSet<UserEntity> Users => Set<UserEntity>();
     public DbSet<MemberEntity> Members => Set<MemberEntity>();
     public DbSet<MemberSkillEntity> MemberSkills => Set<MemberSkillEntity>();
     public DbSet<AgreementEntity> Agreements => Set<AgreementEntity>();
@@ -17,6 +18,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<OpeningEntity> Openings => Set<OpeningEntity>();
     public DbSet<QueueEntryEntity> QueueEntries => Set<QueueEntryEntity>();
     public DbSet<RoleApplicationEntity> RoleApplications => Set<RoleApplicationEntity>();
+    public DbSet<LineDecisionEntity> LineDecisions => Set<LineDecisionEntity>();
     public DbSet<PassEntity> Passes => Set<PassEntity>();
     public DbSet<NicheEntity> Niches => Set<NicheEntity>();
     public DbSet<BuyoutEntity> Buyouts => Set<BuyoutEntity>();
@@ -42,6 +44,13 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.HasIndex(x => x.EmployerId).IsUnique();
         });
 
+        m.Entity<UserEntity>(e =>
+        {
+            e.ToTable("users");
+            e.HasKey(x => x.ClerkUserId);
+            e.HasIndex(x => x.SignedUpAt);
+        });
+
         m.Entity<MemberEntity>(e =>
         {
             e.ToTable("members");
@@ -49,6 +58,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.Property(x => x.Id).ValueGeneratedNever();
             // Unique on lower(email) is a functional index EF cannot model; the Init migration creates it.
             // One confirmed phone number per member: the check against one person holding several accounts.
+            e.Property(x => x.BuiltResume).HasColumnType("jsonb");
             e.HasIndex(x => x.PhoneE164).IsUnique().HasFilter("phone_e164 IS NOT NULL");
             e.HasIndex(x => x.CardToken).IsUnique().HasFilter("card_token IS NOT NULL");
             e.Property(x => x.AgreementName).HasMaxLength(80);
@@ -139,6 +149,15 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.HasIndex(x => x.MemberId);
         });
 
+        m.Entity<LineDecisionEntity>(e =>
+        {
+            e.ToTable("line_decisions");
+            e.HasKey(x => new { x.OpeningId, x.MemberId });
+            e.HasOne<OpeningEntity>().WithMany(x => x.Decisions).HasForeignKey(x => x.OpeningId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<MemberEntity>().WithMany().HasForeignKey(x => x.MemberId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => x.MemberId);
+        });
+
         m.Entity<PassEntity>(e =>
         {
             e.ToTable("passes");
@@ -192,7 +211,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
 
         m.Entity<PaymentEntity>(e =>
         {
-            e.ToTable("payments", t => t.HasCheckConstraint("ck_payments_kind", "kind IN ('advert', 'membership')"));
+            e.ToTable("payments", t => t.HasCheckConstraint("ck_payments_kind", "kind IN ('advert', 'membership', 'buyout')"));
             e.HasKey(x => x.Id);
             e.Property(x => x.Id).ValueGeneratedNever();
             e.HasOne<EmployerEntity>().WithMany().HasForeignKey(x => x.EmployerId).OnDelete(DeleteBehavior.SetNull);
@@ -216,6 +235,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.HasKey(x => x.Id);
             e.Property(x => x.Id).ValueGeneratedNever();
             e.Property(x => x.BuiltCv).HasColumnType("jsonb");
+            // An employer lists the applications to one of its openings.
+            e.HasIndex(x => x.JobId);
         });
 
         m.Entity<AuditLogEntity>(e =>

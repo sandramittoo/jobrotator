@@ -21,7 +21,7 @@ public class EligibilityTests
         var opening = Fixtures.Opening();
         Assert.True(Eligibility.IsEligible(Fixtures.Member(), opening));
         Assert.False(Eligibility.IsEligible(Fixtures.Member(m => m with { Agreement = null }), opening));
-        Assert.False(Eligibility.IsEligible(Fixtures.Member(m => m with { PhoneVerifiedAt = null }), opening));
+        Assert.Equal(!TrustRules.PhoneCheck, Eligibility.IsEligible(Fixtures.Member(m => m with { PhoneVerifiedAt = null }), opening));
     }
 
     [Fact]

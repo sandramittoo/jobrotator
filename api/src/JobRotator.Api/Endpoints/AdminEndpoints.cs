@@ -284,7 +284,7 @@ public static class AdminEndpoints
 
     private static async Task<IResult> ListOpeningsAsync(AppDbContext db, CancellationToken ct)
     {
-        var rows = await db.Openings.AsNoTracking().Include(o => o.QueueEntries).AsSplitQuery()
+        var rows = await db.Openings.AsNoTracking().Include(o => o.QueueEntries).Include(o => o.Decisions).AsSplitQuery()
             .OrderByDescending(o => o.Posted).ThenBy(o => o.Id).ToListAsync(ct);
         var names = await db.Employers.AsNoTracking().ToDictionaryAsync(e => e.Id, e => e.Name, ct);
         return Envelope.Ok(new { openings = rows.Select(r => Wrap(r, names)).ToList() });
@@ -296,9 +296,13 @@ public static class AdminEndpoints
         if (entries.Count == 0 && !await db.Openings.AsNoTracking().AnyAsync(o => o.Id == id, ct)) throw ApiException.NotFound();
 
         var memberIds = entries.Select(q => q.MemberId).ToArray();
-        var names = await db.Members.AsNoTracking().Where(m => memberIds.Contains(m.Id)).ToDictionaryAsync(m => m.Id, m => m.Name, ct);
-        var line = entries.Where(q => names.ContainsKey(q.MemberId))
-            .Select(q => new AdminLineEntry(q.MemberId, names[q.MemberId], q.Position, q.Tier, q.SameCity, q.State, q.OfferedAt, q.RespondBy, q.StintStart, q.StintEnd))
+        var members = await db.Members.AsNoTracking().Where(m => memberIds.Contains(m.Id))
+            .Select(m => new { m.Id, m.Name, HasFile = m.ResumeKey != null, HasBuilt = m.BuiltResume != null }).ToDictionaryAsync(m => m.Id, ct);
+        var decided = await db.LineDecisions.AsNoTracking().Where(d => d.OpeningId == id).ToDictionaryAsync(d => d.MemberId, d => d.Accepted, ct);
+        var line = entries.Where(q => members.ContainsKey(q.MemberId))
+            .Select(q => new AdminLineEntry(
+                q.MemberId, members[q.MemberId].Name, q.Position, q.Tier, q.SameCity, q.State, q.OfferedAt, q.RespondBy, q.StintStart, q.StintEnd,
+                decided.TryGetValue(q.MemberId, out var accepted) ? accepted : null, CandidatesEndpoints.KindOf(members[q.MemberId].HasFile, members[q.MemberId].HasBuilt)))
             .ToList();
         return Envelope.Ok(new { line });
     }
@@ -348,7 +352,7 @@ public static class AdminEndpoints
         await notifier.SendAsync(offers, ct);
         await RecordAfterCommitAsync(db, time, log, user.ClerkId, "opening.status", $"{id}:{Wire(input.Status)}", ct);
 
-        var row = await db.Openings.AsNoTracking().Include(o => o.QueueEntries).AsSplitQuery().FirstAsync(o => o.Id == id, ct);
+        var row = await db.Openings.AsNoTracking().Include(o => o.QueueEntries).Include(o => o.Decisions).AsSplitQuery().FirstAsync(o => o.Id == id, ct);
         var names = await db.Employers.AsNoTracking().Where(e => e.Id == row.EmployerId).ToDictionaryAsync(e => e.Id, e => e.Name, ct);
         var wrapped = Wrap(row, names);
         return Envelope.Ok(new { opening = wrapped.Opening, counts = wrapped.Counts, employerName = wrapped.EmployerName });
@@ -360,7 +364,7 @@ public static class AdminEndpoints
     private static AdminOpening Wrap(OpeningEntity row, Dictionary<Guid, string> employerNames)
     {
         var opening = Mapping.ToDomain(row);
-        return new AdminOpening(OpeningSummary.From(opening), Queue.Counts(opening), employerNames.GetValueOrDefault(row.EmployerId, ""));
+        return new AdminOpening(OpeningSummary.From(opening), Queue.Counts(opening), row.EmployerId, employerNames.GetValueOrDefault(row.EmployerId, ""));
     }
 
     /// <summary>The name used on the wire (<c>paused</c>, not <c>Paused</c>), so audit targets read like the API.</summary>

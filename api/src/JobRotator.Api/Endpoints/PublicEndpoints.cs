@@ -24,7 +24,9 @@ public record JobListing(
     DateOnly Posted,
     string Summary,
     IReadOnlyList<string> Responsibilities,
-    IReadOnlyList<string> Requirements);
+    IReadOnlyList<string> Requirements,
+    /// <summary>A paid Featured listing that is still running: pinned to the top of the board and shown on the home page.</summary>
+    bool Featured = false);
 
 /// <summary>Pay in integer cents. A posted opening has one amount, so min and max are equal.</summary>
 public record JobSalary(long MinCents, long MaxCents, PayPeriod Period);
@@ -55,16 +57,16 @@ public static class PublicEndpoints
             .ToListAsync(ct);
 
         http.Response.Headers.CacheControl = CacheControl;
-        return Envelope.Ok(new { jobs = rows.Select(x => ToListing(x.Opening, x.Company)).ToList() });
+        return Envelope.Ok(new { jobs = rows.Select(x => ToListing(x.Opening, x.Company, now)).ToList() });
     }
 
-    private static async Task<IResult> GetAsync(Guid id, HttpContext http, AppDbContext db, CancellationToken ct)
+    private static async Task<IResult> GetAsync(Guid id, HttpContext http, AppDbContext db, TimeProvider time, CancellationToken ct)
     {
         var row = await Board(db).Where(x => x.Opening.Id == id).FirstOrDefaultAsync(ct)
             ?? throw ApiException.NotFound();
 
         http.Response.Headers.CacheControl = CacheControl;
-        return Envelope.Ok(new { job = ToListing(row.Opening, row.Company) });
+        return Envelope.Ok(new { job = ToListing(row.Opening, row.Company, time.GetUtcNow()) });
     }
 
     private sealed class BoardRow
@@ -81,7 +83,7 @@ public static class PublicEndpoints
         select new BoardRow { Opening = o, Company = e.Name };
 
     /// <summary>The port of <c>openingToJob</c> in src/lib/platform/postedJobs.ts.</summary>
-    private static JobListing ToListing(OpeningEntity o, string company) => new(
+    private static JobListing ToListing(OpeningEntity o, string company, DateTimeOffset now) => new(
         o.Id,
         o.Title,
         company,
@@ -93,7 +95,8 @@ public static class PublicEndpoints
         BusinessClock.Today(o.Posted),
         o.Summary,
         [],
-        [.. o.RequiredCredentials.Select(c => $"{c} (required)"), .. o.Requirements]);
+        [.. o.RequiredCredentials.Select(c => $"{c} (required)"), .. o.Requirements],
+        o.FeaturedUntil > now);
 
     private static JobType TypeOf(OpeningEntity o) => o.Kind switch
     {

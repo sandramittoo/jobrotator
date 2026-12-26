@@ -48,6 +48,20 @@ public sealed class PassValidator : AbstractValidator<PassInput>
             .WithMessage("Say why you are passing, in 10 to 500 characters. Job Rotator staff read every reason.");
 }
 
+/// <summary>A company accepting someone into a rotation role's group, or turning them down with a reason only staff read.</summary>
+public record DecisionInput(bool? Accept, string? Reason = null);
+
+public sealed class DecisionValidator : AbstractValidator<DecisionInput>
+{
+    public DecisionValidator()
+    {
+        RuleFor(x => x.Accept).NotNull().WithMessage("Say whether you accept this person.");
+        RuleFor(x => x.Reason).Must(v => v is not null && v.Trim().Length is >= 10 and <= 500)
+            .When(x => x.Accept == false)
+            .WithMessage("Say why they are not right for this group, in 10 to 500 characters. Job Rotator staff read every reason.");
+    }
+}
+
 /// <summary>An opening as its employer sees it in a list: the opening itself, without the line.</summary>
 public record OpeningSummary(
     Guid Id,
@@ -77,7 +91,11 @@ public record OpeningSummary(
         o.Summary, o.Requirements, o.RequiredCredentials, o.Spots, o.Status, o.Posted, o.Origin, o.Rotation, o.Niche, o.OpenToAnyone);
 }
 
-public record OpeningWithCounts(OpeningSummary Opening, QueueCounts Counts);
+/// <summary>
+/// Applications counts the people who applied to it from the job board. FeaturedUntil is set while a paid Featured listing
+/// runs, and stays as a past date after it ends.
+/// </summary>
+public record OpeningWithCounts(OpeningSummary Opening, QueueCounts Counts, int Applications = 0, DateTimeOffset? FeaturedUntil = null);
 
 public sealed class NewEmployerValidator : AbstractValidator<NewEmployerInput>
 {

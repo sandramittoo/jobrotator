@@ -14,6 +14,11 @@ public enum NoticeKind
     /// or people who have waited longer are now ahead of them. They keep their place in line.
     /// </summary>
     LeftGroup,
+    /// <summary>
+    /// For the company, not the member: someone new is waiting for it to accept them into a rotation group, and nobody
+    /// was before. <see cref="OfferEvent.Of"/> is how many are waiting.
+    /// </summary>
+    ToReview,
 }
 
 /// <summary>
@@ -40,6 +45,8 @@ public enum EngineError
     AlreadyHired,
     /// <summary>The member is already in this role's line, or does not meet its hard requirements (certificates, hours, location, start date).</summary>
     CannotApply,
+    /// <summary>The role has no group to accept people into (a one-off line), or it is filled or closed.</summary>
+    NothingToDecide,
 }
 
 public sealed class EngineException(EngineError error, IReadOnlyList<OfferEvent>? offers = null) : Exception(error.ToString())

@@ -147,7 +147,7 @@ public static class BuyoutsEndpoints
             .ToListAsync(ct);
         return [.. rows.Select(x => new BuyoutView(
             x.b.Id, x.b.MemberId, x.b.EmployerId, x.b.OpeningId, x.b.Role, x.b.AmountCents, x.b.Message, x.b.Status,
-            x.b.CreatedAt, x.b.RespondedAt, x.b.PaidAt, EmployersEndpoints.FirstName(x.MemberName), x.EmployerName))];
+            x.b.CreatedAt, x.b.RespondedAt, x.b.FundedAt, x.b.PaidAt, EmployersEndpoints.FirstName(x.MemberName), x.EmployerName))];
     }
 }
 
@@ -163,6 +163,7 @@ public record BuyoutView(
     BuyoutStatus Status,
     DateTimeOffset CreatedAt,
     DateTimeOffset? RespondedAt,
+    DateTimeOffset? FundedAt,
     DateTimeOffset? PaidAt,
     string MemberName,
     string EmployerName);

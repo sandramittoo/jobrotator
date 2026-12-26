@@ -10,8 +10,11 @@ using Microsoft.Extensions.Options;
 
 namespace JobRotator.Api.Services;
 
-/// <summary>What Clerk has confirmed about a person: their primary email when it is verified, and every verified phone number in E.164.</summary>
-public sealed record ClerkContact(string? VerifiedEmail, IReadOnlyList<string> VerifiedPhones);
+/// <summary>
+/// What Clerk has confirmed about a person: their primary email when it is verified, and every verified phone number in E.164.
+/// <paramref name="Person"/> is who they say they are, for the users table.
+/// </summary>
+public sealed record ClerkContact(string? VerifiedEmail, IReadOnlyList<string> VerifiedPhones, ClerkPerson? Person = null);
 
 /// <summary>The few things the API asks Clerk to do for it.</summary>
 public interface IClerkClient
@@ -91,7 +94,7 @@ public sealed class ClerkHttpClient(IOptions<AppOptions> options, IHttpClientFac
         var phones = Items(user, "phone_numbers").Where(Verified)
             .Select(e => Domain.PhoneNumbers.ToE164(Str(e, "phone_number")))
             .OfType<string>().Distinct().ToList();
-        return new ClerkContact(email, phones);
+        return new ClerkContact(email, phones, ClerkPerson.Read(user, DateTimeOffset.UtcNow));
     }
 
     private async Task<JsonDocument?> GetAsync(string path, CancellationToken ct)

@@ -28,9 +28,9 @@ public static class FormsEndpoints
     public const string RateLimitPolicy = "forms";
 
     private const int ListLimit = 200;
-    private const string TooLarge = "Your CV must be 5 MB or smaller.";
-    private const string WrongType = "Your CV must be a PDF or DOCX file.";
-    private const string BadBuiltCv = "Your built CV could not be read. Please open the CV builder and check it.";
+    internal const string TooLarge = "Your CV must be 5 MB or smaller.";
+    internal const string WrongType = "Your CV must be a PDF or DOCX file.";
+    internal const string BadBuiltCv = "Your built CV could not be read. Please open the CV builder and check it.";
     private const string ApplicationSent = "Application sent. We will be in touch if your profile is a match.";
     private const string JobGone = "That job is no longer available.";
     private const int MaxFileNameLength = 120;
@@ -228,7 +228,7 @@ public static class FormsEndpoints
         return row is null ? null : new JobSummary(row.Title, row.Company, JsonSerializer.Serialize(row.Location, Json.Options).Trim('"'));
     }
 
-    private static async Task<IFormCollection> ReadFormAsync(HttpRequest request, CancellationToken ct)
+    internal static async Task<IFormCollection> ReadFormAsync(HttpRequest request, CancellationToken ct)
     {
         if (request.ContentLength > CredentialsEndpoints.FormLimit) throw ApiException.TooLarge(TooLarge);
         if (!request.HasFormContentType) throw ApiException.BadRequest("We could not read that request.");
@@ -242,9 +242,9 @@ public static class FormsEndpoints
         }
     }
 
-    private static string? Field(IFormCollection form, string key) => form.TryGetValue(key, out var v) ? v.ToString() : null;
+    internal static string? Field(IFormCollection form, string key) => form.TryGetValue(key, out var v) ? v.ToString() : null;
 
-    private static BuiltCvInput? ReadBuiltCv(string? json)
+    internal static BuiltCvInput? ReadBuiltCv(string? json)
     {
         try
         {
@@ -264,7 +264,8 @@ public static class FormsEndpoints
         return $"Built with the CV builder. {cv.Headline?.Trim()}{(roles.Count > 0 ? $" Experience: {string.Join("; ", roles)}." : "")}".Trim();
     }
 
-    private static async Task<string?> SniffAsync(IFormFile file, CancellationToken ct)
+    /// <summary>The CV's real type, PDF or a Word document without macros; null for anything else.</summary>
+    internal static async Task<string?> SniffAsync(IFormFile file, CancellationToken ct)
     {
         var head = new byte[FileSniffer.HeadLength];
         int read;
@@ -281,7 +282,7 @@ public static class FormsEndpoints
     }
 
     /// <summary>The uploader's file name, shown to the team as text only: no folders, no control characters, bounded.</summary>
-    private static string SafeName(string? clientName)
+    internal static string SafeName(string? clientName)
     {
         var name = Path.GetFileName((clientName ?? "").Replace('\\', '/'));
         name = new string([.. name.Where(c => !char.IsControl(c))]).Trim();

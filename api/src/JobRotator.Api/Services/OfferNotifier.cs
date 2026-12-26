@@ -35,6 +35,11 @@ public class OfferNotifier(AppDbContext db, IMailer mailer, IOptions<AppOptions>
             var today = Rotation.BusinessClock.Today(time.GetUtcNow());
             foreach (var offer in offers)
             {
+                if (offer.Kind == NoticeKind.ToReview)
+                {
+                    await SendToReviewAsync(offer, ct);
+                    continue;
+                }
                 if (!members.TryGetValue(offer.MemberId, out var member) || !openings.TryGetValue(offer.OpeningId, out var opening)) continue;
                 var mail = offer.Kind switch
                 {
@@ -52,6 +57,17 @@ public class OfferNotifier(AppDbContext db, IMailer mailer, IOptions<AppOptions>
         {
             log.LogError(ex, "Could not look up the details to email {Count} offers", offers.Count);
         }
+    }
+
+    /// <summary>Tells the company that people are waiting for it to accept them into a rotation group.</summary>
+    private async Task SendToReviewAsync(OfferEvent review, CancellationToken ct)
+    {
+        var to = await (from o in db.Openings.AsNoTracking()
+                        where o.Id == review.OpeningId
+                        join e in db.Employers.AsNoTracking() on o.EmployerId equals e.Id
+                        select new { o.Title, e.Contact, e.Email }).SingleOrDefaultAsync(ct);
+        if (to is null) return;
+        await TrySendAsync(MailTemplates.ToReview(to.Email, to.Contact, to.Title, review.Of, SiteUrl), $"people to review for opening {review.OpeningId}", ct);
     }
 
     /// <summary>

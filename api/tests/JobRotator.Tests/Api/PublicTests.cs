@@ -122,6 +122,7 @@ public class PublicTests(ApiFactory factory, PostgresFixture postgres) : IClassF
         var titles = body.GetProperty("jobs").EnumerateArray().Select(j => j.GetProperty("title").GetString()).ToArray();
         // Featured, then newest first; a feature that has lapsed is just an ordinary job.
         Assert.Equal(["Featured", "Newest", "Plain", "Lapsed feature"], titles);
+        Assert.Equal(["Featured"], body.GetProperty("jobs").EnumerateArray().Where(j => j.GetProperty("featured").GetBoolean()).Select(j => j.GetProperty("title").GetString()));
     }
 
     [Fact]

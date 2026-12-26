@@ -105,7 +105,7 @@ public class TrustTests(ApiFactory factory, PostgresFixture postgres) : IClassFi
     }
 
     [Fact]
-    public async Task A_new_member_is_offered_nothing_until_signed_and_confirmed()
+    public async Task A_new_member_is_offered_nothing_until_they_finish_joining()
     {
         await OpenOpeningAsync();
         var member = await JoinAsync("user_ada", "416-555-0100");
@@ -115,7 +115,8 @@ public class TrustTests(ApiFactory factory, PostgresFixture postgres) : IClassFi
 
         var signed = await As("user_ada").SignAgreementAsync("  ada   MEMBER ", Ct);
         Assert.Equal("ada MEMBER", signed.GetProperty("agreement").GetProperty("signedName").GetString());
-        Assert.Equal(0, await LineCountAsync("user_ada"));
+        // The signature alone is enough while phone numbers are not checked.
+        Assert.Equal(TrustRules.PhoneCheck ? 0 : 1, await LineCountAsync("user_ada"));
 
         // Clerk has now confirmed the number by text.
         factory.Clerk.Contacts["user_ada"] = new ClerkContact("user_ada@example.test", ["+14165550100"]);

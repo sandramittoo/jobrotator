@@ -44,7 +44,7 @@ public record MemberCounts(int Available, int Placed, int Paused, int Hired);
 public record BuyoutCounts(int Offered, int Accepted, int Declined, int Paid);
 
 /// <summary>An opening as an admin lists it: the opening, its line counts and whose it is.</summary>
-public record AdminOpening(OpeningSummary Opening, QueueCounts Counts, string EmployerName);
+public record AdminOpening(OpeningSummary Opening, QueueCounts Counts, Guid EmployerId, string EmployerName);
 
 public sealed class AdminMemberStatusValidator : AbstractValidator<AdminMemberStatusInput>
 {

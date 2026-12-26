@@ -67,12 +67,12 @@ public class JsonShapeTests
     }
 
     [Fact]
-    public void Employer_facing_line_entry_has_no_member_identity()
+    public void Employer_facing_line_entry_has_no_surname_or_contact_details()
     {
         var json = Ser(new LineEntry("Ada", [new Skill(Category.Tech, "Dev", 2)], 0, true, QueueState.Offered, null, null, null, null));
 
         Assert.Equal(
-            ["firstName", "skills", "tier", "sameCity", "state", "offeredAt", "respondBy", "stintStart", "stintEnd"],
+            ["firstName", "skills", "tier", "sameCity", "state", "offeredAt", "respondBy", "stintStart", "stintEnd", "memberId", "approved", "applied", "resume"],
             JsonDocument.Parse(json).RootElement.EnumerateObject().Select(p => p.Name));
     }
 }

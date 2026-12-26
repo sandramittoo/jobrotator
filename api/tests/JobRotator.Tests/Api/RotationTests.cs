@@ -131,12 +131,30 @@ public class RotationTests : IClassFixture<ApiFactory>, IAsyncLifetime
     private async Task<string> Status(string clerkId) =>
         (await Me(clerkId)).GetProperty("member").GetProperty("status").GetString()!;
 
-    private async Task<Guid> PostRole(object role)
+    /// <summary>Posts a role as Sam's company. For a rotation role, Sam then accepts everyone in line unless <paramref name="accept"/> is false.</summary>
+    private async Task<Guid> PostRole(object role, bool accept = true)
     {
         var res = await As("user_sam").PostAsJsonAsync("/v1/me/openings", role, Ct);
         Assert.Equal(HttpStatusCode.Created, res.StatusCode);
-        return (await Body(res)).GetProperty("opening").GetProperty("id").GetGuid();
+        var opening = (await Body(res)).GetProperty("opening");
+        var id = opening.GetProperty("id").GetGuid();
+        if (accept && opening.GetProperty("rotation").ValueKind != JsonValueKind.Null) await AcceptAll(id);
+        return id;
     }
+
+    private async Task<List<JsonElement>> Line(Guid openingId) =>
+        [.. (await Body(await As("user_sam").GetAsync($"/v1/me/openings/{openingId}/line", Ct))).GetProperty("line").EnumerateArray()];
+
+    private Task<HttpResponseMessage> Decide(Guid openingId, Guid memberId, bool accept, string? reason = null, string clerkId = "user_sam") =>
+        As(clerkId).PostAsJsonAsync($"/v1/me/openings/{openingId}/candidates/{memberId}", new { accept, reason }, Ct);
+
+    private async Task AcceptAll(Guid openingId)
+    {
+        foreach (var person in await Line(openingId))
+            Assert.Equal(HttpStatusCode.OK, (await Decide(openingId, person.GetProperty("memberId").GetGuid(), accept: true)).StatusCode);
+    }
+
+    private async Task<Guid> MemberId(string clerkId) => (await Me(clerkId)).GetProperty("member").GetProperty("id").GetGuid();
 
     private async Task<string?> Offered(Guid openingId)
     {
@@ -156,7 +174,7 @@ public class RotationTests : IClassFixture<ApiFactory>, IAsyncLifetime
     private IEnumerable<string> Subjects => Mailer.Sent.Select(m => m.Subject);
 
     [Fact]
-    public async Task Posting_a_rotation_role_offers_the_first_stint_and_tells_the_rest_of_the_group()
+    public async Task Accepting_people_into_a_rotation_role_offers_the_first_stint_and_tells_the_rest_of_the_group()
     {
         await RegisterEmployer();
         for (var i = 1; i <= 7; i++) await JoinAs($"user_{i}");
@@ -169,7 +187,15 @@ public class RotationTests : IClassFixture<ApiFactory>, IAsyncLifetime
         var opening = (await Body(res)).GetProperty("opening");
         Assert.Equal(5, opening.GetProperty("rotation").GetProperty("groupSize").GetInt32());
         Assert.Equal("Line cook", opening.GetProperty("niche").GetString());
-        Assert.Equal("user_1", await Offered(opening.GetProperty("id").GetGuid()));
+        // Nobody is offered it, or told anything, until the company has chosen.
+        var id = opening.GetProperty("id").GetGuid();
+        Assert.Null(await Offered(id));
+        Assert.Empty(Mailer.Sent);
+        Assert.Equal(7, (await Body(await As("user_sam").GetAsync("/v1/me/openings", Ct))).GetProperty("openings")[0].GetProperty("counts").GetProperty("toReview").GetInt32());
+        Assert.True((await Me("user_3")).GetProperty("lines")[0].GetProperty("inReview").GetBoolean());
+
+        await AcceptAll(id);
+        Assert.Equal("user_1", await Offered(id));
         // One offer for the first stint, and four "you are in rotation" emails: the group is five.
         Assert.Single(Subjects, s => s.StartsWith("You have an offer"));
         Assert.Equal(4, Subjects.Count(s => s.StartsWith("You are in rotation")));
@@ -330,7 +356,7 @@ public class RotationTests : IClassFixture<ApiFactory>, IAsyncLifetime
         await RegisterEmployer();
         await JoinAs("user_pastry", title: "Pastry");
         await JoinAs("user_cook");
-        var role = await PostRole(Role(niche: "Pastry"));
+        var role = await PostRole(Role(niche: "Pastry"), accept: false);
         var needsCert = await PostRole(Role(niche: "Pastry", credentials: ["Food handler"]));
 
         var roles = (await Body(await As("user_cook").GetAsync("/v1/me/member/roles", Ct))).GetProperty("roles");
@@ -415,5 +441,102 @@ public class RotationTests : IClassFixture<ApiFactory>, IAsyncLifetime
         Assert.Equal("Sushi", culinary.EnumerateArray().Last().GetString());
         await PostRole(Role(niche: "Sushi"));
         Assert.Equal(HttpStatusCode.Forbidden, (await As("user_sam").PostAsJsonAsync("/v1/admin/niches", new { field = "Culinary", name = "Ramen" }, Ct)).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_company_sees_who_is_in_its_rotation_line_and_only_the_people_it_accepts_are_offered_turns()
+    {
+        await RegisterEmployer();
+        await JoinAs("user_1", name: "Ana First");
+        await JoinAs("user_2", name: "Ben Second");
+        var role = await PostRole(Role(), accept: false);
+        var (ana, ben) = (await MemberId("user_1"), await MemberId("user_2"));
+
+        var line = await Line(role);
+        Assert.Equal(["Ana", "Ben"], line.Select(e => e.GetProperty("firstName").GetString()));
+        Assert.All(line, e => Assert.Equal(JsonValueKind.Null, e.GetProperty("approved").ValueKind));
+        Assert.DoesNotContain("First", string.Concat(line.Select(e => e.GetRawText())));
+
+        // Ben is accepted and Ana is not decided, so Ben gets the offer although Ana has waited longer.
+        Assert.Equal(HttpStatusCode.OK, (await Decide(role, ben, accept: true)).StatusCode);
+        Assert.Equal("user_2", await Offered(role));
+
+        // Turning someone down needs a reason, which staff can read.
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await Decide(role, ana, accept: false)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await Decide(role, ana, accept: false, "Needs mornings, which Ana cannot do.")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await Decide(role, ana, accept: false, "Needs mornings, which Ana cannot do.")).StatusCode);
+        Assert.Equal(0, (await Me("user_1")).GetProperty("lines").GetArrayLength());
+        await _factory.SeedAccountAsync("admin_1", JobRotator.Api.Domain.Role.Admin);
+        var pass = Assert.Single((await Body(await As("admin_1").GetAsync("/v1/admin/passes", Ct))).GetProperty("passes").EnumerateArray());
+        Assert.Equal("Ana First", pass.GetProperty("memberName").GetString());
+
+        // The company changes its mind.
+        Assert.Equal(HttpStatusCode.OK, (await Decide(role, ana, accept: true)).StatusCode);
+        Assert.False((await Me("user_1")).GetProperty("lines")[0].GetProperty("inReview").GetBoolean());
+
+        // Ben takes the stint, so he cannot be taken out until it is over.
+        Assert.Equal(HttpStatusCode.OK, (await Accept("user_2", role)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await Decide(role, ben, accept: false, "Changed our plans for now.")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Only_the_role_s_own_company_or_staff_choose_its_group_and_one_off_lines_have_no_group()
+    {
+        await RegisterEmployer();
+        await RegisterEmployer("user_other");
+        await JoinAs("user_1");
+        var member = await MemberId("user_1");
+        var oneOff = await PostRole(OneOff(20, 3, "Holiday banquet"));
+        var role = await PostRole(Role(), accept: false);
+
+        Assert.Equal(HttpStatusCode.NotFound, (await Decide(role, member, accept: true, clerkId: "user_other")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Decide(role, member, accept: true, clerkId: "user_1")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await Decide(role, Guid.NewGuid(), accept: true)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await Decide(oneOff, member, accept: true)).StatusCode);
+        Assert.Null(await Offered(role));
+
+        await _factory.SeedAccountAsync("admin_1", JobRotator.Api.Domain.Role.Admin);
+        var byStaff = await As("admin_1").PostAsJsonAsync($"/v1/admin/openings/{role}/candidates/{member}", new { accept = true }, Ct);
+        Assert.Equal(HttpStatusCode.OK, byStaff.StatusCode);
+        Assert.Equal("user_1", await Offered(role));
+        var entry = (await Body(await As("admin_1").GetAsync($"/v1/admin/openings/{role}/line", Ct))).GetProperty("line")[0];
+        Assert.True(entry.GetProperty("approved").GetBoolean());
+    }
+
+    [Fact]
+    public async Task A_company_is_emailed_once_when_someone_new_is_waiting_for_its_decision()
+    {
+        await RegisterEmployer();
+        await JoinAs("user_1");
+        await PostRole(Role());
+        Mailer.Clear();
+
+        await JoinAs("user_2");
+        await JoinAs("user_3");
+
+        var mail = Assert.Single(Mailer.Sent, m => m.Subject.Contains("to review"));
+        Assert.Equal("1 person to review: Kitchen rotation", mail.Subject);
+        Assert.Contains("user_sam@lumen.test", mail.To);
+    }
+
+    [Fact]
+    public async Task An_offer_shows_the_company_a_first_name_in_the_line_and_the_activity()
+    {
+        await RegisterEmployer();
+        await JoinAs("user_1", name: "Ana First");
+        await JoinAs("user_2", name: "Ben Second");
+        var job = await PostRole(OneOff(5, 3, "Holiday banquet"));
+
+        var line = await Line(job);
+        Assert.Equal("Ana", line[0].GetProperty("firstName").GetString());
+        // Nothing has gone out to the second person, so they are still only a place in line.
+        Assert.Equal(JsonValueKind.Null, line[1].GetProperty("firstName").ValueKind);
+        Assert.Equal(JsonValueKind.Null, line[1].GetProperty("memberId").ValueKind);
+
+        var activity = await Body(await As("user_sam").GetAsync("/v1/me/activity", Ct));
+        Assert.Equal("Ana", activity.GetProperty("next").GetProperty("firstName").GetString());
+        var offer = activity.GetProperty("events").EnumerateArray().Single(e => e.GetProperty("kind").GetString() == "offered");
+        Assert.Equal("Ana", offer.GetProperty("firstName").GetString());
+        Assert.DoesNotContain("First\"", activity.GetRawText());
     }
 }

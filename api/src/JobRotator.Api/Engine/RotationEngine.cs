@@ -160,6 +160,37 @@ public class RotationEngine(AppDbContext db, TimeProvider clock)
     }
 
     /// <summary>
+    /// The company accepts someone into a rotation role's group, or turns them down with a reason that is kept for admins,
+    /// as passes are. Give <paramref name="employerId"/> to insist the opening is that employer's; null is staff acting for
+    /// the company. Repeating the same answer changes nothing. Throws <see cref="EngineError.NotFound"/> when the opening
+    /// or the person in its line is missing, <see cref="EngineError.NothingToDecide"/> when the role is not an open
+    /// rotation role, and <see cref="EngineError.AlreadyAnswered"/> when turning down someone who has a stint booked.
+    /// </summary>
+    public async Task<IReadOnlyList<OfferEvent>> DecideAsync(
+        Guid openingId, Guid? employerId, Guid memberId, bool accept, string? reason, CancellationToken ct)
+    {
+        var result = await RunAsync(NoMembers, [openingId], u =>
+        {
+            if (!u.Openings.TryGetValue(openingId, out var opening) || (employerId is { } owner && opening.EmployerId != owner))
+                throw new EngineException(EngineError.NotFound);
+            if (opening.Rotation is null || opening.Status is not (OpeningStatus.Open or OpeningStatus.Paused))
+                throw new EngineException(EngineError.NothingToDecide);
+            var entry = opening.Queue.FirstOrDefault(e => e.MemberId == memberId) ?? throw new EngineException(EngineError.NotFound);
+            if (accept ? Queue.Approved(opening, memberId) && entry.State != QueueState.Skipped : Queue.TurnedDown(opening, memberId)) return;
+            if (!accept && entry.State == QueueState.Accepted && entry.StintEnd >= BusinessClock.Today(u.Now))
+                throw new EngineException(EngineError.AlreadyAnswered);
+
+            u.Openings[openingId] = Queue.Decide(opening, memberId, accept, u.Now);
+            if (!accept)
+                db.Passes.Add(new PassEntity
+                {
+                    Id = Guid.NewGuid(), OpeningId = openingId, EmployerId = opening.EmployerId, MemberId = memberId, Reason = reason ?? "", At = u.Now,
+                });
+        }, ct);
+        return result.Offers;
+    }
+
+    /// <summary>
     /// The employer ends the stint under way: it finishes today, and the member is free from tomorrow. Throws
     /// <see cref="EngineError.NotFound"/> unless the opening is the employer's, <see cref="EngineError.NotOffered"/>
     /// when no stint is under way, and <see cref="EngineError.AlreadyAnswered"/> when it already ends today.
@@ -409,6 +440,7 @@ public class RotationEngine(AppDbContext db, TimeProvider clock)
         var openingIds = openingRows.Select(o => o.Id).ToArray();
         await db.QueueEntries.Where(q => openingIds.Contains(q.OpeningId)).LoadAsync(ct);
         await db.RoleApplications.Where(a => openingIds.Contains(a.OpeningId)).LoadAsync(ct);
+        await db.LineDecisions.Where(d => openingIds.Contains(d.OpeningId)).LoadAsync(ct);
 
         // 3. Everything else is read after the locks, so it includes whatever the last holder committed.
         var everyone = await db.Members.AsNoTracking()
@@ -428,6 +460,7 @@ public class RotationEngine(AppDbContext db, TimeProvider clock)
             .SelectMany(o => o.Queue.Select(e => (o.Id, e.MemberId, e.State)))
             .ToDictionary(x => (x.Id, x.MemberId), x => x.State);
         var groupsBefore = u.Openings.Values.ToDictionary(o => o.Id, o => Queue.Group(o, u.Now).Select(e => e.MemberId).ToHashSet());
+        var reviewsBefore = u.Openings.Values.ToDictionary(o => o.Id, o => Queue.Counts(o).ToReview);
         var lastPlacedBefore = u.Members.ToDictionary(x => x.Key, x => x.Value.LastPlaced);
 
         // 4. The action, then the demo's rerun over every open opening. Offers held by anyone no longer
@@ -467,6 +500,11 @@ public class RotationEngine(AppDbContext db, TimeProvider clock)
                 if (e.State == QueueState.Expired && was == QueueState.Offered) expired++;
             }
             if (opening.Rotation is not null) offers.AddRange(RotationNotices(u, opening, before, groupsBefore.GetValueOrDefault(opening.Id) ?? [], lastPlacedBefore, offers));
+            // The company hears once when its list to review goes from empty to not, so a busy line is one email, not many.
+            // A role posted just now is not in reviewsBefore: whoever posted it is looking at the list.
+            if (opening.Status == OpeningStatus.Open && reviewsBefore.TryGetValue(opening.Id, out var reviews) && reviews == 0
+                && Queue.Counts(opening).ToReview is > 0 and var waiting)
+                offers.Add(new OfferEvent(Guid.Empty, opening.Id, default, NoticeKind.ToReview, Of: waiting));
         }
 
         if (u.ErrorAfterCommit is { } error) throw new EngineException(error, offers);

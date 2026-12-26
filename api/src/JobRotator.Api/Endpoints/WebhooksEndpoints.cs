@@ -15,7 +15,7 @@ using WebHeaderCollection = System.Net.WebHeaderCollection;
 
 namespace JobRotator.Api.Endpoints;
 
-/// <summary>Clerk tells us when someone changes their email or deletes their sign-in. Stripe's webhook lives with payments.</summary>
+/// <summary>Clerk tells us when someone signs up, changes their name or email, or deletes their sign-in. Stripe's webhook lives with payments.</summary>
 public static class WebhooksEndpoints
 {
     public const string Actor = "webhook:clerk";
@@ -79,8 +79,12 @@ public static class WebhooksEndpoints
 
             switch (type)
             {
+                case "user.created":
+                    await sync.SaveUserAsync(data, ct);
+                    break;
                 case "user.updated":
-                    await sync.UpdateEmailAsync(clerkId, PrimaryEmail(data), ct);
+                    await sync.SaveUserAsync(data, ct);
+                    await sync.UpdateEmailAsync(clerkId, ClerkPerson.PrimaryEmail(data), ct);
                     break;
                 case "user.deleted":
                     await sync.DeleteAsync(clerkId, ct);
@@ -92,17 +96,6 @@ public static class WebhooksEndpoints
 
     private static string? Text(JsonElement element, string name) =>
         element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
-
-    /// <summary>The address Clerk marks as primary, or null when the payload does not say.</summary>
-    private static string? PrimaryEmail(JsonElement user)
-    {
-        if (Text(user, "primary_email_address_id") is not { } primaryId
-            || !user.TryGetProperty("email_addresses", out var list) || list.ValueKind != JsonValueKind.Array)
-            return null;
-        foreach (var entry in list.EnumerateArray())
-            if (Text(entry, "id") == primaryId && Text(entry, "email_address") is { Length: > 0 } email) return email.Trim();
-        return null;
-    }
 }
 
 /// <summary>
@@ -111,6 +104,12 @@ public static class WebhooksEndpoints
 public class ClerkUserSync(
     AppDbContext db, RotationEngine engine, OfferNotifier notifier, IStorage storage, IStripeGateway stripe, TimeProvider time, ILogger<ClerkUserSync> log)
 {
+    /// <summary>Puts the person in the users table, or brings their name and email there up to date.</summary>
+    public async Task SaveUserAsync(JsonElement user, CancellationToken ct)
+    {
+        if (ClerkPerson.Read(user, time.GetUtcNow()) is { } person) await db.SaveUserAsync(person, ct);
+    }
+
     /// <summary>Copies a changed primary email onto the member or employer. A person who is unknown, or whose email did not change, is skipped.</summary>
     public async Task UpdateEmailAsync(string clerkId, string? email, CancellationToken ct)
     {
@@ -149,6 +148,9 @@ public class ClerkUserSync(
     /// </summary>
     public async Task DeleteAsync(string clerkId, CancellationToken ct)
     {
+        // First and on its own: someone who signed up but never made a profile has no account row to find.
+        await db.Users.Where(u => u.ClerkUserId == clerkId).ExecuteDeleteAsync(ct);
+
         var account = await db.Accounts.AsNoTracking().FirstOrDefaultAsync(a => a.ClerkUserId == clerkId, ct);
         if (account is null) return;
         if (account.MemberId is { } memberId) await DeleteMemberAsync(memberId, ct);
@@ -189,7 +191,8 @@ public class ClerkUserSync(
 
         // Files go before the rows that name them: if anything fails from here on, the rows are still there to list the keys again on the retry.
         var proofKeys = await db.Credentials.AsNoTracking().Where(c => c.MemberId == memberId && c.ProofKey != null).Select(c => c.ProofKey!).ToListAsync(ct);
-        await DeleteFilesAsync([.. proofKeys, .. await EmailedFileKeysAsync(member.Email, ct)], ct);
+        var resumeKeys = await db.Members.AsNoTracking().Where(m => m.Id == memberId && m.ResumeKey != null).Select(m => m.ResumeKey!).ToListAsync(ct);
+        await DeleteFilesAsync([.. proofKeys, .. resumeKeys, .. await EmailedFileKeysAsync(member.Email, ct)], ct);
 
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await DeleteEmailedRecordsAsync(member.Email, ct);
@@ -213,6 +216,11 @@ public class ClerkUserSync(
                 .SetProperty(m => m.Phone, "")
                 .SetProperty(m => m.Headline, "")
                 .SetProperty(m => m.About, "")
+                .SetProperty(m => m.ResumeKey, (string?)null)
+                .SetProperty(m => m.ResumeName, (string?)null)
+                .SetProperty(m => m.ResumeSize, (long?)null)
+                .SetProperty(m => m.BuiltResume, (string?)null)
+                .SetProperty(m => m.ResumeUploadedAt, (DateTimeOffset?)null)
                 .SetProperty(m => m.ReferredBy, "")
                 .SetProperty(m => m.Groups, Array.Empty<Group>())
                 .SetProperty(m => m.Status, status), ct);

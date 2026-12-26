@@ -12,24 +12,27 @@ using Xunit;
 namespace JobRotator.Tests.Infrastructure;
 
 /// <summary>
-/// One Postgres container for the whole test run, migrated once. Test classes that touch data share the
+/// One Postgres container for the whole test run, migrated once. Set TEST_DATABASE_URL to an empty, throwaway database to run without Docker. Test classes that touch data share the
 /// <see cref="Collection"/> collection (so they never run at the same time) and call <see cref="ResetAsync"/> between tests.
 /// </summary>
 public sealed class PostgresFixture : IAsyncLifetime
 {
     public const string Collection = "Database";
 
-    private readonly PostgreSqlContainer _container = new PostgreSqlBuilder("postgres:17").Build();
+    private static readonly string? External = Environment.GetEnvironmentVariable("TEST_DATABASE_URL") is { Length: > 0 } url ? url : null;
+
+    private readonly PostgreSqlContainer? _container = External is null ? new PostgreSqlBuilder("postgres:17").Build() : null;
     private Respawner? _respawner;
 
     /// <summary>Railway-style URL, so tests exercise the same DATABASE_URL conversion production uses.</summary>
-    public string DatabaseUrl =>
+    public string DatabaseUrl => External ??
         $"postgres://{PostgreSqlBuilder.DefaultUsername}:{PostgreSqlBuilder.DefaultPassword}" +
-        $"@{_container.Hostname}:{_container.GetMappedPublicPort(PostgreSqlBuilder.PostgreSqlPort)}/{PostgreSqlBuilder.DefaultDatabase}";
+        $"@{_container!.Hostname}:{_container.GetMappedPublicPort(PostgreSqlBuilder.PostgreSqlPort)}/{PostgreSqlBuilder.DefaultDatabase}";
 
     public async ValueTask InitializeAsync()
     {
-        await _container.StartAsync();
+        if (_container is not null) await _container.StartAsync();
+        else RefuseSharedDatabase();
 
         await using (var dataSource = DbSetup.CreateDataSource(DatabaseUrl))
         await using (var db = new AppDbContext(DbSetup.Options(dataSource).Options))
@@ -62,5 +65,15 @@ public sealed class PostgresFixture : IAsyncLifetime
         return connection;
     }
 
-    public async ValueTask DisposeAsync() => await _container.DisposeAsync();
+    /// <summary>Every test wipes the tables, so only a database on this machine is ever accepted.</summary>
+    private static void RefuseSharedDatabase()
+    {
+        if (!Uri.TryCreate(External, UriKind.Absolute, out var uri) || !uri.IsLoopback)
+            throw new InvalidOperationException("TEST_DATABASE_URL must be a postgres:// URL on this machine: the tests delete every row in it.");
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_container is not null) await _container.DisposeAsync();
+    }
 }

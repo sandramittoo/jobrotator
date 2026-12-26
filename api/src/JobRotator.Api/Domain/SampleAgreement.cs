@@ -25,6 +25,7 @@ public static class SampleAgreement
 
         ## How the line works
         - Your place is set by skill match, then city, then how long you have waited. Nobody can move you ahead by hand, and your plan never changes your place.
+        - For a rotation role, the company chooses who joins its group. After that, turns go to whoever has waited longest.
         - Saying no to an offer passes it to the next person. It never costs you your place in other lines.
         - After a placement you go to the back of the line and can be offered work again.
 
@@ -32,7 +33,7 @@ public static class SampleAgreement
         The company you are placed with pays you for the work you do, at the rate shown on the offer. Tell us straight away if you are not paid what was agreed.
 
         ## Your information
-        A company sees your name and contact details only after you say yes to its offer. The privacy policy explains the rest.
+        A company sees your first name when it offers you work, when you apply to its role, or when you are in line for its rotation group. It can then open the resume on your profile, if you add one, including any contact details you put in it. Nobody else in the line sees them. The privacy policy explains the rest.
 
         ## Ending this agreement
         You can pause or close your account at any time. Job Rotator can suspend an account that breaks this agreement, after telling you why.

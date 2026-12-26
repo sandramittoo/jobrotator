@@ -27,7 +27,7 @@ Job Rotator's difference: transitional stints with a fair, automatic order. "Eve
 ## Non-goals
 
 - Shift grabbing (first to tap wins).
-- Companies hand-picking people from the line.
+- Companies choosing whose turn it is. (Changed 2026-12-23: a company now chooses who is in its rotation group; the order inside the group stays rule-based.)
 - Ratings or reviews of workers.
 
 ## Anti-goals (a failure even if it works)
@@ -56,7 +56,7 @@ Job Rotator's difference: transitional stints with a fair, automatic order. "Eve
 
 ### Rotation roles and groups
 - When posting, a company chooses the role type: cover (today's behaviour) or **rotation**. A rotation role sets a group size (5 to 7) and a stint length (from 2 weeks to 3 months).
-- The top people in the line, up to the group size, are offered stints in turn, using today's offer and answer-window rules. Each works their stint and is paid by the company; the next one starts when it ends.
+- The company accepts people into the group (added 2026-12-23). The accepted people, up to the group size, are offered stints in turn, using today's offer and answer-window rules. Each works their stint and is paid by the company; the next one starts when it ends.
 
 ### Order
 1. Whoever has waited longest since their last stint, or since the day they joined if they have never had one.
@@ -70,7 +70,7 @@ Job Rotator's difference: transitional stints with a fair, automatic order. "Eve
 - End a stint early.
 - Keep someone through a buyout (unchanged).
 - Pass on the next person, with a written reason. Passes are logged and shown to Sandra in the admin view, so a pattern of skipping fair-chance candidates is visible.
-- It cannot pick people out of the line.
+- Accept who joins a rotation group, or turn someone down with a written reason, logged with the passes (added 2026-12-23). It cannot change the order of turns, or choose people on a one-off line.
 
 ### "You are in rotation" notice
 - On the member dashboard, a clear banner whenever the member is in a rotation group: "You are in rotation for Warehouse associate at [company]", with their turn ("You are 3rd of 6" or "Your stint: Jan 5 to Jan 19").
@@ -79,7 +79,7 @@ Job Rotator's difference: transitional stints with a fair, automatic order. "Eve
 ## Constraints
 
 - Same engine guarantees as today: every line-changing action in one transaction with row locks; the TypeScript rules in `src/lib/platform/rotation.ts` and the C# port stay identical, and the demo store keeps working.
-- Employers still never see a member's private details.
+- Employers see no contact details from a profile before a yes. They see a first name and resume under the rule in "Choosing the group" below.
 - Sample data is kept (Kimani's rule).
 
 ## Left to the builder
@@ -108,3 +108,16 @@ Rules: `api/src/JobRotator.Api/Rotation/{Niches,Eligibility,Queue}.cs`, mirrored
 - **Emails:** an offer for a stint gives its dates; "You are in rotation" when someone joins a group (not if they got an offer at the same moment); "Your stint starts" a day or two before (once, claimed like offer reminders); "Your stint has ended" when they are back in line.
 - **Pay:** the company pays the person directly (open question 1, default kept).
 - Migration `RotationGroups` adds the columns, the three tables and the `skipped` line state.
+
+## Choosing the group and resumes (2026-12-23)
+
+Asked for by Kimani: a candidate could accept, but the company could not, and it never saw a resume.
+
+- **Choosing:** on a rotation role everyone who matches or applies starts "to review". Nobody is offered a turn until the company accepts them, and among accepted people the longest wait still goes first. There is no cap on accepting: extra people wait for a place. One-off and cover lines still offer automatically, so same-day cover stays fast.
+- **Turning down** needs a reason (10 to 500 characters), kept in `passes` for staff. It takes back an open offer and lasts across rounds until the company accepts the person after all. Someone with a stint booked cannot be turned down until it is over.
+- **Answers** live in `line_decisions` (role, person, accepted, time). The migration counts everyone already offered a turn on a running role as accepted, so no group stops. Staff can answer for a company.
+- **Names:** a company sees a first name when it is choosing a group, when the person applied to the role, or once the work has been offered to them. Everyone else on a one-off line is "Candidate 3". Surname, email and phone still come with a yes.
+- **Resumes:** a member keeps one on their profile (PDF, DOCX or a CV from the builder). A company can open it when it can see the name and the role is still running, or the person said yes. Links last five minutes and every read by a company or staff is in `audit_log`.
+- **Job board applications** are listed under their opening for the company, with contact details and CV. Before this only admins saw them.
+- **Email:** the company gets one when its list to review goes from empty to not empty.
+- Migration `GroupDecisionsAndResumes`. Routes in `Endpoints/CandidatesEndpoints.cs`.

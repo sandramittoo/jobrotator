@@ -17,12 +17,21 @@ public sealed record CheckoutRequest(
     IReadOnlyDictionary<string, string> Metadata, string? CustomerEmail, string SuccessUrl, string CancelUrl,
     IReadOnlyList<string> PaymentMethodTypes);
 
-/// <summary>What a finished Checkout session says about the money: whether it was paid, and how much.</summary>
-public sealed record CheckoutStatus(bool Paid, long AmountCents, string Currency);
+/// <summary>
+/// What a finished Checkout session says about the money: whether it was paid, and how much. <paramref name="Session"/> is
+/// Stripe's own record (with the subscription, if it started one), so what was bought can be recorded from it.
+/// </summary>
+public sealed record CheckoutStatus(bool Paid, long AmountCents, string Currency, Session? Session = null);
 
-/// <summary>The one thing the API asks Stripe to create. Tests swap it for a fake so nothing calls Stripe.</summary>
+/// <summary>Everything the API asks of Stripe. Tests swap it for a fake so nothing calls Stripe.</summary>
 public interface IStripeGateway
 {
+    /// <summary>Whether anything can be bought on this deployment.</summary>
+    bool Enabled { get; }
+
+    /// <summary>Whether the key is a test key, so no real money moves and the site can say so.</summary>
+    bool TestMode { get; }
+
     /// <summary>Opens a Checkout session and returns its hosted page URL.</summary>
     Task<string> CreateCheckoutAsync(CheckoutRequest request, CancellationToken ct);
 
@@ -31,6 +40,12 @@ public interface IStripeGateway
 
     /// <summary>Looks up a Checkout session by id, so the site can confirm a payment without trusting its own URL. Null when Stripe does not know the id.</summary>
     Task<CheckoutStatus?> GetCheckoutAsync(string sessionId, CancellationToken ct);
+
+    /// <summary>Stops a subscription renewing (it runs to the end of the paid month), or lets it renew again. Returns it as it now is.</summary>
+    Task<Subscription> SetCancelAtPeriodEndAsync(string subscriptionId, bool cancel, CancellationToken ct);
+
+    /// <summary>Moves a subscription to another plan's price from now on, and lets it renew. Returns it as it now is.</summary>
+    Task<Subscription> ChangePlanAsync(string subscriptionId, MembershipId plan, CancellationToken ct);
 }
 
 /// <summary>The packages employers can buy and the prices members pay, ported from <c>src/lib/plans.ts</c> and <c>src/lib/platform/membership.ts</c>.</summary>
@@ -88,18 +103,37 @@ public sealed class DisabledStripeGateway : IStripeGateway
 {
     public const string Message = "Payments are not set up yet.";
 
+    public bool Enabled => false;
+
+    public bool TestMode => false;
+
     public Task<string> CreateCheckoutAsync(CheckoutRequest request, CancellationToken ct) => throw new ApiException(503, Message);
 
     public Task CancelSubscriptionAsync(string subscriptionId, CancellationToken ct) => Task.CompletedTask;
 
     public Task<CheckoutStatus?> GetCheckoutAsync(string sessionId, CancellationToken ct) => throw new ApiException(503, Message);
+
+    public Task<Subscription> SetCancelAtPeriodEndAsync(string subscriptionId, bool cancel, CancellationToken ct) => throw new ApiException(503, Message);
+
+    public Task<Subscription> ChangePlanAsync(string subscriptionId, MembershipId plan, CancellationToken ct) => throw new ApiException(503, Message);
 }
 
 /// <summary>Talks to Stripe with STRIPE_SECRET_KEY. The client is built on first use, so the key is only needed when a session is opened.</summary>
-public sealed class StripeGateway(IOptions<AppOptions> options) : IStripeGateway
+public sealed class StripeGateway(IOptions<AppOptions> options, IHostEnvironment env) : IStripeGateway
 {
-    private SessionService? _sessions;
-    private SubscriptionService? _subscriptions;
+    private StripeClient? _client;
+
+    public bool Enabled => !string.IsNullOrWhiteSpace(options.Value.StripeSecretKey);
+
+    public bool TestMode => options.Value.StripeSecretKey?.Contains("_test_", StringComparison.Ordinal) == true;
+
+    private StripeClient Client()
+    {
+        var key = options.Value.StripeSecretKey;
+        if (string.IsNullOrWhiteSpace(key)) throw new ApiException(503, "Stripe is not configured on this deployment.");
+        var standIn = env.IsDevelopment() && !string.IsNullOrWhiteSpace(options.Value.StripeApiBase) ? options.Value.StripeApiBase : null;
+        return _client ??= standIn is null ? new StripeClient(key) : new StripeClient(key, apiBase: standIn);
+    }
 
     /// <summary>Stripe answers 404 / resource_missing for an unknown subscription, and 400 "A canceled subscription can only update..." for one already cancelled.</summary>
     private static bool AlreadyEnded(StripeException ex) =>
@@ -110,12 +144,10 @@ public sealed class StripeGateway(IOptions<AppOptions> options) : IStripeGateway
 
     public async Task CancelSubscriptionAsync(string subscriptionId, CancellationToken ct)
     {
-        var key = options.Value.StripeSecretKey;
-        if (string.IsNullOrWhiteSpace(key)) throw new ApiException(503, "Stripe is not configured on this deployment.");
-        _subscriptions ??= new SubscriptionService(new StripeClient(key));
+        var subscriptions = new SubscriptionService(Client());
         try
         {
-            await _subscriptions.CancelAsync(subscriptionId, cancellationToken: ct);
+            await subscriptions.CancelAsync(subscriptionId, cancellationToken: ct);
         }
         catch (StripeException ex) when (AlreadyEnded(ex))
         {
@@ -125,13 +157,11 @@ public sealed class StripeGateway(IOptions<AppOptions> options) : IStripeGateway
 
     public async Task<CheckoutStatus?> GetCheckoutAsync(string sessionId, CancellationToken ct)
     {
-        var key = options.Value.StripeSecretKey;
-        if (string.IsNullOrWhiteSpace(key)) throw new ApiException(503, "Stripe is not configured on this deployment.");
-        _sessions ??= new SessionService(new StripeClient(key));
+        var sessions = new SessionService(Client());
         try
         {
-            var session = await _sessions.GetAsync(sessionId, cancellationToken: ct);
-            return new CheckoutStatus(session.PaymentStatus == "paid", session.AmountTotal ?? 0, (session.Currency ?? PlanCatalog.Currency).ToUpperInvariant());
+            var session = await sessions.GetAsync(sessionId, new SessionGetOptions { Expand = ["subscription"] }, cancellationToken: ct);
+            return new CheckoutStatus(session.PaymentStatus == "paid", session.AmountTotal ?? 0, (session.Currency ?? PlanCatalog.Currency).ToUpperInvariant(), session);
         }
         catch (StripeException ex) when (ex.HttpStatusCode == System.Net.HttpStatusCode.NotFound || ex.StripeError?.Code == "resource_missing")
         {
@@ -139,11 +169,44 @@ public sealed class StripeGateway(IOptions<AppOptions> options) : IStripeGateway
         }
     }
 
+    public async Task<Subscription> SetCancelAtPeriodEndAsync(string subscriptionId, bool cancel, CancellationToken ct) =>
+        await new SubscriptionService(Client()).UpdateAsync(subscriptionId, new SubscriptionUpdateOptions { CancelAtPeriodEnd = cancel }, cancellationToken: ct);
+
+    public async Task<Subscription> ChangePlanAsync(string subscriptionId, MembershipId plan, CancellationToken ct)
+    {
+        var subscriptions = new SubscriptionService(Client());
+        var current = await subscriptions.GetAsync(subscriptionId, cancellationToken: ct);
+        // Checkout makes a product from the name it is given; a price added to a subscription needs one that already exists.
+        var product = await new ProductService(Client()).CreateAsync(new ProductCreateOptions
+        {
+            Name = $"Job Rotator: {PlanCatalog.MembershipName(plan)} membership",
+            Description = PlanCatalog.MembershipWho(plan),
+        }, cancellationToken: ct);
+        return await subscriptions.UpdateAsync(subscriptionId, new SubscriptionUpdateOptions
+        {
+            CancelAtPeriodEnd = false,
+            Items =
+            [
+                new SubscriptionItemOptions
+                {
+                    Id = current.Items.Data[0].Id,
+                    PriceData = new SubscriptionItemPriceDataOptions
+                    {
+                        Currency = PlanCatalog.Currency.ToLowerInvariant(),
+                        Product = product.Id,
+                        UnitAmount = PlanCatalog.MembershipCents(plan),
+                        Recurring = new SubscriptionItemPriceDataRecurringOptions { Interval = "month" },
+                    },
+                },
+            ],
+            // Stripe merges metadata, so the member id stays; webhooks read the plan from here.
+            Metadata = new Dictionary<string, string> { ["plan"] = plan.ToString().ToLowerInvariant() },
+        }, cancellationToken: ct);
+    }
+
     public async Task<string> CreateCheckoutAsync(CheckoutRequest r, CancellationToken ct)
     {
-        var key = options.Value.StripeSecretKey;
-        if (string.IsNullOrWhiteSpace(key)) throw new ApiException(503, "Stripe is not configured on this deployment.");
-        _sessions ??= new SessionService(new StripeClient(key));
+        var sessions = new SessionService(Client());
 
         var metadata = new Dictionary<string, string>(r.Metadata);
         var createOptions = new SessionCreateOptions
@@ -172,20 +235,28 @@ public sealed class StripeGateway(IOptions<AppOptions> options) : IStripeGateway
         };
         // This SDK version has no typed field for it, but the API still takes it.
         for (var i = 0; i < r.PaymentMethodTypes.Count; i++) createOptions.AddExtraParam($"payment_method_types[{i}]", r.PaymentMethodTypes[i]);
-        var session = await _sessions.CreateAsync(createOptions, cancellationToken: ct);
+        var session = await sessions.CreateAsync(createOptions, cancellationToken: ct);
         return session.Url ?? throw new InvalidOperationException("Stripe returned a session with no URL.");
     }
 }
 
 /// <summary>
-/// Applies a verified Stripe event. The event id and its effect are written in one transaction, so a redelivery, or two
-/// deliveries at once, applies it once. Payments only record the money relationship: nothing here touches a line or a member's
+/// Records what Stripe says was paid, from a verified webhook or from a session looked up at Stripe when the buyer comes back.
+/// Whichever arrives first records it and the other finds it done, so the site never waits on a webhook. The event id and its
+/// effect are written in one transaction, so a redelivery, or two deliveries at once, applies it once. Payments only record the money relationship: nothing here touches a line or a member's
 /// eligibility, so a lapsed subscription never costs anyone their place.
 /// </summary>
-public sealed class StripeWebhookProcessor(AppDbContext db, TimeProvider time, ILogger<StripeWebhookProcessor> log)
+public sealed class StripeWebhookProcessor(
+    AppDbContext db, TimeProvider time, IStripeGateway stripe, IMailer mailer, IOptions<AppOptions> options, ILogger<StripeWebhookProcessor> log)
 {
     private const string Paid = "paid";
-    private const string Canceled = "canceled";
+    public const string Canceled = "canceled";
+
+    /// <summary>A subscription that still charges, or still tries to: a member with one must not be sold a second.</summary>
+    public static bool Live(string status) => status is "active" or "trialing" or "past_due" or "unpaid";
+
+    /// <summary>Things to do once the records are saved: emails, and ending a subscription that a newer one replaced.</summary>
+    private readonly List<Func<CancellationToken, Task>> _after = [];
 
     public async Task ProcessAsync(Event stripeEvent, CancellationToken ct)
     {
@@ -206,28 +277,107 @@ public sealed class StripeWebhookProcessor(AppDbContext db, TimeProvider time, I
             case Session session when stripeEvent.Type == EventTypes.CheckoutSessionCompleted:
                 await RecordPaymentAsync(session, ct);
                 break;
+            case Invoice invoice when stripeEvent.Type == EventTypes.InvoicePaid:
+                await RecordRenewalAsync(invoice, ct);
+                break;
             case Subscription sub when stripeEvent.Type is EventTypes.CustomerSubscriptionCreated or EventTypes.CustomerSubscriptionUpdated or EventTypes.CustomerSubscriptionDeleted:
                 await RecordSubscriptionAsync(sub, deleted: stripeEvent.Type == EventTypes.CustomerSubscriptionDeleted, new DateTimeOffset(DateTime.SpecifyKind(stripeEvent.Created, DateTimeKind.Utc)), ct);
                 break;
         }
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
+        await FinishAsync(ct);
+    }
+
+    /// <summary>
+    /// Records a session just looked up at Stripe, as its webhook would. Safe to call for any session and any number of times:
+    /// one that is unpaid, or was not opened by this API, or is already recorded, changes nothing.
+    /// </summary>
+    public async Task ConfirmAsync(Session session, CancellationToken ct)
+    {
+        if (session.PaymentStatus != Paid || session.Metadata?.ContainsKey("kind") != true) return;
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await RecordPaymentAsync(session, ct);
+        if (session.Subscription is { } sub) await RecordSubscriptionAsync(sub, deleted: sub.Status == Canceled, Now(), ct);
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        await FinishAsync(ct);
+    }
+
+    /// <summary>Records a subscription as Stripe just returned it, after this API changed it.</summary>
+    public async Task ApplyAsync(Subscription sub, CancellationToken ct)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await RecordSubscriptionAsync(sub, deleted: sub.Status == Canceled, Now(), ct);
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        await FinishAsync(ct);
+    }
+
+    /// <summary>Now in whole seconds, which is how Stripe dates its events, so an event in this same second is not taken for an older one.</summary>
+    private DateTimeOffset Now() => DateTimeOffset.FromUnixTimeSeconds(time.GetUtcNow().ToUnixTimeSeconds());
+
+    /// <summary>None of this may undo a recorded payment, so a failure is logged and the rest still runs.</summary>
+    private async Task FinishAsync(CancellationToken ct)
+    {
+        foreach (var step in _after)
+        {
+            try
+            {
+                await step(ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                log.LogError(ex, "A step after recording a payment failed");
+            }
+        }
+        _after.Clear();
+    }
+
+    /// <summary>First half of the lock key for one Stripe payment; see <see cref="SubscriptionLockNamespace"/>.</summary>
+    private const int PaymentLockNamespace = 4245;
+
+    /// <summary>One writer per payment: the webhook and the returning buyer can arrive together, and only the first may record it.</summary>
+    private async Task<bool> AlreadyRecordedAsync(string stripeId, CancellationToken ct)
+    {
+        await db.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock({PaymentLockNamespace}, hashtext({stripeId}))", ct);
+        return await db.Payments.AnyAsync(p => p.StripeSessionId == stripeId, ct);
+    }
+
+    /// <summary>A membership's second and later months. The first month is the Checkout session, already recorded from there.</summary>
+    private async Task RecordRenewalAsync(Invoice invoice, CancellationToken ct)
+    {
+        if (invoice.BillingReason != "subscription_cycle" || invoice.AmountPaid <= 0) return;
+        var meta = invoice.Parent?.SubscriptionDetails?.Metadata ?? [];
+        if (meta.GetValueOrDefault("kind") != "membership" || await AlreadyRecordedAsync(invoice.Id, ct)) return;
+        db.Payments.Add(new PaymentEntity
+        {
+            Id = Guid.NewGuid(),
+            Kind = "membership",
+            StripeSessionId = invoice.Id,
+            AmountCents = invoice.AmountPaid,
+            Currency = (invoice.Currency ?? PlanCatalog.Currency).ToUpperInvariant(),
+            Status = Paid,
+            MemberId = await ExistingIdAsync(meta.GetValueOrDefault("memberId"), db.Members.Select(m => m.Id), ct),
+            PlanId = meta.GetValueOrDefault("plan") ?? "",
+            CreatedAt = time.GetUtcNow(),
+        });
     }
 
     private async Task RecordPaymentAsync(Session session, CancellationToken ct)
     {
         var meta = session.Metadata ?? [];
         var kind = meta.GetValueOrDefault("kind");
-        if (kind is not ("advert" or "membership"))
+        if (kind is not ("advert" or "membership" or "buyout"))
         {
             log.LogWarning("Ignoring checkout session {Session}: it was not opened by this API", session.Id);
             return;
         }
-        if (await db.Payments.AnyAsync(p => p.StripeSessionId == session.Id, ct)) return;
+        if (await AlreadyRecordedAsync(session.Id, ct)) return;
 
         var employerId = await ExistingIdAsync(meta.GetValueOrDefault("employerId"), db.Employers.Select(e => e.Id), ct);
         var memberId = await ExistingIdAsync(meta.GetValueOrDefault("memberId"), db.Members.Select(m => m.Id), ct);
-        var planId = (kind == "advert" ? meta.GetValueOrDefault("planId") : meta.GetValueOrDefault("plan")) ?? "";
+        var planId = kind switch { "advert" => meta.GetValueOrDefault("planId"), "membership" => meta.GetValueOrDefault("plan"), _ => "buyout" } ?? "";
         var paid = session.PaymentStatus == Paid;
         db.Payments.Add(new PaymentEntity
         {
@@ -245,6 +395,39 @@ public sealed class StripeWebhookProcessor(AppDbContext db, TimeProvider time, I
 
         if (kind == "advert" && planId == PlanCatalog.Featured && paid && Guid.TryParse(meta.GetValueOrDefault("openingId"), out var openingId))
             await FeatureOpeningAsync(openingId, employerId, ct);
+        if (kind == "buyout" && paid && Guid.TryParse(meta.GetValueOrDefault("buyoutId"), out var buyoutId))
+            await FundBuyoutAsync(buyoutId, employerId, ct);
+        if (kind == "advert" && paid) TellAboutAdvert(session, planId, meta.ContainsKey("openingId"));
+    }
+
+    /// <summary>The company has paid what it promised. Only its own payment for its own buyout counts, and only the first.</summary>
+    private async Task FundBuyoutAsync(Guid buyoutId, Guid? payer, CancellationToken ct)
+    {
+        var buyout = await db.Buyouts.FirstOrDefaultAsync(b => b.Id == buyoutId, ct);
+        if (buyout is null || payer is null || buyout.EmployerId != payer)
+        {
+            log.LogWarning("A payment named buyout {Buyout}, which is missing or not the payer's; it was not marked as funded", buyoutId);
+            return;
+        }
+        if (buyout.FundedAt is not null) log.LogWarning("Buyout {Buyout} was paid for twice; the second payment should be refunded", buyoutId);
+        buyout.FundedAt ??= time.GetUtcNow();
+    }
+
+    /// <summary>
+    /// Someone bought an advert with no opening behind it yet, so a person has to set it up: the team is told who paid, and the
+    /// buyer is told what happens next. An advert for an opening is already in place, so only the team hears of it.
+    /// </summary>
+    private void TellAboutAdvert(Session session, string planId, bool forOpening)
+    {
+        var plan = PlanCatalog.FindAdvert(planId);
+        var buyer = session.CustomerDetails?.Email ?? session.CustomerEmail;
+        var amount = MailTemplates.Money(session.AmountTotal ?? 0);
+        if (options.Value.ContactInbox is { Length: > 0 } inbox)
+            _after.Add(ct => mailer.SendAsync(MailTemplates.TeamNotification($"Advert paid: {plan?.Name ?? planId}",
+                [("Package", plan?.Name ?? planId), ("Paid", amount), ("Buyer", session.CustomerDetails?.Name), ("Email", buyer),
+                 ("Next step", forOpening ? "Nothing: the opening is already featured." : "Email the buyer to set up the listing.")], buyer) with { To = [inbox] }, ct));
+        if (!forOpening && !string.IsNullOrWhiteSpace(buyer))
+            _after.Add(ct => mailer.SendAsync(MailTemplates.AdvertPaid(buyer, session.CustomerDetails?.Name, plan?.Name ?? planId, amount, options.Value.SiteUrl), ct));
     }
 
     /// <summary>The id when a row with it exists, else null, so a deleted employer or member never makes the payment itself unrecordable.</summary>
@@ -293,6 +476,13 @@ public sealed class StripeWebhookProcessor(AppDbContext db, TimeProvider time, I
             if (deleted && row.StripeSubscriptionId != sub.Id && row.Status != Canceled) return;
         }
 
+        // Paid twice, from two tabs say: the newer one is kept and the older must stop charging.
+        if (!deleted && row?.StripeSubscriptionId is { } older && older != sub.Id && Live(row.Status) && Live(sub.Status))
+        {
+            log.LogWarning("Member {Member} started a second subscription; ending the first", memberId);
+            _after.Add(token => stripe.CancelSubscriptionAsync(older, token));
+        }
+
         var isNew = row is null;
         if (row is null) db.Subscriptions.Add(row = new SubscriptionEntity { MemberId = memberId });
         row.Plan = Enum.TryParse<MembershipId>(meta.GetValueOrDefault("plan"), ignoreCase: true, out var plan) ? plan
@@ -300,6 +490,8 @@ public sealed class StripeWebhookProcessor(AppDbContext db, TimeProvider time, I
         row.StripeCustomerId = sub.CustomerId;
         row.StripeSubscriptionId = sub.Id;
         row.Status = deleted ? Canceled : sub.Status;
+        // Newer Stripe versions say when it will end instead of raising the flag.
+        row.CancelAtPeriodEnd = !deleted && (sub.CancelAtPeriodEnd || sub.CancelAt is not null);
         row.LastEventAt = at;
         row.CurrentPeriodEnd = sub.Items?.Data?.Select(i => (DateTime?)i.CurrentPeriodEnd).FirstOrDefault() is { } end
             ? new DateTimeOffset(DateTime.SpecifyKind(end, DateTimeKind.Utc))

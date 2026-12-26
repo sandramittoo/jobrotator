@@ -14,6 +14,20 @@ public class AccountEntity
     public DateTimeOffset CreatedAt { get; set; }
 }
 
+/// <summary>
+/// Everyone who has signed up, from the moment Clerk creates their sign-in, whether or not they went on to make a profile.
+/// A copy of what Clerk holds, kept so staff can see who is who in the database; nothing decides access from it.
+/// </summary>
+public class UserEntity
+{
+    public string ClerkUserId { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string? Email { get; set; }
+    public DateTimeOffset SignedUpAt { get; set; }
+    /// <summary>When Clerk last changed this person. An event older than this is ignored, since webhooks can arrive out of order.</summary>
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+
 public class MemberEntity
 {
     public Guid Id { get; set; }
@@ -45,6 +59,16 @@ public class MemberEntity
     /// <summary>The number Clerk confirmed by text message, in E.164. Unique, so one person cannot hold two accounts.</summary>
     public string? PhoneE164 { get; set; }
     public DateTimeOffset? PhoneVerifiedAt { get; set; }
+
+    /// <summary>
+    /// The member's resume: a stored file (<see cref="ResumeKey"/>) or one made in the CV builder (<see cref="BuiltResume"/>,
+    /// JSON text stored as jsonb). Never both. Companies open it from a line this member is in.
+    /// </summary>
+    public string? ResumeKey { get; set; }
+    public string? ResumeName { get; set; }
+    public long? ResumeSize { get; set; }
+    public string? BuiltResume { get; set; }
+    public DateTimeOffset? ResumeUploadedAt { get; set; }
 
     /// <summary>The random code in the member's QR card link. Unique; the member can swap it for a new one.</summary>
     public string? CardToken { get; set; }
@@ -162,6 +186,16 @@ public class OpeningEntity
 
     public List<QueueEntryEntity> QueueEntries { get; set; } = [];
     public List<RoleApplicationEntity> Applications { get; set; } = [];
+    public List<LineDecisionEntity> Decisions { get; set; } = [];
+}
+
+/// <summary>A company accepting someone into a rotation role's group, or not (see <see cref="JobRotator.Api.Domain.Decision"/>).</summary>
+public class LineDecisionEntity
+{
+    public Guid OpeningId { get; set; }
+    public Guid MemberId { get; set; }
+    public bool Accepted { get; set; }
+    public DateTimeOffset At { get; set; }
 }
 
 /// <summary>A member's request to join one role's line (see <see cref="JobRotator.Api.Domain.Application"/>).</summary>
@@ -222,6 +256,9 @@ public class BuyoutEntity
     public BuyoutStatus Status { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset? RespondedAt { get; set; }
+    /// <summary>When the company paid Job Rotator the amount it promised. Null until it does, or when it paid some other way.</summary>
+    public DateTimeOffset? FundedAt { get; set; }
+    /// <summary>When Job Rotator paid it on to the member.</summary>
     public DateTimeOffset? PaidAt { get; set; }
 }
 
@@ -233,6 +270,8 @@ public class SubscriptionEntity
     public string? StripeSubscriptionId { get; set; }
     public string Status { get; set; } = "";
     public DateTimeOffset? CurrentPeriodEnd { get; set; }
+    /// <summary>The member cancelled: it stays paid until <see cref="CurrentPeriodEnd"/> and is not charged again.</summary>
+    public bool CancelAtPeriodEnd { get; set; }
     /// <summary>When Stripe created the newest event applied to this row; older events are ignored. Null for rows from before it was tracked.</summary>
     public DateTimeOffset? LastEventAt { get; set; }
 }
@@ -240,8 +279,9 @@ public class SubscriptionEntity
 public class PaymentEntity
 {
     public Guid Id { get; set; }
-    /// <summary>"advert" or "membership".</summary>
+    /// <summary>"advert", "membership" or "buyout".</summary>
     public string Kind { get; set; } = "";
+    /// <summary>The Checkout session, or for a monthly renewal the invoice, that was paid.</summary>
     public string StripeSessionId { get; set; } = "";
     public long AmountCents { get; set; }
     public string Currency { get; set; } = "CAD";

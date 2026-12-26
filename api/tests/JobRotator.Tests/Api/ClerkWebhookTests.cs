@@ -231,6 +231,65 @@ public sealed class ClerkWebhookTests : IClassFixture<ApiFactory>, IAsyncLifetim
         Assert.Equal(2, await Db().Members.CountAsync(Ct));
     }
 
+    // ---------- the users table ----------
+
+    private static string Person(string type, string clerkId, string? first, string? last, string email, long updatedAt) => JsonSerializer.Serialize(new
+    {
+        type,
+        data = new
+        {
+            id = clerkId, first_name = first, last_name = last, created_at = 1_700_000_000_000, updated_at = updatedAt,
+            primary_email_address_id = "idn_1", email_addresses = new[] { new { id = "idn_1", email_address = email } },
+        },
+    });
+
+    [Fact]
+    public async Task Signing_up_puts_the_persons_name_in_the_users_table()
+    {
+        var body = Person("user.created", "user_new", "Maya", "Clarke", "maya@example.test", 1_700_000_000_000);
+        Assert.Equal(HttpStatusCode.OK, (await PostAsync(body)).StatusCode);
+        await PostAsync(body); // Clerk retries
+
+        var user = await Db().Users.SingleAsync(Ct);
+        Assert.Equal(("user_new", "Maya Clarke", "maya@example.test"), (user.ClerkUserId, user.Name, user.Email));
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(1_700_000_000_000), user.SignedUpAt);
+        Assert.Equal(2, await Db().Members.CountAsync(Ct));
+    }
+
+    [Fact]
+    public async Task A_new_name_is_copied_but_a_late_event_or_an_empty_name_is_not()
+    {
+        await PostAsync(Person("user.updated", "user_new", "Maya", "Clarke-Reid", "maya@example.test", 1_700_000_500_000));
+        await PostAsync(Person("user.created", "user_new", "Maya", "Clarke", "maya@example.test", 1_700_000_000_000));
+        Assert.Equal("Maya Clarke-Reid", (await Db().Users.SingleAsync(Ct)).Name);
+
+        await PostAsync(Person("user.updated", "user_new", null, null, "maya.new@example.test", 1_700_000_900_000));
+        var user = await Db().Users.SingleAsync(Ct);
+        Assert.Equal(("Maya Clarke-Reid", "maya.new@example.test"), (user.Name, user.Email));
+    }
+
+    [Fact]
+    public async Task Deleting_a_sign_in_removes_the_user_even_without_a_profile()
+    {
+        await PostAsync(Person("user.created", "user_new", "Maya", "Clarke", "maya@example.test", 1_700_000_000_000));
+        await PostAsync(Person("user.created", "user_m1", "Ada", "Test", "m1@example.test", 1_700_000_000_000));
+
+        await PostAsync(Deleted("user_new"));
+        await PostAsync(Deleted("user_m1"));
+
+        Assert.Empty(await Db().Users.ToListAsync(Ct));
+    }
+
+    private async Task<string> AddResumeAsync(Guid memberId)
+    {
+        var key = $"resume/{memberId}/{Guid.NewGuid():N}";
+        await Storage.PutAsync(key, new MemoryStream("%PDF-1.4 resume"u8.ToArray()), "application/pdf", Ct);
+        await using var db = Db();
+        await db.Members.Where(m => m.Id == memberId).ExecuteUpdateAsync(set => set
+            .SetProperty(m => m.ResumeKey, key).SetProperty(m => m.ResumeName, "ada.pdf").SetProperty(m => m.ResumeUploadedAt, Fixtures.Now), Ct);
+        return key;
+    }
+
     // ---------- user.deleted ----------
 
     [Fact]
@@ -239,6 +298,7 @@ public sealed class ClerkWebhookTests : IClassFixture<ApiFactory>, IAsyncLifetim
         var (opening, offers) = await PostOpeningAsync();
         Assert.Equal(Ada, Assert.Single(offers).MemberId);
         var proof = await AddProofAsync(Ada);
+        var resume = await AddResumeAsync(Ada);
         Mailer.Clear();
 
         var res = await PostAsync(Deleted("user_m1"));
@@ -249,6 +309,7 @@ public sealed class ClerkWebhookTests : IClassFixture<ApiFactory>, IAsyncLifetim
         Assert.False(await db.Accounts.AnyAsync(a => a.ClerkUserId == "user_m1", Ct));
         Assert.False(await db.Credentials.AnyAsync(c => c.MemberId == Ada, Ct));
         Assert.Null(Storage.Get(proof));
+        Assert.Null(Storage.Get(resume));
         // The line moved on at once: the next person holds the offer and was emailed.
         var line = await db.QueueEntries.AsNoTracking().Where(q => q.OpeningId == opening).ToListAsync(Ct);
         var held = Assert.Single(line);
@@ -264,6 +325,7 @@ public sealed class ClerkWebhookTests : IClassFixture<ApiFactory>, IAsyncLifetim
     {
         var (opening, _) = await PostOpeningAsync();
         var proof = await AddProofAsync(Ada);
+        var resume = await AddResumeAsync(Ada);
         await AddBuyoutAsync(Ada);
 
         var res = await PostAsync(Deleted("user_m1"));
@@ -281,6 +343,9 @@ public sealed class ClerkWebhookTests : IClassFixture<ApiFactory>, IAsyncLifetim
         Assert.Empty(member.Skills);
         Assert.Empty(member.Credentials);
         Assert.Null(Storage.Get(proof));
+        Assert.Null(Storage.Get(resume));
+        Assert.Null(member.ResumeKey);
+        Assert.Null(member.ResumeName);
         Assert.False(await db.Accounts.AnyAsync(a => a.ClerkUserId == "user_m1", Ct));
         Assert.Equal(1, await db.Buyouts.CountAsync(b => b.MemberId == Ada, Ct));
         // Their offer was passed on, and they are not offered anything again.

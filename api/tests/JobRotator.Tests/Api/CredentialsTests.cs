@@ -114,6 +114,18 @@ public class CredentialsTests(ApiFactory factory, PostgresFixture postgres) : IC
     }
 
     [Fact]
+    public async Task A_certificate_added_with_one_tap_has_no_issuer_or_year_yet()
+    {
+        await SeedMemberAsync("m1");
+
+        var res = await As("m1").PostAsJsonAsync("/v1/me/credentials", new { kind = "certificate", name = "Smart Serve", issuer = "", year = "", expires = (string?)null }, Ct);
+
+        Assert.True(res.IsSuccessStatusCode, $"{res.StatusCode}");
+        var c = (await Body(res)).GetProperty("credential");
+        Assert.Equal(("Smart Serve", "", ""), (c.GetProperty("name").GetString(), c.GetProperty("issuer").GetString(), c.GetProperty("year").GetString()));
+    }
+
+    [Fact]
     public async Task Invalid_credential_is_422_with_field_errors()
     {
         await SeedMemberAsync("m1");

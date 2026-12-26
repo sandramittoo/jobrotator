@@ -536,7 +536,276 @@ public class PaymentsTests(ApiFactory factory, PostgresFixture postgres) : IClas
         Assert.Equal(HttpStatusCode.Forbidden, (await As("user_acme").PostAsync("/v1/me/subscription/checkout", null, Ct)).StatusCode);
     }
 
+    // ---- the buyer comes back: recorded from Stripe's own answer, with or without a webhook ----
+
+    private static CheckoutStatus Paid(string id, long cents, Dictionary<string, string> metadata, Stripe.Subscription? sub = null, bool paid = true) =>
+        new(paid, cents, "CAD", new Stripe.Checkout.Session
+        {
+            Id = id, PaymentStatus = paid ? "paid" : "unpaid", AmountTotal = cents, Currency = "cad", Metadata = metadata, Subscription = sub,
+            CustomerDetails = new Stripe.Checkout.SessionCustomerDetails { Email = "buyer@example.test", Name = "Bo Buyer" },
+        });
+
+    private static Dictionary<string, string> AdaPays(string plan = "standard") => new() { ["kind"] = "membership", ["memberId"] = Ada.ToString(), ["plan"] = plan };
+
+    private static Stripe.Subscription ActiveSub(string id = "sub_1", string plan = "standard") =>
+        new() { Id = id, Status = "active", CustomerId = "cus_1", Metadata = AdaPays(plan) };
+
+    private Task<HttpResponseMessage> ComeBack(string session) => factory.CreateClient().GetAsync($"/v1/checkout/sessions/{session}", Ct);
+
+    private async Task<JsonElement> MyMembership() => await Body(await As("user_ada").GetAsync("/v1/me/subscription", Ct));
+
+    [Fact]
+    public async Task A_member_who_comes_back_from_paying_has_a_membership_and_a_receipt_without_any_webhook()
+    {
+        Assert.Equal(JsonValueKind.Null, (await MyMembership()).GetProperty("subscription").ValueKind);
+        factory.Stripe.Sessions["cs_ada"] = Paid("cs_ada", 1000, AdaPays(), ActiveSub());
+
+        var back = await Body(await ComeBack("cs_ada"));
+
+        Assert.Equal(("membership", true, true), (back.GetProperty("kind").GetString(), back.GetProperty("paid").GetBoolean(), back.GetProperty("testMode").GetBoolean()));
+        var mine = await MyMembership();
+        var sub = mine.GetProperty("subscription");
+        Assert.Equal(("active", true, 1000L, false), (sub.GetProperty("status").GetString(), sub.GetProperty("live").GetBoolean(), sub.GetProperty("monthlyCents").GetInt64(), sub.GetProperty("cancelAtPeriodEnd").GetBoolean()));
+        Assert.Equal(1000, Assert.Single(mine.GetProperty("receipts").EnumerateArray()).GetProperty("amountCents").GetInt64());
+    }
+
+    [Fact]
+    public async Task Coming_back_and_the_webhook_together_record_one_payment_and_one_featured_month()
+    {
+        var meta = new Dictionary<string, string> { ["kind"] = "advert", ["planId"] = "featured", ["openingId"] = AcmeOpening.ToString(), ["employerId"] = Acme.ToString() };
+        factory.Stripe.Sessions["cs_both"] = Paid("cs_both", 24900, meta);
+        var payload = Session("evt_both", "cs_both", "featured", 24900, AcmeOpening.ToString(), Acme);
+
+        var results = await Task.WhenAll(Enumerable.Range(0, 8).Select(i => i % 2 == 0 ? ComeBack("cs_both") : Hook(payload)));
+
+        Assert.All(results, r => Assert.Equal(HttpStatusCode.OK, r.StatusCode));
+        Assert.Single(await Payments());
+        await using var db = NewDb();
+        var until = (await db.Openings.AsNoTracking().SingleAsync(o => o.Id == AcmeOpening, Ct)).FeaturedUntil;
+        Assert.InRange(until!.Value, DateTimeOffset.UtcNow.AddDays(29), DateTimeOffset.UtcNow.AddDays(31));
+    }
+
+    [Fact]
+    public async Task Coming_back_unpaid_or_with_a_session_from_elsewhere_records_nothing()
+    {
+        factory.Stripe.Sessions["cs_unpaid"] = Paid("cs_unpaid", 1000, AdaPays(), paid: false);
+        factory.Stripe.Sessions["cs_other"] = Paid("cs_other", 1000, []);
+
+        Assert.False((await Body(await ComeBack("cs_unpaid"))).GetProperty("paid").GetBoolean());
+        await ComeBack("cs_other");
+
+        Assert.Empty(await Payments());
+    }
+
+    [Fact]
+    public async Task A_paid_advert_with_no_opening_tells_the_team_and_the_buyer()
+    {
+        var mail = factory.Services.GetRequiredService<MemoryMailer>();
+        mail.Clear();
+        factory.Stripe.Sessions["cs_ad"] = Paid("cs_ad", 9900, new() { ["kind"] = "advert", ["planId"] = "standard" });
+
+        await ComeBack("cs_ad");
+        await ComeBack("cs_ad");
+
+        var buyer = Assert.Single(mail.Sent, m => m.To.Contains("buyer@example.test"));
+        Assert.Contains("$99", buyer.Text);
+        Assert.Contains("Hi Bo,", buyer.Text);
+        var team = Assert.Single(mail.Sent, m => m.Subject == "Advert paid: Standard listing");
+        Assert.Equal("buyer@example.test", team.ReplyTo);
+        Assert.Equal(2, mail.Sent.Count);
+    }
+
+    // ---- a membership after it is paid ----
+
+    private async Task AdaHasPaid(string plan = "standard")
+    {
+        factory.Stripe.SubscriptionMember = Ada;
+        factory.Stripe.Sessions["cs_start"] = Paid("cs_start", 1000, AdaPays(plan), ActiveSub(plan: plan));
+        await ComeBack("cs_start");
+    }
+
+    [Fact]
+    public async Task A_paying_member_cannot_be_charged_for_a_second_membership()
+    {
+        await AdaHasPaid();
+
+        var res = await As("user_ada").PostAsync("/v1/me/subscription/checkout", null, Ct);
+
+        Assert.Equal(HttpStatusCode.Conflict, res.StatusCode);
+        Assert.Empty(factory.Stripe.Requests);
+    }
+
+    [Fact]
+    public async Task Paying_twice_from_two_tabs_ends_the_first_subscription()
+    {
+        await AdaHasPaid();
+        factory.Stripe.Sessions["cs_again"] = Paid("cs_again", 1000, AdaPays(), ActiveSub("sub_2"));
+
+        await ComeBack("cs_again");
+
+        Assert.Equal(["sub_1"], factory.Stripe.CancelledSubscriptions);
+        await using var db = NewDb();
+        Assert.Equal("sub_2", (await db.Subscriptions.AsNoTracking().SingleAsync(Ct)).StripeSubscriptionId);
+    }
+
+    [Fact]
+    public async Task A_member_can_stop_renewing_and_change_their_mind()
+    {
+        await AdaHasPaid();
+
+        var stopped = await Body(await As("user_ada").PatchAsJsonAsync("/v1/me/subscription", new { renew = false }, Ct));
+        Assert.Equal((true, true), (stopped.GetProperty("subscription").GetProperty("cancelAtPeriodEnd").GetBoolean(), stopped.GetProperty("subscription").GetProperty("live").GetBoolean()));
+        var again = await Body(await As("user_ada").PatchAsJsonAsync("/v1/me/subscription", new { renew = true }, Ct));
+        Assert.False(again.GetProperty("subscription").GetProperty("cancelAtPeriodEnd").GetBoolean());
+        // Asking for what it already is does not bother Stripe.
+        await As("user_ada").PatchAsJsonAsync("/v1/me/subscription", new { renew = true }, Ct);
+
+        Assert.Equal(["sub_1 cancel", "sub_1 renew"], factory.Stripe.Changes);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await As("user_ada").PatchAsJsonAsync("/v1/me/subscription", new { }, Ct)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Renewal_needs_a_paid_membership()
+    {
+        Assert.Equal(HttpStatusCode.Conflict, (await As("user_ada").PatchAsJsonAsync("/v1/me/subscription", new { renew = false }, Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await As("user_acme").PatchAsJsonAsync("/v1/me/subscription", new { renew = false }, Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await As("user_acme").GetAsync("/v1/me/subscription", Ct)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Changing_plan_changes_what_a_paying_member_is_charged()
+    {
+        await AdaHasPaid();
+
+        Assert.Equal(HttpStatusCode.OK, (await As("user_ada").PatchAsJsonAsync("/v1/me/member", new { plan = "student" }, Ct)).StatusCode);
+        Assert.Equal(500, (await MyMembership()).GetProperty("subscription").GetProperty("monthlyCents").GetInt64());
+        Assert.Equal(HttpStatusCode.OK, (await As("user_ada").PatchAsJsonAsync("/v1/me/member", new { plan = "volunteer" }, Ct)).StatusCode);
+
+        Assert.Equal(["sub_1 Student", "sub_1 cancel"], factory.Stripe.Changes);
+    }
+
+    [Fact]
+    public async Task A_plan_change_stripe_refuses_changes_nothing()
+    {
+        await AdaHasPaid();
+        factory.Stripe.Down = true;
+
+        var res = await As("user_ada").PatchAsJsonAsync("/v1/me/member", new { plan = "student", headline = "New" }, Ct);
+
+        Assert.Equal(HttpStatusCode.BadGateway, res.StatusCode);
+        await using var db = NewDb();
+        var ada = await db.Members.AsNoTracking().SingleAsync(m => m.Id == Ada, Ct);
+        Assert.Equal((MembershipId.Standard, ""), (ada.Plan, ada.Headline));
+    }
+
+    [Fact]
+    public async Task Someone_who_has_not_paid_changes_plan_without_stripe()
+    {
+        factory.Stripe.Down = true;
+
+        Assert.Equal(HttpStatusCode.OK, (await As("user_ada").PatchAsJsonAsync("/v1/me/member", new { plan = "student" }, Ct)).StatusCode);
+        Assert.Empty(factory.Stripe.Changes);
+    }
+
+    [Fact]
+    public async Task A_renewal_invoice_is_a_new_receipt_and_the_first_invoice_is_not()
+    {
+        string Invoice(string evt, string id, string reason) => Event(evt, "invoice.paid", new
+        {
+            id, @object = "invoice", billing_reason = reason, amount_paid = 1000, currency = "cad",
+            parent = new { type = "subscription_details", subscription_details = new { subscription = "sub_1", metadata = AdaPays() } },
+        });
+
+        await Hook(Invoice("evt_i0", "in_0", "subscription_create"));
+        await Hook(Invoice("evt_i1", "in_1", "subscription_cycle"));
+        await Hook(Invoice("evt_i1b", "in_1", "subscription_cycle"));
+
+        var row = Assert.Single(await Payments());
+        Assert.Equal(("membership", "in_1", Ada, 1000L), (row.Kind, row.StripeSessionId, row.MemberId, row.AmountCents));
+    }
+
+    // ---- buyouts ----
+
+    private static readonly Guid Deal = Fixtures.Id(300);
+
+    private async Task AddBuyout(BuyoutStatus status)
+    {
+        await using var db = NewDb();
+        db.Buyouts.Add(new BuyoutEntity { Id = Deal, MemberId = Ada, EmployerId = Acme, Role = "Line cook", AmountCents = 150_000, Status = status, CreatedAt = Fixtures.Now });
+        await db.SaveChangesAsync(Ct);
+    }
+
+    [Fact]
+    public async Task A_company_pays_the_buyout_it_promised()
+    {
+        await AddBuyout(BuyoutStatus.Accepted);
+
+        Assert.Equal(HttpStatusCode.OK, (await As("user_acme").PostAsync($"/v1/me/buyouts/{Deal}/checkout", null, Ct)).StatusCode);
+        var req = Assert.Single(factory.Stripe.Requests);
+        Assert.Equal((150_000L, false, "Job Rotator: contract buyout for Ada"), (req.AmountCents, req.Monthly, req.Name));
+        Assert.StartsWith($"{ApiFactory.AllowedOrigin}/hire?checkout=success", req.SuccessUrl);
+
+        factory.Stripe.Sessions["cs_deal"] = Paid("cs_deal", 150_000, new(req.Metadata));
+        await ComeBack("cs_deal");
+
+        var buyout = Assert.Single((await Body(await As("user_acme").GetAsync("/v1/me/buyouts", Ct))).GetProperty("buyouts").EnumerateArray());
+        Assert.Equal(JsonValueKind.String, buyout.GetProperty("fundedAt").ValueKind);
+        Assert.Equal("accepted", buyout.GetProperty("status").GetString());
+        Assert.Equal(("buyout", 150_000L), ((await Payments()).Single().Kind, (await Payments()).Single().AmountCents));
+        Assert.Equal(HttpStatusCode.Conflict, (await As("user_acme").PostAsync($"/v1/me/buyouts/{Deal}/checkout", null, Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await As("user_root").PostAsync($"/v1/admin/buyouts/{Deal}/paid", null, Ct)).StatusCode);
+    }
+
+    [Theory]
+    [InlineData(BuyoutStatus.Offered)]
+    [InlineData(BuyoutStatus.Declined)]
+    [InlineData(BuyoutStatus.Paid)]
+    public async Task Only_an_accepted_buyout_can_be_paid(BuyoutStatus status)
+    {
+        await AddBuyout(status);
+
+        Assert.Equal(HttpStatusCode.Conflict, (await As("user_acme").PostAsync($"/v1/me/buyouts/{Deal}/checkout", null, Ct)).StatusCode);
+        Assert.Empty(factory.Stripe.Requests);
+    }
+
+    [Fact]
+    public async Task A_buyout_is_paid_only_by_its_own_company()
+    {
+        await AddBuyout(BuyoutStatus.Accepted);
+        Assert.Equal(HttpStatusCode.NotFound, (await As("user_rival").PostAsync($"/v1/me/buyouts/{Deal}/checkout", null, Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await As("user_ada").PostAsync($"/v1/me/buyouts/{Deal}/checkout", null, Ct)).StatusCode);
+
+        factory.Stripe.Sessions["cs_wrong"] = Paid("cs_wrong", 150_000, new() { ["kind"] = "buyout", ["buyoutId"] = Deal.ToString(), ["employerId"] = Rival.ToString() });
+        await ComeBack("cs_wrong");
+
+        await using var db = NewDb();
+        Assert.Null((await db.Buyouts.AsNoTracking().SingleAsync(Ct)).FundedAt);
+    }
+
+    // ---- what the site is told ----
+
+    [Fact]
+    public async Task The_site_is_told_whether_it_can_take_payments()
+    {
+        var on = await Body(await factory.CreateClient().GetAsync("/v1/checkout/config", Ct));
+        Assert.Equal((true, true), (on.GetProperty("enabled").GetBoolean(), on.GetProperty("testMode").GetBoolean()));
+        using var off = PaymentsOff();
+        Assert.False((await Body(await off.CreateClient().GetAsync("/v1/checkout/config", Ct))).GetProperty("enabled").GetBoolean());
+    }
+
     // ---- admin ----
+
+    [Fact]
+    public async Task Admin_sees_who_paid_the_total_and_what_memberships_bring_in()
+    {
+        await AdaHasPaid();
+        await Hook(Session("evt_w", "cs_w", "standard", 9900, employerId: Acme));
+
+        var body = await Body(await As("user_root").GetAsync("/v1/admin/payments", Ct));
+
+        Assert.Equal((10_900L, 1, 1000L), (body.GetProperty("totalCents").GetInt64(), body.GetProperty("payingMembers").GetInt32(), body.GetProperty("monthlyCents").GetInt64()));
+        Assert.Equal(["Acme Kitchen", "Ada Member"], body.GetProperty("payments").EnumerateArray().Select(p => p.GetProperty("who").GetString()).Order());
+    }
 
     [Fact]
     public async Task Admin_lists_payments_newest_first_and_others_cannot()

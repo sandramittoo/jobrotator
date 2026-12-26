@@ -131,6 +131,7 @@ v1.MapPublic();
 v1.MapMembers();
 v1.MapTrust();
 v1.MapRotation();
+v1.MapCandidates();
 v1.MapOffers();
 v1.MapBuyouts();
 v1.MapEmployers();

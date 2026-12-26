@@ -75,6 +75,7 @@ public static class MembersEndpoints
             try
             {
                 await db.SaveChangesAsync(ct);
+                await db.SaveUserAsync(clerkId, contact, input.Name, time.GetUtcNow(), ct);
             }
             catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation } pg)
             {
@@ -111,10 +112,13 @@ public static class MembersEndpoints
 
     private static async Task<IResult> PatchAsync(
         MemberPatchInput input, CurrentUser user, AppDbContext db, RotationEngine engine, OfferNotifier notifier,
-        ILogger<RotationEngine> log, CancellationToken ct)
+        IStripeGateway stripe, StripeWebhookProcessor processor, ILogger<RotationEngine> log, CancellationToken ct)
     {
         var id = await user.MemberIdAsync();
         var row = await db.Members.Include(m => m.Skills).FirstOrDefaultAsync(m => m.Id == id, ct) ?? throw ApiException.NotFound();
+
+        // First, and before anything on the row changes: recording what Stripe answers saves, and must save only that.
+        if (input.Plan is { } plan && plan != row.Plan) await PaymentsEndpoints.PlanChangingAsync(id, plan, db, stripe, processor, log, ct);
 
         row.Name = input.Name?.Trim() ?? row.Name;
         if (input.Phone is not null && PhoneNumbers.ToE164(input.Phone) != row.PhoneE164)
@@ -230,7 +234,7 @@ public static class MembersEndpoints
         var openings = (await db.Openings.AsNoTracking()
             .Where(o => o.QueueEntries.Any(q => q.MemberId == memberId
                 && (o.Status == OpeningStatus.Open || (q.State == QueueState.Accepted && q.StintEnd >= today))))
-            .Include(o => o.QueueEntries).AsSplitQuery().ToListAsync(ct)).Select(Mapping.ToDomain).ToList();
+            .Include(o => o.QueueEntries).Include(o => o.Decisions).AsSplitQuery().ToListAsync(ct)).Select(Mapping.ToDomain).ToList();
         var employerIds = openings.Select(o => o.EmployerId).Distinct().ToArray();
         var names = await db.Employers.AsNoTracking().Where(e => employerIds.Contains(e.Id)).ToDictionaryAsync(e => e.Id, e => e.Name, ct);
 
@@ -242,12 +246,13 @@ public static class MembersEndpoints
         }
 
         List<MemberLine> lines = [.. openings
-            .Select(o => (Opening: o, Place: Queue.PlaceInLine(o, memberId)))
-            .Where(x => x.Place is not null)
-            .OrderBy(x => x.Place).ThenBy(x => x.Opening.Title)
+            .Select(o => (Opening: o, Place: Queue.PlaceInLine(o, memberId),
+                InReview: o.Status == OpeningStatus.Open && o.Queue.Any(e => e.MemberId == memberId && Queue.InReview(o, e))))
+            .Where(x => x.Place is not null || x.InReview)
+            .OrderBy(x => x.InReview).ThenBy(x => x.Place).ThenBy(x => x.Opening.Title)
             .Select(x => new MemberLine(
-                x.Opening.Id, x.Opening.Title, names.GetValueOrDefault(x.Opening.EmployerId, ""), x.Place!.Value,
-                x.Opening.Queue.First(e => e.MemberId == memberId).State, TurnIn(x.Opening)))];
+                x.Opening.Id, x.Opening.Title, names.GetValueOrDefault(x.Opening.EmployerId, ""), x.Place ?? 0,
+                x.Opening.Queue.First(e => e.MemberId == memberId).State, TurnIn(x.Opening), x.InReview))];
         List<MemberStint> stints = [.. openings
             .SelectMany(o => o.Queue.Where(e => e.MemberId == memberId && e.State == QueueState.Accepted && e.StintEnd >= today)
                 .Select(e => new MemberStint(o.Id, o.Title, names.GetValueOrDefault(o.EmployerId, ""), e.StintStart!.Value, e.StintEnd!.Value)))
