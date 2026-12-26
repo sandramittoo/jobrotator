@@ -150,6 +150,8 @@ export type ApplyItem = {
   inLine: boolean;
   /** In the line, and waiting for the company to accept them into its rotation group. */
   inReview: boolean;
+  /** How many people are in the line right now. */
+  inLineNow: number;
 };
 
 /**
@@ -213,7 +215,7 @@ export function ApplyPanel({
         </div>
       )}
       <ul className="flex flex-col divide-y divide-line">
-        {(short ? first : roles).map(({ opening: o, employer, applied, inLine, inReview }) => (
+        {(short ? first : roles).map(({ opening: o, employer, applied, inLine, inReview, inLineNow }) => (
           <li
             key={o.id}
             className="flex flex-wrap items-center gap-x-4 gap-y-2 py-4"
@@ -223,6 +225,9 @@ export function ApplyPanel({
               <p className="text-sm text-mute">
                 {employer} · {o.location} · {formatPay(o.pay)} · from{" "}
                 {shortDate(o.start)}
+              </p>
+              <p className="mt-0.5 text-sm text-ink-soft">
+                {inLineNow === 0 ? "Nobody is in line yet" : `${inLineNow} ${inLineNow === 1 ? "person" : "people"} in line now`}
               </p>
               <div className="mt-2 flex flex-wrap gap-2">
                 {o.rotation && (

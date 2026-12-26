@@ -67,10 +67,12 @@ export type MemberLine = {
   openingId: string;
   title: string;
   employer: string;
+  /** Their place, and how many people it is out of. */
   place: number;
+  of: number;
   state: S["QueueState"];
   turn: MemberTurn | null;
-  /** The company has not accepted them into the rotation group yet; place is 0 until it does. */
+  /** The company has not accepted them into the rotation group yet; the place is among everyone who fits. */
   inReview: boolean;
 };
 /** A stint the member has booked or is working, first and last day inclusive. */
@@ -92,7 +94,7 @@ export type MemberWork = {
 };
 export type MyMember = { member: ApiMember; lines: MemberLine[]; stints: MemberStint[]; work: MemberWork[] };
 /** An open role a member can apply to, or has applied to; inLine once the application has put them in its line. */
-export type RoleToApply = { opening: OpeningSummary; employer: string; applied: boolean; inLine: boolean; inReview: boolean };
+export type RoleToApply = { opening: OpeningSummary; employer: string; applied: boolean; inLine: boolean; inReview: boolean; inLineNow: number };
 /** A company passing on someone, as admins see it. */
 export type PassView = {
   id: string;

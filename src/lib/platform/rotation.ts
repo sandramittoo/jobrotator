@@ -539,6 +539,21 @@ export function placeInLine(opening: Opening, memberId: string) {
   return i === -1 ? null : i + 1;
 }
 
+/**
+ * The place a member is shown, and how many people it is out of. Before the
+ * company has accepted them into its group it counts everyone who fits; after
+ * that, only the people the work can go to. Port of Queue.Standing.
+ */
+export function standing(opening: Opening, memberId: string) {
+  if (opening.status !== "open") return null;
+  const live = opening.queue.filter((e) => e.state === "offered" || e.state === "waiting");
+  const mine = live.find((e) => e.memberId === memberId);
+  if (!mine) return null;
+  const review = inReview(opening, mine);
+  const among = review ? live : live.filter((e) => !inReview(opening, e));
+  return { place: among.indexOf(mine) + 1, of: among.length, inReview: review };
+}
+
 export function queueCounts(opening: Opening) {
   const count = (s: QueueEntry["state"]) => opening.queue.filter((e) => e.state === s).length;
   return {

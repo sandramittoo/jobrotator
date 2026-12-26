@@ -14,6 +14,7 @@ import {
   matchTier,
   nameShown,
   placeInLine,
+  standing,
   queueCounts,
   respond,
   rotationGroup,
@@ -171,6 +172,7 @@ describe("choosing the group", () => {
     expect(queueCounts(opening).toReview).toBe(3);
     expect(rotationGroup(opening, NOW)).toEqual([]);
     expect(placeInLine(opening, "m-1")).toBeNull();
+    expect(standing(opening, "m-3")).toEqual({ place: 3, of: 3, inReview: true });
     expect(skipNext(opening, NOW).skipped).toBeNull();
 
     // The second and third are accepted: the third has waited less, so the offer goes to the second.
@@ -179,6 +181,8 @@ describe("choosing the group", () => {
     expect(offered(opening)).toBe("m-2");
     expect(rotationGroup(opening, NOW).map((e) => e.memberId)).toEqual(["m-2", "m-3"]);
     expect(placeInLine(opening, "m-3")).toBe(2);
+    expect(standing(opening, "m-3")).toEqual({ place: 2, of: 2, inReview: false });
+    expect(standing(opening, "m-1")).toEqual({ place: 1, of: 3, inReview: true });
     expect(queueCounts(opening).toReview).toBe(1);
   });
 

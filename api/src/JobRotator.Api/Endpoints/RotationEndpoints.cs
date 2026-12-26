@@ -91,7 +91,8 @@ public static class RotationEndpoints
             .Where(x => x.Applied || Eligibility.CanApply(member, x.Opening))
             .Take(30)
             .Select(x => new RoleToApply(OpeningSummary.From(x.Opening), names.GetValueOrDefault(x.Opening.EmployerId, ""), x.Applied,
-                x.Opening.Queue.Any(e => e.MemberId == id), x.Opening.Queue.Any(e => e.MemberId == id && Queue.InReview(x.Opening, e))))
+                x.Opening.Queue.Any(e => e.MemberId == id), x.Opening.Queue.Any(e => e.MemberId == id && Queue.InReview(x.Opening, e)),
+                x.Opening.Queue.Count(e => e.State is QueueState.Offered or QueueState.Waiting)))
             .ToList();
         return Envelope.Ok(new { roles });
     }

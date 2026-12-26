@@ -280,6 +280,8 @@ public class RotationGroupTests
         Assert.Equal(new QueueCounts(3, 0, 0, 0, ToReview: 3), Queue.Counts(opening));
         Assert.Empty(Queue.Group(opening, Now));
         Assert.Null(Queue.PlaceInLine(opening, people[0].Id));
+        // They can still see where they stand among everyone who fits.
+        Assert.Equal((3, 3), Queue.Standing(opening, people[2].Id));
         Assert.Null(Queue.Skip(opening, Now).Skipped);
 
         // The second and third are accepted: the third has waited less, so the offer goes to the second.
@@ -288,6 +290,8 @@ public class RotationGroupTests
         Assert.Equal(people[1].Id, opening.Queue.Single(e => e.State == QueueState.Offered).MemberId);
         Assert.Equal([people[1].Id, people[2].Id], Queue.Group(opening, Now).Select(e => e.MemberId));
         Assert.Equal(2, Queue.PlaceInLine(opening, people[2].Id));
+        Assert.Equal((2, 2), Queue.Standing(opening, people[2].Id));
+        Assert.Equal((1, 3), Queue.Standing(opening, people[0].Id));
         Assert.Equal(1, Queue.Counts(opening).ToReview);
     }
 

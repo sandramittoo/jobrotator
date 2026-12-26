@@ -61,7 +61,7 @@ public record MemberStint(Guid OpeningId, string Title, string Employer, DateOnl
 /// An open role a member can apply to, or has applied to. InLine: the application has put them in its line. InReview:
 /// they are in the line of a rotation role whose company has not accepted them into the group yet.
 /// </summary>
-public record RoleToApply(JobRotator.Api.Endpoints.OpeningSummary Opening, string Employer, bool Applied, bool InLine, bool InReview = false);
+public record RoleToApply(JobRotator.Api.Endpoints.OpeningSummary Opening, string Employer, bool Applied, bool InLine, bool InReview, int InLineNow);
 
 /// <summary>A company passing on someone, as admins see it, with the groups that person belongs to.</summary>
 public record PassView(

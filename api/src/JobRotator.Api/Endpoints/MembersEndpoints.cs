@@ -259,12 +259,12 @@ public static class MembersEndpoints
         }
 
         List<MemberLine> lines = [.. openings
-            .Select(o => (Opening: o, Place: Queue.PlaceInLine(o, memberId),
+            .Select(o => (Opening: o, Standing: Queue.Standing(o, memberId),
                 InReview: o.Status == OpeningStatus.Open && o.Queue.Any(e => e.MemberId == memberId && Queue.InReview(o, e))))
-            .Where(x => x.Place is not null || x.InReview)
-            .OrderBy(x => x.InReview).ThenBy(x => x.Place).ThenBy(x => x.Opening.Title)
+            .Where(x => x.Standing is not null)
+            .OrderBy(x => x.InReview).ThenBy(x => x.Standing!.Value.Place).ThenBy(x => x.Opening.Title)
             .Select(x => new MemberLine(
-                x.Opening.Id, x.Opening.Title, names.GetValueOrDefault(x.Opening.EmployerId, ""), x.Place ?? 0,
+                x.Opening.Id, x.Opening.Title, names.GetValueOrDefault(x.Opening.EmployerId, ""), x.Standing!.Value.Place, x.Standing.Value.Of,
                 x.Opening.Queue.First(e => e.MemberId == memberId).State, TurnIn(x.Opening), x.InReview))];
         List<MemberStint> stints = [.. openings
             .SelectMany(o => o.Queue.Where(e => e.MemberId == memberId && e.State == QueueState.Accepted && e.StintEnd >= today)

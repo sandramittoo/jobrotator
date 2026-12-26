@@ -38,7 +38,8 @@ public class RotationTests(ApiFactory factory, PostgresFixture postgres) : Rotat
         Assert.Null(await Offered(id));
         Assert.Empty(Mailer.Sent);
         Assert.Equal(7, (await Body(await As("user_sam").GetAsync("/v1/me/openings", Ct))).GetProperty("openings")[0].GetProperty("counts").GetProperty("toReview").GetInt32());
-        Assert.True((await Me("user_3")).GetProperty("lines")[0].GetProperty("inReview").GetBoolean());
+        var waiting = (await Me("user_3")).GetProperty("lines")[0];
+        Assert.Equal((true, 3, 7), (waiting.GetProperty("inReview").GetBoolean(), waiting.GetProperty("place").GetInt32(), waiting.GetProperty("of").GetInt32()));
 
         await AcceptAll(id);
         Assert.Equal("user_1", await Offered(id));

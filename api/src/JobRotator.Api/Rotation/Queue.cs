@@ -363,6 +363,19 @@ public static class Queue
         return i == -1 ? null : i + 1;
     }
 
+    /// <summary>
+    /// The place a member is shown, and how many people it is out of. Before the company has accepted them into its
+    /// rotation group it counts everyone who fits; after that, only the people the work can go to. Null when they are not in line.
+    /// </summary>
+    public static (int Place, int Of)? Standing(Opening opening, Guid memberId)
+    {
+        if (opening.Status != OpeningStatus.Open) return null;
+        var live = opening.Queue.Where(e => e.State is QueueState.Offered or QueueState.Waiting).ToList();
+        if (live.Find(e => e.MemberId == memberId) is not { } mine) return null;
+        if (!InReview(opening, mine)) live = live.FindAll(e => !InReview(opening, e));
+        return (live.IndexOf(mine) + 1, live.Count);
+    }
+
     /// <summary>Waiting in a rotation role's line for the company to accept them or turn them down.</summary>
     public static bool InReview(Opening opening, QueueEntry entry) =>
         entry.State == QueueState.Waiting && !Approved(opening, entry.MemberId);

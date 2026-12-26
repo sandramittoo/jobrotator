@@ -33,6 +33,7 @@ import type {
   EmployerActivity,
   LineEntry,
   MemberCardView,
+  MemberLine,
   MyMember,
   MyPayouts,
   MySubscription,
@@ -77,6 +78,11 @@ function pick<T, K extends keyof T>(res: ReturnType<typeof useApi<T>>, k: K) {
 /* ---------- member ---------- */
 
 export const useMyMember = () => useApi<MyMember>("/v1/me/member");
+/** A signed-in member's place in every line they are in, by opening. Empty for everyone else. */
+export function useMyPlaces(isMember: boolean): Map<string, MemberLine> {
+  const { data } = useApi<MyMember>(isMember ? "/v1/me/member" : null);
+  return new Map((data?.lines ?? []).map((l) => [l.openingId, l]));
+}
 export const useMyOffers = () =>
   pick(useApi<{ offers: Offer[] }>("/v1/me/offers"), "offers");
 /** The member's QR card code, made the first time it is asked for. */

@@ -1,13 +1,15 @@
 "use client";
 
-import { ArrowUpRight, Check, Link2 } from "lucide-react";
+import { ArrowUpRight, Check, Link2, Users } from "lucide-react";
 import Link from "next/link";
 import { useState, ViewTransition } from "react";
 import { Button } from "@/components/ui/Button";
 import { isSampleJob, jobs, type Category, type Job } from "@/data/jobs";
 import { formatDate, formatSalary } from "@/lib/format";
+import { ordinal } from "@/lib/platform/format";
 import { CategoryIcon } from "./CategoryIcon";
 import { SaveButton } from "./SaveButton";
+import { usePlaces } from "./usePlaces";
 
 type Props = {
   job: Job;
@@ -44,6 +46,7 @@ function similarRoles(job: Job) {
 
 export function JobDetail({ job, saved, onToggleSave, onApply, hrefFor }: Props) {
   const similar = similarRoles(job);
+  const line = usePlaces().get(job.id);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const copied = copiedId === job.id;
 
@@ -97,9 +100,26 @@ export function JobDetail({ job, saved, onToggleSave, onApply, hrefFor }: Props)
         ))}
       </dl>
 
+      {line && (
+        <p className="mt-6 flex items-start gap-3 rounded-xl bg-ink p-4 text-paper">
+          <Users aria-hidden className="mt-0.5 size-5 shrink-0" />
+          <span>
+            <strong className="font-semibold">
+              You are {ordinal(line.place)} of {line.of} in line for this role.
+            </strong>{" "}
+            {line.inReview
+              ? "The company is choosing its rotation group."
+              : line.state === "offered"
+                ? "It is yours to accept now."
+                : "We email you when it is your turn."}
+          </span>
+        </p>
+      )}
+
       <div className="mt-6 flex flex-wrap gap-2">
-        <Button size="md" onClick={onApply} className="flex-1 sm:flex-none">
-          Apply now
+        {/* Nobody applies to a line they are already in. */}
+        <Button size="md" onClick={line ? undefined : onApply} href={line ? "/account" : undefined} className="flex-1 sm:flex-none">
+          {line ? "See your lines" : "Apply now"}
           <ArrowUpRight aria-hidden className="size-4" />
         </Button>
         <SaveButton saved={saved} onToggle={onToggleSave} title={job.title} withLabel />

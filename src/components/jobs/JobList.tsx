@@ -1,13 +1,15 @@
 "use client";
 
-import { MapPin, Star } from "lucide-react";
+import { MapPin, Star, Users } from "lucide-react";
 import Link from "next/link";
 import { Fragment } from "react";
 import { SponsoredCard } from "@/components/partners/SponsoredCard";
 import type { Job } from "@/data/jobs";
 import { cn, formatDate, formatSalary } from "@/lib/format";
+import { ordinal } from "@/lib/platform/format";
 import { CategoryIcon } from "./CategoryIcon";
 import { SaveButton } from "./SaveButton";
+import { usePlaces } from "./usePlaces";
 
 type Props = {
   jobs: Job[];
@@ -24,10 +26,12 @@ export function JobList({
   onToggleSave,
   hrefFor,
 }: Props) {
+  const places = usePlaces();
   return (
     <ul className="flex flex-col gap-3" aria-label="Job results">
       {jobs.map((job, index) => {
         const selected = job.id === selectedId;
+        const line = places.get(job.id);
         return (
           <Fragment key={job.id}>
             {index === 3 && (
@@ -84,6 +88,12 @@ export function JobList({
                       </span>
                     )}
                   </span>
+                  {line && (
+                    <span className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-ink px-2.5 py-1 text-xs font-medium text-paper">
+                      <Users aria-hidden className="size-3.5" />
+                      You are {ordinal(line.place)} of {line.of} in line
+                    </span>
+                  )}
                   <span className="mt-2 block text-xs text-mute">
                     Posted {formatDate(job.posted)}
                   </span>

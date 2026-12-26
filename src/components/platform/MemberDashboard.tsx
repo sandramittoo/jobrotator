@@ -45,6 +45,7 @@ import {
   matchTier,
   missingCredentials,
   placeInLine,
+  standing,
   rotationGroup,
 } from "@/lib/platform/rotation";
 import {
@@ -215,6 +216,7 @@ function Dashboard({ state }: { state: PlatformState }) {
       applied: applied(member, o),
       inLine: o.queue.some((e) => e.memberId === member.id),
       inReview: reviewing.includes(o),
+      inLineNow: o.queue.filter((e) => e.state === "waiting" || e.state === "offered").length,
     }));
 
   // Openings that fit except for a certificate: show which one would open the door.
@@ -316,11 +318,11 @@ function Dashboard({ state }: { state: PlatformState }) {
         <OfferCard key={o.id} opening={o} member={member} state={state} />
       ))}
       lines={[
-        ...inLine.map(({ opening, place }) => (
-          <LineRow key={opening.id} opening={opening} place={place} member={member} state={state} />
+        ...inLine.map(({ opening }) => (
+          <LineRow key={opening.id} opening={opening} member={member} state={state} />
         )),
         ...reviewing.map((opening) => (
-          <LineRow key={opening.id} opening={opening} place={null} member={member} state={state} />
+          <LineRow key={opening.id} opening={opening} member={member} state={state} />
         )),
       ]}
       unlock={(setTab) => (
@@ -1061,20 +1063,19 @@ function Fact({
 
 function LineRow({
   opening,
-  place,
   member,
   state,
 }: {
   opening: Opening;
-  /** Null while the company has not accepted them into its rotation group. */
-  place: number | null;
   member: Member;
   state: PlatformState;
 }) {
   const tier = matchTier(member, opening) ?? 0;
+  const at = standing(opening, member.id);
+  if (!at) return null;
   return (
     <LineRowView
-      place={place}
+      {...at}
       title={opening.title}
       meta={`${employerName(state, opening.employerId)} · ${opening.location} · ${dateRange(opening.start, opening.end)}`}
       chips={
@@ -1090,38 +1091,52 @@ function LineRow({
 
 function LineRowView({
   place,
+  of,
+  inReview,
   title,
   meta,
   chips,
   leave,
 }: {
-  /** Null while the company has not accepted them into its rotation group. */
-  place: number | null;
+  place: number;
+  /** How many people the place is out of. */
+  of: number;
+  /** The company has not accepted them into its rotation group yet. */
+  inReview: boolean;
   title: string;
   meta: string;
   chips?: ReactNode;
   /** The way out of this line. */
   leave?: ReactNode;
 }) {
-  const ahead = (place ?? 1) - 1;
+  const ahead = place - 1;
   return (
     <li className="flex flex-wrap items-center gap-4 py-4 first:pt-0 last:pb-0">
-      <div className="flex w-16 shrink-0 flex-col items-center rounded-xl bg-surface py-2">
-        {place === null ? (
-          <Hourglass aria-hidden className="size-6" />
-        ) : (
-          <span className="font-display text-2xl leading-none font-bold tabular-nums">{ordinal(place)}</span>
+      <p
+        className={cn(
+          "flex w-[5.25rem] shrink-0 flex-col items-center rounded-xl py-3",
+          ahead === 0 && !inReview ? "bg-ink text-paper" : "bg-surface text-fg",
         )}
-        <span className="mt-1 text-xs text-mute">{place === null ? "in review" : "in line"}</span>
-      </div>
+      >
+        <span className="font-display text-2xl leading-none font-bold tabular-nums">{ordinal(place)}</span>
+        <span className={cn("mt-1.5 text-xs leading-none tabular-nums", ahead === 0 && !inReview ? "text-paper/80" : "text-ink-soft")}>of {of} in line</span>
+      </p>
       <div className="min-w-0 flex-1">
-        <p className="font-medium text-fg">{title}</p>
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 font-medium text-fg">
+          {title}
+          {inReview && (
+            <Chip tone="accent">
+              <Hourglass aria-hidden className="size-3" />
+              With the company
+            </Chip>
+          )}
+        </p>
         <p className="mt-0.5 text-sm text-ink-soft">{meta}</p>
         {chips && <p className="mt-1.5 flex flex-wrap gap-1.5">{chips}</p>}
       </div>
-      <div className="w-full text-sm text-ink-soft sm:w-auto sm:max-w-[12rem] sm:text-right">
-        {place === null
-          ? "Waiting for the company to accept you into its group."
+      <div className="w-full text-sm text-ink-soft sm:w-auto sm:max-w-[14rem] sm:text-right">
+        {inReview
+          ? "The company is choosing its rotation group."
           : ahead === 0 ? "You are next." : `${ahead} ${ahead === 1 ? "person" : "people"} ahead of you`}
         {leave && <div className="mt-1.5">{leave}</div>}
       </div>
@@ -1682,7 +1697,9 @@ function RemoteMemberDashboard() {
           return (
             <LineRowView
               key={l.openingId}
-              place={l.inReview ? null : l.place}
+              place={l.place}
+              of={l.of}
+              inReview={l.inReview}
               title={l.title}
               meta={job ? `${l.employer} · ${job.location}` : l.employer}
               leave={<LeaveLine title={l.title} employer={l.employer} onLeave={() => leaveLine(l.openingId)} />}
