@@ -26,8 +26,9 @@ export function JobBoard() {
   const all = useMemo(() => [...posted, ...jobs], [posted]);
   const results = useMemo(() => {
     const found = filterJobs(all, query, saved);
-    // Real openings first, labelled samples after, each group in the chosen order.
-    return [...found.filter((j) => !isSampleJob(j.id)), ...found.filter((j) => isSampleJob(j.id))];
+    // Featured openings first, then the other real ones, labelled samples last, each group in the chosen order.
+    const real = found.filter((j) => !isSampleJob(j.id));
+    return [...real.filter((j) => j.featured), ...real.filter((j) => !j.featured), ...found.filter((j) => isSampleJob(j.id))];
   }, [all, query, saved]);
   const linked = query.id ? (all.find((j) => j.id === query.id) ?? null) : null;
   // On desktop the detail pane always shows something: the linked job, else the first result.

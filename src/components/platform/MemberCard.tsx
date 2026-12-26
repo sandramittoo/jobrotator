@@ -18,10 +18,11 @@ import type { Agreement, Member, SignedAgreement } from "@/lib/platform/types";
 import { AgreementText } from "./AgreementText";
 import { QrCode } from "./QrCode";
 import { Panel, PanelTitle } from "./ui";
+import { PHONE_CHECK } from "@/lib/platform/phoneCheck";
 
 /* ---------- the member's own panel ---------- */
 
-type PanelProps = { agreement: SignedAgreement; phoneVerifiedAt: string };
+type PanelProps = { agreement: SignedAgreement; phoneVerifiedAt: string | null };
 
 /** API: the member's checks and their QR card, with the code from the API. */
 export function RemoteMemberCardPanel(props: PanelProps) {
@@ -45,7 +46,7 @@ export function DemoMemberCardPanel({ member }: { member: Member }) {
   return (
     <MemberCardPanel
       agreement={member.agreement!}
-      phoneVerifiedAt={member.phoneVerifiedAt!}
+      phoneVerifiedAt={member.phoneVerifiedAt}
       token={token}
       onReset={async () => setToken(platform.resetCard(member.id))}
       signedText={<AgreementBody agreement={SAMPLE_AGREEMENT} />}
@@ -116,7 +117,7 @@ function MemberCardPanel({
             Read it
           </button>
         </CheckRow>
-        <CheckRow icon={Phone} title="Phone number confirmed" detail={`Since ${shortDate(phoneVerifiedAt, true)}`} />
+        {phoneVerifiedAt && <CheckRow icon={Phone} title="Phone number confirmed" detail={`Since ${shortDate(phoneVerifiedAt, true)}`} />}
       </ul>
 
       <div className="mt-5 rounded-xl border border-line bg-surface/60 p-4">
@@ -230,7 +231,7 @@ const STATUS: Record<MemberCardView["status"], string> = {
 };
 
 export function CardView({ card }: { card: MemberCardView }) {
-  const verified = !!card.agreementSignedAt && card.phoneVerified;
+  const verified = !!card.agreementSignedAt && (card.phoneVerified || !PHONE_CHECK);
   const checkedAt = new Date().toLocaleString("en-CA", { dateStyle: "medium", timeStyle: "short" });
   return (
     <article className="mx-auto w-full max-w-md overflow-hidden rounded-[1.25rem] border border-line bg-paper shadow-pop">
@@ -253,9 +254,11 @@ export function CardView({ card }: { card: MemberCardView }) {
               ? `Signed the member agreement (version ${card.agreementVersion}) on ${shortDate(card.agreementSignedAt, true)}`
               : "Has not signed the current member agreement"}
           </CardCheck>
-          <CardCheck ok={card.phoneVerified}>
-            {card.phoneVerified ? "Phone number confirmed, one account per person" : "Phone number not confirmed yet"}
-          </CardCheck>
+          {(card.phoneVerified || PHONE_CHECK) && (
+            <CardCheck ok={card.phoneVerified}>
+              {card.phoneVerified ? "Phone number confirmed, one account per person" : "Phone number not confirmed yet"}
+            </CardCheck>
+          )}
         </ul>
 
         <h2 className="mt-6 text-xs font-semibold tracking-[0.06em] text-mute uppercase">Certificates checked by Job Rotator</h2>
@@ -271,8 +274,7 @@ export function CardView({ card }: { card: MemberCardView }) {
                   <span className="text-sm">
                     <span className="block font-medium text-fg">{c.name}</span>
                     <span className="block text-xs text-mute">
-                      {c.issuer}
-                      {c.expires && (expired ? ` · Expired ${shortDate(c.expires, true)}` : ` · Valid to ${shortDate(c.expires, true)}`)}
+                      {[c.issuer, c.expires && `${expired ? "Expired" : "Valid to"} ${shortDate(c.expires, true)}`].filter(Boolean).join(" · ")}
                     </span>
                   </span>
                 </li>

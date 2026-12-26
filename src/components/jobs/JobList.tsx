@@ -1,6 +1,6 @@
 "use client";
 
-import { MapPin } from "lucide-react";
+import { MapPin, Star } from "lucide-react";
 import Link from "next/link";
 import { Fragment } from "react";
 import { SponsoredCard } from "@/components/partners/SponsoredCard";
@@ -72,6 +72,12 @@ export function JobList({
                     <span className="rounded-full border border-line px-2 py-0.5 font-medium text-fg">
                       {job.type}
                     </span>
+                    {job.featured && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-accent/30 px-2 py-0.5 font-medium text-fg">
+                        <Star aria-hidden className="size-3.5" />
+                        Featured
+                      </span>
+                    )}
                     {job.salary && (
                       <span className="font-medium text-fg">
                         {formatSalary(job.salary)}

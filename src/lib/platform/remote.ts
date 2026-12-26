@@ -17,20 +17,24 @@ import type {
   RoleToApply,
   PassView,
   FieldNiches,
+  JobBoardApplicant,
   AdminAccess,
   AdminLineEntry,
   AdminMemberFilter,
   AdminOpening,
   AdminOverview,
+  AdminPaymentList,
   ApiBuyout,
   ApiEmployer,
   ApiJob,
   ApiMember,
   BuyoutView,
+  CheckoutConfig,
   EmployerActivity,
   LineEntry,
   MemberCardView,
   MyMember,
+  MySubscription,
   Offer,
   OpeningWithCounts,
   PlacedPerson,
@@ -42,12 +46,15 @@ export type * from "./remoteTypes";
 
 const REFRESH_MS = 30_000;
 
-/** Registers Clerk's token getter for the actions, and says whether a session is ready. */
+/**
+ * Registers Clerk's token getter for the actions, and says whether a session is
+ * ready. It stays registered when a component goes away: others on the page
+ * still need it, and once someone signs out Clerk's getter gives no token.
+ */
 function useSession() {
   const { getToken, isLoaded, isSignedIn } = useAuth();
   useEffect(() => {
     setTokenGetter(() => getToken());
-    return () => setTokenGetter(null);
   }, [getToken]);
   return { getToken: () => getToken(), ready: isLoaded && !!isSignedIn };
 }
@@ -75,12 +82,18 @@ export const useMyCard = () =>
 /** Buyouts sent to a member, or (for an employer) the ones they sent. */
 export const useMyBuyouts = () => pick(useApi<{ buyouts: BuyoutView[] }>("/v1/me/buyouts"), "buyouts");
 
+/** The member's paid membership and receipts. */
+export const useMySubscription = () => useApi<MySubscription>("/v1/me/subscription");
+
 /* ---------- employer ---------- */
 
 export const useMyEmployer = () => pick(useApi<{ employer: ApiEmployer }>("/v1/me/employer"), "employer");
 export const useMyOpenings = () => pick(useApi<{ openings: OpeningWithCounts[] }>("/v1/me/openings"), "openings");
 export const useOpeningLine = (id: string | null) =>
   pick(useApi<{ line: LineEntry[] }>(id ? `/v1/me/openings/${id}/line` : null), "line");
+/** Who applied to one opening from the job board, fetched when its card is opened. */
+export const useApplicants = (id: string | null) =>
+  pick(useApi<{ applications: JobBoardApplicant[] }>(id ? `/v1/me/openings/${id}/applications` : null), "applications");
 /** What the rotation did on this employer's openings, and the offer due soonest. */
 export const useEmployerActivity = () => useApi<EmployerActivity>("/v1/me/activity");
 export const usePlaced = () => pick(useApi<{ placed: PlacedPerson[] }>("/v1/me/placed"), "placed");
@@ -119,6 +132,9 @@ export const useAdmins = () =>
 export const useAdminBuyouts = () =>
   pick(useApi<{ buyouts: BuyoutView[] }>("/v1/admin/buyouts"), "buyouts");
 
+/** Every payment taken, and what memberships bring in. */
+export const useAdminPayments = () => useApi<AdminPaymentList>("/v1/admin/payments");
+
 /* ---------- public ---------- */
 
 function usePublic<T>(key: string | null) {
@@ -126,6 +142,9 @@ function usePublic<T>(key: string | null) {
     refreshInterval: 0,
   });
 }
+
+/** Whether card payments are on, so nobody is offered a button that cannot work. */
+export const useCheckoutConfig = () => usePublic<CheckoutConfig>("/v1/checkout/config");
 
 /** The current member agreement, or one version of it. */
 export const useAgreement = (version?: number) =>

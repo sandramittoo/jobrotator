@@ -6,9 +6,13 @@ import {
   buildQueue,
   businessDay,
   canApply,
+  decide,
   endStints,
   isEligible,
   matchTier,
+  nameShown,
+  placeInLine,
+  queueCounts,
   respond,
   rotationGroup,
   skipNext,
@@ -71,6 +75,8 @@ function role(extra: Partial<Opening> = {}): Opening {
     origin: "posted",
     queue: [],
     rotation: { groupSize: 5, stintWeeks: 2 },
+    // The company has accepted people 1 to 20.
+    decisions: Array.from({ length: 20 }, (_, i) => ({ memberId: `m-${i + 1}`, accepted: true, at: NOW.toISOString() })),
     ...extra,
   };
 }
@@ -149,6 +155,61 @@ describe("applying", () => {
     expect(canApply({ ...cook, location: "Ottawa" }, pastry)).toBe(false);
     expect(canApply(cook, { ...pastry, requiredCredentials: ["Food handler"] })).toBe(false);
     expect(canApply({ ...cook, status: "placed" }, pastry)).toBe(true);
+  });
+});
+
+describe("choosing the group", () => {
+  const undecided = () => role({ decisions: [] });
+  const later = new Date(NOW.getTime() + 21 * 86_400_000);
+
+  it("offers nobody a rotation role until the company accepts them", () => {
+    const people = [1, 2, 3].map((n) => person(n));
+    let opening = run(undecided(), people, NOW);
+    expect(opening.queue.every((e) => e.state === "waiting")).toBe(true);
+    expect(queueCounts(opening).toReview).toBe(3);
+    expect(rotationGroup(opening, NOW)).toEqual([]);
+    expect(placeInLine(opening, "m-1")).toBeNull();
+    expect(skipNext(opening, NOW).skipped).toBeNull();
+
+    // The second and third are accepted: the third has waited less, so the offer goes to the second.
+    opening = { ...decide({ ...opening, status: "paused" }, "m-3", true, NOW), status: "open" };
+    opening = decide(opening, "m-2", true, NOW);
+    expect(offered(opening)).toBe("m-2");
+    expect(rotationGroup(opening, NOW).map((e) => e.memberId)).toEqual(["m-2", "m-3"]);
+    expect(placeInLine(opening, "m-3")).toBe(2);
+    expect(queueCounts(opening).toReview).toBe(1);
+  });
+
+  it("takes the offer from someone turned down, and keeps them out of later rounds", () => {
+    const people = [1, 2, 3].map((n) => person(n));
+    let opening = run(role(), people, NOW);
+    expect(offered(opening)).toBe("m-1");
+    opening = decide(opening, "m-1", false, NOW);
+    expect(opening.queue.find((e) => e.memberId === "m-1")!.state).toBe("skipped");
+    expect(offered(opening)).toBe("m-2");
+
+    // A stint is worked and a new round starts: still out, and still listed so the company can change its mind.
+    opening = run(respond(opening, "m-2", true, NOW), people, later);
+    expect(opening.queue.find((e) => e.memberId === "m-1")!.state).toBe("skipped");
+    opening = decide(opening, "m-1", true, later);
+    expect(["waiting", "offered"]).toContain(opening.queue.find((e) => e.memberId === "m-1")!.state);
+    expect(opening.decisions!.filter((d) => d.memberId === "m-1")).toHaveLength(1);
+  });
+
+  it("keeps someone accepted across rounds", () => {
+    const people = [1, 2].map((n) => person(n));
+    const opening = run(respond(run(role(), people, NOW), "m-1", true, NOW), people, later);
+    expect(opening.queue.find((e) => e.memberId === "m-1")!.state).toBe("offered");
+    expect(queueCounts(opening).toReview).toBe(0);
+  });
+
+  it("shows a name for a rotation group, an offer or an application, and otherwise hides it", () => {
+    const waiting = run(undecided(), [person(1)], NOW).queue[0];
+    const oneOff = role({ rotation: null });
+    expect(nameShown(oneOff, waiting)).toBe(false);
+    expect(nameShown(oneOff, { ...waiting, state: "offered", offeredAt: NOW.toISOString() })).toBe(true);
+    expect(nameShown({ ...oneOff, applicants: [{ memberId: "m-1", appliedAt: NOW.toISOString() }] }, waiting)).toBe(true);
+    expect(nameShown(undecided(), waiting)).toBe(true);
   });
 });
 

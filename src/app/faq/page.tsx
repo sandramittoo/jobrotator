@@ -66,7 +66,7 @@ const GROUPS: { title: string; items: { q: string; a: string }[] }[] = [
       },
       {
         q: "Can I choose who I want?",
-        a: "The order is set by clear rules so nobody is picked or skipped for who they are. You see each candidate's match while they are in line, and their name and contact details once they say yes.",
+        a: "For a rotation role, yes: read each person's skills and resume, accept the people you want in the group, and turns then go to whoever has waited longest. For cover and other one-off roles, the order is set by clear rules so it moves fast and nobody is skipped for who they are. You see someone's name and resume once they are offered the work or apply, and their contact details once they say yes.",
       },
       {
         q: "How do I hire someone permanently?",

@@ -1,47 +1,32 @@
 "use client";
 
-import { Check, CircleAlert, CreditCard, FlaskConical, LoaderCircle, Lock } from "lucide-react";
+import { Check } from "lucide-react";
+import Link from "next/link";
 import { useState } from "react";
-import { Button } from "@/components/ui/Button";
+import { FormMessage } from "@/components/ui/FormMessage";
 import { Modal } from "@/components/ui/dialog";
-import { apiFetch } from "@/lib/apiClient";
 import { cn } from "@/lib/format";
+import { buyAdvert, useCheckoutConfig } from "@/lib/platform/remote";
 import { CURRENCY, PLANS, type PlanId } from "@/lib/plans";
+import { PayButton, StripeNote, TestModeNote } from "./PayButton";
 
-type Status =
-  | { kind: "idle" }
-  | { kind: "redirecting" }
-  | { kind: "error"; message: string };
-
-export function AdvertiseModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function AdvertiseModal({ open, onClose, planId }: { open: boolean; onClose: () => void; planId?: PlanId }) {
   return (
     <Modal
       open={open}
       onClose={onClose}
       title="Advertise a role"
-      description="Demo checkout in test mode. No real money is charged."
+      description="Pay for a listing on the job board, and we will email you to set it up."
     >
-      {open && <Checkout />}
+      {open && <Checkout initial={planId ?? "featured"} />}
     </Modal>
   );
 }
 
-function Checkout() {
-  const [planId, setPlanId] = useState<PlanId>("featured");
-  const [status, setStatus] = useState<Status>({ kind: "idle" });
+function Checkout({ initial }: { initial: PlanId }) {
+  const [planId, setPlanId] = useState<PlanId>(initial);
+  const config = useCheckoutConfig().data;
   const plan = PLANS.find((p) => p.id === planId)!;
-
-  async function payWithStripe() {
-    setStatus({ kind: "redirecting" });
-    try {
-      // Public route: anyone can buy an advert, signed in or not.
-      const data = await apiFetch<{ url?: string }>("/v1/checkout/advert", { method: "POST", json: { planId }, auth: false });
-      if (!data.url) throw new Error("Could not start checkout.");
-      window.location.assign(data.url);
-    } catch (error) {
-      setStatus({ kind: "error", message: (error as Error).message || "Could not start checkout." });
-    }
-  }
 
   return (
     <div className="flex flex-col gap-6">
@@ -97,44 +82,26 @@ function Checkout() {
         </div>
       </fieldset>
 
-      <div className="flex flex-col gap-3">
-        <Button
-          size="lg"
-          onClick={payWithStripe}
-          disabled={status.kind === "redirecting"}
-          aria-busy={status.kind === "redirecting"}
-          className="w-full"
-        >
-          {status.kind === "redirecting" ? (
-            <LoaderCircle aria-hidden className="size-4 animate-spin" />
-          ) : (
-            <CreditCard aria-hidden className="size-4" />
-          )}
-          {status.kind === "redirecting" ? "Opening Stripe Checkout" : `Pay $${plan.price} + tax with card`}
-        </Button>
-        <p className="text-center text-xs text-mute">Sales tax is calculated by Stripe at checkout.</p>
-      </div>
+      {config?.enabled === false ? (
+        <FormMessage status="error" message="Card payments are not switched on yet. Send us a message and we will set up your listing." />
+      ) : (
+        <div className="flex flex-col items-center gap-3">
+          <PayButton size="lg" className="w-full" checkout={() => buyAdvert(planId)}>
+            Pay ${plan.price} with card
+          </PayButton>
+          <StripeNote />
+        </div>
+      )}
 
-      <div aria-live="polite">
-        {status.kind === "error" && (
-          <p className="flex items-start gap-2 rounded-xl bg-[#fdecea] px-3.5 py-3 text-sm font-medium text-danger">
-            <CircleAlert aria-hidden className="mt-px size-4 shrink-0" />
-            {status.message}
-          </p>
-        )}
-      </div>
+      {config?.testMode && <TestModeNote />}
 
-      <div className="flex gap-3 rounded-xl bg-surface p-4 text-sm leading-relaxed text-ink-soft">
-        <FlaskConical aria-hidden className="mt-0.5 size-4 shrink-0 text-fg" />
-        <p>
-          <strong className="font-medium text-fg">Test mode.</strong> For card, use{" "}
-          <span className="font-mono text-fg">4242 4242 4242 4242</span> with any future date and any
-          CVC.
-          <span className="mt-1 flex items-center gap-1.5 text-mute">
-            <Lock aria-hidden className="size-3" /> Card details are handled by Stripe, never by this site.
-          </span>
-        </p>
-      </div>
+      <p className="text-sm text-ink-soft">
+        Already registered your company? Posting is free, and you can feature an opening from{" "}
+        <Link href="/hire" className="font-medium text-ink underline underline-offset-4">
+          your hiring dashboard
+        </Link>
+        .
+      </p>
     </div>
   );
 }

@@ -13,6 +13,7 @@ import { cn } from "@/lib/format";
 import { SAMPLE_AGREEMENT } from "@/lib/platform/agreement";
 import { shortDate } from "@/lib/platform/format";
 import { formatPhone, toE164 } from "@/lib/platform/phone";
+import { PHONE_CHECK } from "@/lib/platform/phoneCheck";
 import { confirmPhone, signAgreement, updateMember, useAgreement, type ApiMember } from "@/lib/platform/remote";
 import { DUPLICATE_PHONE, platform } from "@/lib/platform/store";
 import type { Agreement, Member } from "@/lib/platform/types";
@@ -20,8 +21,6 @@ import { AgreementText } from "./AgreementText";
 import { SignOutButton } from "./PlatformShell";
 import { Panel } from "./ui";
 
-/** Whether a member has done both: nobody is offered work before. */
-export const finishedJoining = (m: { agreement: unknown; phoneVerifiedAt: string | null }) => !!m.agreement && !!m.phoneVerifiedAt;
 
 /** What the phone step does, from Clerk's text codes or the demo's stand-in. */
 type PhoneActions = {
@@ -170,7 +169,7 @@ function FinishJoining({
   demo?: boolean;
 }) {
   const e164 = toE164(phone);
-  const left = Number(!phoneConfirmed) + Number(!signed);
+  const left = Number(PHONE_CHECK && !phoneConfirmed) + Number(!signed);
 
   return (
     <div className="mt-5">
@@ -186,29 +185,31 @@ function FinishJoining({
               {left === 2 ? "Two steps and you are in line" : "One step and you are in line"}
             </h1>
             <p className="mt-2 text-white/80">
-              One account per person and the same rules for everyone keep the line fair. Nobody is offered work until both
-              steps are done. It takes about two minutes.
+              One account per person and the same rules for everyone keep the line fair. Nobody is offered work until{" "}
+              {PHONE_CHECK ? "both steps are done. It takes about two minutes." : "they have signed. It takes about a minute."}
             </p>
           </div>
           <SignOutButton />
         </div>
         <ol className="relative mt-6 flex flex-wrap gap-2">
-          <StepPill n={1} done={phoneConfirmed} label="Confirm your phone" />
-          <StepPill n={2} done={signed} label="Sign the member agreement" />
+          {PHONE_CHECK && <StepPill n={1} done={phoneConfirmed} label="Confirm your phone" />}
+          <StepPill n={PHONE_CHECK ? 2 : 1} done={signed} label="Sign the member agreement" />
         </ol>
       </section>
 
       <div className="mt-6 grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
         <div className="flex min-w-0 flex-col gap-6">
-          <StepPanel
-            n={1}
-            title="Confirm your phone number"
-            done={phoneConfirmed}
-            doneText={e164 ? `${formatPhone(e164)} is confirmed.` : "Your number is confirmed."}
-          >
-            <PhoneStep phone={phone} actions={phoneActions} demo={demo} />
-          </StepPanel>
-          <StepPanel n={2} title="Sign the member agreement" done={signed} doneText="Signed. Thank you.">
+          {PHONE_CHECK && (
+            <StepPanel
+              n={1}
+              title="Confirm your phone number"
+              done={phoneConfirmed}
+              doneText={e164 ? `${formatPhone(e164)} is confirmed.` : "Your number is confirmed."}
+            >
+              <PhoneStep phone={phone} actions={phoneActions} demo={demo} />
+            </StepPanel>
+          )}
+          <StepPanel n={PHONE_CHECK ? 2 : 1} title="Sign the member agreement" done={signed} doneText="Signed. Thank you.">
             <SignStep name={name} agreement={agreement} failed={agreementFailed} onSign={onSign} />
           </StepPanel>
         </div>
@@ -218,17 +219,19 @@ function FinishJoining({
             <Letter className="mx-auto -mt-2 mb-2 w-40" />
             <h2 className="font-display text-lg font-bold tracking-[-0.02em] text-fg">Why we ask</h2>
             <ul className="mt-3 flex flex-col gap-3 text-sm text-ink-soft">
-              <li className="flex gap-2.5">
-                <ShieldCheck aria-hidden className="mt-0.5 size-4 shrink-0 text-ink" />
-                One confirmed number per person stops anyone joining twice to get ahead in line.
-              </li>
+              {PHONE_CHECK && (
+                <li className="flex gap-2.5">
+                  <ShieldCheck aria-hidden className="mt-0.5 size-4 shrink-0 text-ink" />
+                  One confirmed number per person stops anyone joining twice to get ahead in line.
+                </li>
+              )}
               <li className="flex gap-2.5">
                 <PenLine aria-hidden className="mt-0.5 size-4 shrink-0 text-ink" />
                 The agreement sets out what you and Job Rotator each promise. You can read it again from your profile.
               </li>
               <li className="flex gap-2.5">
                 <CircleCheck aria-hidden className="mt-0.5 size-4 shrink-0 text-ink" />
-                Once both are done, your profile shows a check mark, and your member card shows companies you are verified.
+                Once {PHONE_CHECK ? "both are done" : "you have signed"}, your profile shows a check mark, and your member card shows companies you are verified.
               </li>
             </ul>
             <div className="mt-5 border-t border-line pt-4">

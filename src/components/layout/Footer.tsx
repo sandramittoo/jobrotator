@@ -1,6 +1,5 @@
 import {
   ArrowUp,
-  ArrowUpRight,
   ChevronDown,
   Mail,
   MapPin,
@@ -9,9 +8,9 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { BriefcaseHand } from "@/components/illustrations/BriefcaseHand";
-import { Button } from "@/components/ui/Button";
 import { LOCATIONS } from "@/data/jobs";
 import { CONTACT } from "@/lib/site";
+import { FooterAccountLinks, FooterButtons } from "./FooterAccount";
 import { Logo } from "./Logo";
 
 const GROUPS = [
@@ -60,12 +59,6 @@ const GROUPS = [
   },
 ];
 
-const ACCOUNT_LINKS = [
-  { href: "/signin", label: "Sign in" },
-  { href: "/join", label: "Create your profile" },
-  { href: "/register", label: "Register your company" },
-];
-
 /**
  * Royal blue footer: the full logo on the left, link groups that fold open on
  * the right, then the motto, account links and the small print.
@@ -91,15 +84,7 @@ export function Footer() {
               Whether you are looking for work or looking for people, we are
               here to make the connection.
             </p>
-            <div className="mt-7 flex flex-wrap gap-2.5">
-              <Button href="/join">
-                Create your profile
-                <ArrowUpRight aria-hidden className="size-4" />
-              </Button>
-              <Button href="/register" variant="outline">
-                Post an opening
-              </Button>
-            </div>
+            <FooterButtons />
           </div>
           <BriefcaseHand className="hidden w-52 shrink-0 sm:block lg:mr-8 lg:w-72" />
         </div>
@@ -165,19 +150,7 @@ export function Footer() {
             </div>
             <div>
               <h2 className="text-base font-medium text-paper">Your account</h2>
-              <ul className="mt-2 space-y-2">
-                {ACCOUNT_LINKS.map((link) => (
-                  <li key={link.href}>
-                    <Link
-                      href={link.href}
-                      className="inline-flex items-center gap-1.5 text-base text-paper/80 decoration-1 underline-offset-4 hover:text-paper hover:underline"
-                    >
-                      {link.label}
-                      <ArrowUpRight aria-hidden className="size-3.5" />
-                    </Link>
-                  </li>
-                ))}
-              </ul>
+              <FooterAccountLinks />
             </div>
           </div>
         </div>

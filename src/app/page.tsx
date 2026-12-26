@@ -1,6 +1,4 @@
 import type { Metadata } from "next";
-import { Suspense } from "react";
-import { CheckoutNotice } from "@/components/payments/CheckoutNotice";
 import { About } from "@/components/home/About";
 import { Contact } from "@/components/home/Contact";
 import { EveryoneWelcome } from "@/components/home/EveryoneWelcome";
@@ -36,9 +34,6 @@ export default function HomePage() {
         <ForEmployers />
         <About />
         <Contact />
-        <Suspense fallback={null}>
-          <CheckoutNotice />
-        </Suspense>
       </>
     </PageTransition>
   );

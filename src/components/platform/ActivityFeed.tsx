@@ -3,6 +3,7 @@
 import { CircleCheck, CircleSlash, Clock, Megaphone, Send, SkipForward, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/format";
 import { timeAgo } from "@/lib/platform/format";
+import { nameShown } from "@/lib/platform/rotation";
 import type { Opening, PlatformState } from "@/lib/platform/types";
 
 export type ActivityEvent = { at: string; icon: LucideIcon; tone: string; text: string; detail: string };
@@ -10,8 +11,9 @@ type Event = ActivityEvent;
 
 /**
  * What the rotation has been doing: posts, offers, yeses, noes and passes, newest
- * first. Employers see "Candidate 2" until someone says yes; the admin sees
- * names.
+ * first. Employers see a first name once the work is offered to someone (and
+ * for everyone in a rotation line), "Candidate 2" before that; the admin sees
+ * full names.
  */
 export function ActivityFeed({
   state,
@@ -38,7 +40,9 @@ export function ActivityFeed({
       detail: `${o.queue.length} matched in line`,
     });
     o.queue.forEach((e, i) => {
-      const who = view === "admin" || e.state === "accepted" ? (names.get(e.memberId) ?? "A member") : `Candidate ${i + 1}`;
+      const name = names.get(e.memberId) ?? "A member";
+      const who =
+        view === "admin" || e.state === "accepted" ? name : nameShown(o, e) ? name.split(" ")[0] : `Candidate ${i + 1}`;
       if (e.offeredAt && e.offeredAt <= now)
         events.push({ at: e.offeredAt, icon: Send, tone: "bg-accent-soft text-accent-deep", text: `Offer sent to ${who}`, detail: o.title });
       if (e.respondedAt && e.respondedAt <= now) {

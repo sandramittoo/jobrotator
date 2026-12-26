@@ -3,6 +3,7 @@ import { cardFromMember, isCardToken, shortName } from "./card";
 import { toE164 } from "./phone";
 import { isEligible } from "./rotation";
 import { seedState } from "./seed";
+import { PHONE_CHECK } from "./phoneCheck";
 
 // The same cases as PhoneNumbersTests.cs: the site and the API must agree on what counts as the same number.
 describe("toE164", () => {
@@ -61,13 +62,13 @@ describe("member card", () => {
 });
 
 describe("eligibility", () => {
-  it("needs a signed agreement and a confirmed phone, as the API does", () => {
+  it("needs a signed agreement, and a confirmed phone only while that check is on, as the API does", () => {
     const state = seedState();
     const opening = state.openings.find((o) => o.status === "open")!;
     const member = state.members.find((m) => isEligible(m, opening));
     expect(member).toBeDefined();
     expect(isEligible({ ...member!, agreement: null }, opening)).toBe(false);
-    expect(isEligible({ ...member!, phoneVerifiedAt: null }, opening)).toBe(false);
+    expect(isEligible({ ...member!, phoneVerifiedAt: null }, opening)).toBe(!PHONE_CHECK);
   });
 });
 
@@ -87,6 +88,6 @@ describe("agreement text", () => {
     const { SAMPLE_AGREEMENT } = await import("./agreement");
     const blocks = parse(SAMPLE_AGREEMENT.body);
     expect(blocks.filter((b) => b.kind === "heading")).toHaveLength(6);
-    expect(blocks.filter((b) => b.kind === "list").flatMap((b) => (b.kind === "list" ? b.items : []))).toHaveLength(8);
+    expect(blocks.filter((b) => b.kind === "list").flatMap((b) => (b.kind === "list" ? b.items : []))).toHaveLength(9);
   });
 });

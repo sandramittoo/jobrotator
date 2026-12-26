@@ -126,6 +126,8 @@ export type ApplyItem = {
   employer: string;
   applied: boolean;
   inLine: boolean;
+  /** In the line, and waiting for the company to accept them into its rotation group. */
+  inReview: boolean;
 };
 
 /**
@@ -137,8 +139,11 @@ export function ApplyPanel({
   roles,
   onApply,
   onWithdraw,
+  onAddResume,
 }: {
   roles: ApplyItem[];
+  /** Set when they have no resume for a company to open: goes to where they add one. */
+  onAddResume?: () => void;
   /** Resolves with an error message, or null when it worked. */
   onApply: (openingId: string) => Promise<string | null>;
   onWithdraw: (openingId: string) => Promise<string | null>;
@@ -166,10 +171,21 @@ export function ApplyPanel({
       <PanelTitle id="apply-title">Roles you can apply to</PanelTitle>
       <p className="-mt-2 mb-4 text-mute">
         These do not match your skills exactly, but you meet what they ask for.
-        Applying puts you in the line, behind anyone who has waited longer.
+        Applying puts you in the line, behind anyone who has waited longer. The
+        company sees your first name and your resume.
       </p>
+      {onAddResume && (
+        <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl bg-surface px-4 py-3">
+          <p className="min-w-0 flex-1 text-sm text-fg">
+            You have not added a resume yet, so companies only see your skills.
+          </p>
+          <Button size="sm" variant="outline" onClick={onAddResume}>
+            Add your resume
+          </Button>
+        </div>
+      )}
       <ul className="flex flex-col divide-y divide-line">
-        {roles.map(({ opening: o, employer, applied, inLine }) => (
+        {roles.map(({ opening: o, employer, applied, inLine, inReview }) => (
           <li
             key={o.id}
             className="flex flex-wrap items-center gap-x-4 gap-y-2 py-4"
@@ -193,7 +209,11 @@ export function ApplyPanel({
                 )}
                 {applied && (
                   <Chip tone="success">
-                    {inLine ? "Applied: in line" : "Applied"}
+                    {inReview
+                      ? "Applied: with the company"
+                      : inLine
+                        ? "Applied: in line"
+                        : "Applied"}
                   </Chip>
                 )}
               </div>

@@ -1,8 +1,8 @@
 import { z } from "zod";
 
 /**
- * Demo advertising packages for employers. Prices are sample values used to
- * show the Stripe checkout flow in test mode only.
+ * Advertising packages for employers. Prices are sample values. The API
+ * charges its own copy of them (PlanCatalog in Payments.cs), so change both.
  */
 export const PLANS = [
   {

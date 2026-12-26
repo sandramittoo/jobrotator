@@ -1,4 +1,5 @@
 import type { components } from "@/lib/api-types/api";
+import type { CvData } from "@/lib/cv";
 
 /**
  * What the API sends back. The OpenAPI document types the request bodies and
@@ -54,12 +55,14 @@ export type MemberLine = {
   place: number;
   state: S["QueueState"];
   turn: MemberTurn | null;
+  /** The company has not accepted them into the rotation group yet; place is 0 until it does. */
+  inReview: boolean;
 };
 /** A stint the member has booked or is working, first and last day inclusive. */
 export type MemberStint = { openingId: string; title: string; employer: string; start: string; end: string };
 export type MyMember = { member: ApiMember; lines: MemberLine[]; stints: MemberStint[] };
 /** An open role a member can apply to, or has applied to; inLine once the application has put them in its line. */
-export type RoleToApply = { opening: OpeningSummary; employer: string; applied: boolean; inLine: boolean };
+export type RoleToApply = { opening: OpeningSummary; employer: string; applied: boolean; inLine: boolean; inReview: boolean };
 /** A company passing on someone, as admins see it. */
 export type PassView = {
   id: string;
@@ -89,24 +92,77 @@ export type Offer = {
 export type BuyoutView = ApiBuyout & {
   memberName: string;
   employerName: string;
+  /** When the company paid it to Job Rotator. Null until it does. */
+  fundedAt: string | null;
 };
+
+/** Whether anything can be paid for here, and whether it is only a test. */
+export type CheckoutConfig = { enabled: boolean; testMode: boolean };
+
+/** A member's paid membership as Stripe has it (null when they have never paid), and their receipts. */
+export type MySubscription = {
+  subscription: {
+    plan: S["MembershipId"];
+    status: string;
+    /** False once it has ended. */
+    live: boolean;
+    monthlyCents: number;
+    currentPeriodEnd: string | null;
+    /** They cancelled: it is paid to the end of the month and is not charged again. */
+    cancelAtPeriodEnd: boolean;
+  } | null;
+  receipts: { id: string; planId: string; amountCents: number; currency: string; createdAt: string }[];
+};
+
+export type AdminPayment = {
+  id: string;
+  kind: "advert" | "membership" | "buyout";
+  amountCents: number;
+  currency: string;
+  status: string;
+  planId: string;
+  createdAt: string;
+  /** The company or member that paid. Null for an advert bought by someone with no account. */
+  who: string | null;
+};
+export type AdminPaymentList = { payments: AdminPayment[]; totalCents: number; payingMembers: number; monthlyCents: number };
 
 export type QueueCounts = {
   waiting: number;
   offered: number;
   accepted: number;
   passed: number;
+  /** Waiting for the company to accept them into its rotation group. */
+  toReview: number;
 };
 /** An opening without its line. The API leaves out the employer id here too. */
 export type OpeningSummary = Omit<
   ApiOpening,
-  "queue" | "employerId" | "applicants"
+  "queue" | "employerId" | "applicants" | "decisions"
 >;
 export type OpeningWithCounts = {
   opening: OpeningSummary;
   counts: QueueCounts;
+  /** How many people applied from the job board. Only in the employer's own list. */
+  applications?: number;
+  /** When a paid Featured listing ends, or ended. Not in the admin list. */
+  featuredUntil?: string | null;
 };
-export type AdminOpening = OpeningWithCounts & { employerName: string };
+/** Someone who applied to an opening from the job board, as its employer sees them. */
+export type JobBoardApplicant = {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  coverNote: string;
+  hasCv: boolean;
+  /** Set when the CV was made in the CV builder instead of uploaded. */
+  builtCv: Partial<CvData> | null;
+  createdAt: string;
+};
+/** A resume to open: a five-minute link to the file, or the CV itself when it was made in the builder. */
+export type OpenResume = { url: string | null; builtCv: Partial<CvData> | null };
+export type AdminOpening = OpeningWithCounts & { employerId: string; employerName: string };
 
 export type LineEntry = S["LineEntry"];
 export type EmployerActivity = S["EmployerActivity"];

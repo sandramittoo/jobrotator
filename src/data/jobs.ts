@@ -57,6 +57,8 @@ export type Job = {
   workplace: "On-site" | "Hybrid" | "Remote";
   type: JobType;
   category: Category;
+  /** A paid Featured listing that is still running. */
+  featured?: boolean;
   salary?: Salary;
   /** ISO date, YYYY-MM-DD */
   posted: string;

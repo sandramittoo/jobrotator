@@ -17,13 +17,16 @@ import {
   addDays,
   advance,
   applied,
+  approved,
   buildQueue,
   businessDay,
   canApply,
+  decide,
   endStints,
   overlaps,
   respond,
   skipNext,
+  turnedDown,
   workDates,
   workingOn,
 } from "./rotation";
@@ -40,6 +43,7 @@ import type {
   Role,
   Session,
 } from "./types";
+import { finishedJoining } from "./phoneCheck";
 
 const KEY = "jobrotator:platform";
 const listeners = new Set<() => void>();
@@ -174,7 +178,7 @@ export type MemberPatch = Partial<Omit<Member, "id" | "joined" | "placements">>;
 export type NewEmployer = Omit<Employer, "id" | "joined">;
 export type NewOpening = Omit<
   Opening,
-  "id" | "status" | "posted" | "queue" | "origin" | "applicants"
+  "id" | "status" | "posted" | "queue" | "origin" | "applicants" | "decisions"
 >;
 
 /* ---------- the API every screen uses ---------- */
@@ -411,9 +415,9 @@ export const platform = {
    * from the day it starts.
    */
   respondToOffer(openingId: string, memberId: string, accept: boolean) {
-    // As the API: a yes waits for a signed agreement and a confirmed phone. Passing is always allowed.
+    // As the API: a yes waits until they have finished joining. Passing is always allowed.
     const who = read().members.find((m) => m.id === memberId);
-    if (accept && (!who?.agreement || !who.phoneVerifiedAt)) return;
+    if (accept && (!who || !finishedJoining(who))) return;
     update((s) => {
       const now = new Date();
       let openings = s.openings.map((o) =>
@@ -559,6 +563,48 @@ export const platform = {
         ),
       }),
     );
+  },
+
+  /**
+   * Employer (or admin, with employerId null): accept someone into a rotation
+   * role's group, or turn them down with a reason only admins read. "booked"
+   * means they have a stint booked, so they cannot be turned down yet.
+   */
+  decideCandidate(
+    openingId: string,
+    employerId: string | null,
+    memberId: string,
+    accept: boolean,
+    reason = "",
+  ): "saved" | "none" | "booked" {
+    const s = read();
+    const opening = s.openings.find(
+      (o) => o.id === openingId && (employerId === null || o.employerId === employerId),
+    );
+    const entry = opening?.queue.find((e) => e.memberId === memberId);
+    if (!opening?.rotation || !entry || (opening.status !== "open" && opening.status !== "paused")) return "none";
+    if (accept ? approved(opening, memberId) && entry.state !== "skipped" : turnedDown(opening, memberId)) return "saved";
+    const now = new Date();
+    if (!accept && entry.state === "accepted" && (entry.stintEnd ?? "") >= businessDay(now)) return "booked";
+    const pass: Pass = {
+      id: newId("pass"),
+      openingId,
+      employerId: opening.employerId,
+      memberId,
+      reason: reason.trim(),
+      at: now.toISOString(),
+    };
+    update((st) =>
+      rerun(
+        {
+          ...st,
+          openings: st.openings.map((o) => (o.id === openingId ? decide(o, memberId, accept, now) : o)),
+          passes: accept ? st.passes : [...(st.passes ?? []), pass],
+        },
+        now,
+      ),
+    );
+    return "saved";
   },
 
   /** Employer: pass on the next person in line, with a reason only admins read. Returns false when nobody is next. */

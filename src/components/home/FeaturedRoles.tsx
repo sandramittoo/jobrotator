@@ -1,3 +1,5 @@
+"use client";
+
 import { ArrowUpRight, MapPin } from "lucide-react";
 import Image, { type StaticImageData } from "next/image";
 import Link from "next/link";
@@ -9,22 +11,39 @@ import teamLaptops from "@/assets/team-laptops.jpg";
 import { CategoryIcon } from "@/components/jobs/CategoryIcon";
 import { Button } from "@/components/ui/Button";
 import { Container, SectionHeading } from "@/components/ui/SectionHeading";
-import { FEATURED_JOB_IDS, jobs, type Job } from "@/data/jobs";
+import { FEATURED_JOB_IDS, jobs, type Category, type Job } from "@/data/jobs";
 import { formatSalary } from "@/lib/format";
+import { usePostedJobs } from "@/lib/platform/postedJobs";
 
-// One photo per featured role, keyed by job id.
-const PHOTOS: Record<string, { src: StaticImageData; position: string }> = {
+type Photo = { src: StaticImageData; position: string };
+
+// One photo per sample role, keyed by job id.
+const PHOTOS: Record<string, Photo> = {
   "frontend-developer-northpoint": { src: teamLaptops, position: "object-[55%_40%]" },
   "line-cook-rotational-lumen-pine": { src: chef, position: "object-[42%_40%]" },
   "site-supervisor-rotational-keystone": { src: siteCrew, position: "object-[55%_40%]" },
   "front-desk-agent-lumen-pine": { src: frontDesk, position: "object-[25%_40%]" },
 };
 
-const featured = FEATURED_JOB_IDS.map((id) => jobs.find((j) => j.id === id)).filter(
+// An opening a company paid to feature has no photo of its own, so it takes the one for its field.
+const OFFICE: Photo = { src: teamLaptops, position: "object-[55%_40%]" };
+const DESK: Photo = { src: frontDesk, position: "object-[25%_40%]" };
+const FIELD_PHOTOS: Partial<Record<Category, Photo>> = {
+  Culinary: { src: chef, position: "object-[42%_40%]" },
+  Construction: { src: siteCrew, position: "object-[55%_40%]" },
+  Hospitality: DESK,
+  "Customer Service": DESK,
+};
+const photoFor = (job: Job) => PHOTOS[job.id] ?? FIELD_PHOTOS[job.category] ?? OFFICE;
+
+const samples = FEATURED_JOB_IDS.map((id) => jobs.find((j) => j.id === id)).filter(
   (j): j is Job => Boolean(j),
 );
 
 export function FeaturedRoles() {
+  // Openings companies paid to feature come first; the samples fill the rest of the row.
+  const paid = usePostedJobs().filter((j) => j.featured);
+  const featured = [...paid, ...samples].slice(0, samples.length);
   return (
     <section aria-labelledby="featured-title" className="pb-24 sm:pb-32">
       <Container>
@@ -46,12 +65,12 @@ export function FeaturedRoles() {
               >
                 <div className="relative isolate aspect-[4/3] overflow-hidden rounded-[0.75rem] bg-taupe">
                   <Image
-                    src={PHOTOS[job.id].src}
+                    src={photoFor(job).src}
                     alt=""
                     fill
                     placeholder="blur"
                     sizes="(min-width: 1024px) 300px, (min-width: 640px) 50vw, 100vw"
-                    className={`-z-10 object-cover transition-transform duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-105 ${PHOTOS[job.id].position}`}
+                    className={`-z-10 object-cover transition-transform duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-105 ${photoFor(job).position}`}
                   />
                   <div className="flex items-center justify-between gap-3 p-3">
                     <span className="rounded-full bg-white/90 px-3 py-1 text-xs font-medium backdrop-blur-md">{job.type}</span>

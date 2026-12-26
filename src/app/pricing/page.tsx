@@ -2,6 +2,7 @@ import { ArrowUpRight, Check, Handshake, Info, Megaphone } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { FairScale } from "@/components/illustrations/Spots";
+import { AdvertiseButton } from "@/components/payments/AdvertiseButton";
 import { Button } from "@/components/ui/Button";
 import { PageTransition } from "@/components/ui/PageTransition";
 import { Container, Eyebrow } from "@/components/ui/SectionHeading";
@@ -94,7 +95,7 @@ export default function PricingPage() {
               <p className="mt-4 font-display text-4xl font-bold tracking-[-0.04em]">Free</p>
               <p className="mt-1 text-sm text-mute">to register and post openings</p>
               <ul className="mt-4 flex flex-1 flex-col gap-2 text-sm text-ink-soft">
-                {["Post openings and same-day cover", "Offered to the best match, then the next", "Names shared when someone says yes"].map((f) => (
+                {["Post openings and same-day cover", "Offered to the best match, then the next", "Choose who joins your rotation groups"].map((f) => (
                   <li key={f} className="flex items-start gap-2.5">
                     <Check aria-hidden className="mt-0.5 size-4 shrink-0 text-ink" strokeWidth={2.5} />
                     {f}
@@ -121,9 +122,7 @@ export default function PricingPage() {
                     </li>
                   ))}
                 </ul>
-                <Button href="/jobs" variant="outline" className="mt-6 w-full">
-                  Advertise a role
-                </Button>
+                <AdvertiseButton planId={p.id} className="mt-6 w-full" />
               </div>
             ))}
           </div>

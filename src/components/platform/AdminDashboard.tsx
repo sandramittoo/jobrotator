@@ -15,6 +15,7 @@ import {
   Users,
 } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
+import { AdminPayments } from "@/components/payments/AdminPayments";
 import { Button } from "@/components/ui/Button";
 import { FormMessage } from "@/components/ui/FormMessage";
 import { Checkbox, Input, Textarea } from "@/components/ui/fields";
@@ -24,15 +25,20 @@ import { cn } from "@/lib/format";
 import { remoteEnabled } from "@/lib/platform";
 import { shortDate, timeLeft } from "@/lib/platform/format";
 import { getMembership } from "@/lib/platform/membership";
+import { money } from "@/lib/platform/payments";
 import {
+  decideCandidateAsAdmin,
   grantAdmin,
   markBuyoutPaid,
+  memberResumeAsAdmin,
   postOpeningAsAdmin,
   proofUrl,
   publishAgreement,
   revokeAdmin,
   setOpeningStatusAsAdmin,
   useAdminBuyouts,
+  useAdminPayments,
+  useCheckoutConfig,
   useAdminEmployers,
   useAdminMembers,
   useAdminOpenings,
@@ -59,9 +65,11 @@ import { DemoRotationPanel, RemoteRotationPanel } from "./AdminRotation";
 import { AgreementText } from "./AgreementText";
 import { OpeningCard, OpeningCardView } from "./OpeningCard";
 import { OpeningForm } from "./OpeningForm";
+import { ResumeButton } from "./Resume";
 import { RotationLineView, type LineRow } from "./RotationLine";
 import { DashboardSkeleton, PlatformShell, RemoteShell, SignOutButton } from "./PlatformShell";
 import { Chip, DashboardHero, EmptyPanel, Panel, PanelTitle, StatTile, Tabs, type HeroFocus } from "./ui";
+import { PHONE_CHECK } from "@/lib/platform/phoneCheck";
 
 type Tab =
   | "overview"
@@ -69,6 +77,7 @@ type Tab =
   | "members"
   | "employers"
   | "buyouts"
+  | "payments"
   | "rotation"
   | "post"
   | "agreement"
@@ -103,7 +112,7 @@ function Dashboard({ state }: { state: PlatformState }) {
   function adminFocus(setTab: (tab: Tab) => void): HeroFocus {
     const toPay = state.buyouts.filter((b) => b.status === "accepted");
     if (toPay.length) return payOutFocus(toPay.length, toPay.reduce((n, b) => n + b.amount, 0), setTab);
-    const empty = open.filter((o) => o.queue.every((e) => e.state !== "waiting" && e.state !== "offered"));
+    const empty = open.filter((o) => !o.queue.some((e) => ["waiting", "offered", "accepted"].includes(e.state)));
     if (empty.length) return emptyLinesFocus(empty.length, setTab);
     return allMovingFocus(offers, open.length);
   }
@@ -135,7 +144,7 @@ function Dashboard({ state }: { state: PlatformState }) {
           chip: offer?.respondBy ? (
             <Chip tone="accent">Answer due {timeLeft(offer.respondBy)}</Chip>
           ) : (
-            <Chip tone="danger">Line is empty</Chip>
+            <LineChip waiting={c.waiting} toReview={c.toReview} accepted={c.accepted} />
           ),
         };
       })}
@@ -179,6 +188,14 @@ function Dashboard({ state }: { state: PlatformState }) {
       rotation={<DemoRotationPanel state={state} />}
     />
   );
+}
+
+/** What an opening with no offer out is waiting for. */
+function LineChip({ waiting, toReview, accepted }: { waiting: number; toReview: number; accepted: number }) {
+  if (waiting > 0 && toReview === waiting) return <Chip>Company is choosing</Chip>;
+  if (waiting > 0) return <Chip>Waiting for the next turn</Chip>;
+  if (accepted > 0) return <Chip tone="success">Everyone in line said yes</Chip>;
+  return <Chip tone="danger">Line is empty</Chip>;
 }
 
 function payOutFocus(count: number, dollars: number, setTab: (tab: Tab) => void): HeroFocus {
@@ -247,6 +264,7 @@ function AdminView({
   formEmployers,
   onPost,
   rotation,
+  payments,
   access,
   agreement,
 }: {
@@ -271,6 +289,8 @@ function AdminView({
   ) => void | Promise<unknown>;
   /** Passes companies made, with their reasons, and the niches of each field. */
   rotation: ReactNode;
+  /** Every payment taken. Only with real accounts: the demo takes none. */
+  payments?: ReactNode;
   /** The admin access panel. Only with real accounts: the demo has no one to give access to. */
   access?: ReactNode;
   /** The member agreement editor. Only with real accounts, like access. */
@@ -319,6 +339,7 @@ function AdminView({
               label: "Buyouts",
               count: stats.toPay || undefined,
             },
+            ...(payments ? [{ id: "payments" as const, label: "Payments" }] : []),
             { id: "rotation", label: "Passes and niches" },
             { id: "post", label: "Add an opening" },
             ...(agreement
@@ -399,6 +420,7 @@ function AdminView({
         {tab === "openings" && <OpeningsList items={openings} />}
         {tab === "members" && membersTable}
         {tab === "buyouts" && buyouts}
+        {tab === "payments" && payments}
         {tab === "employers" && (
           <Panel className="overflow-x-auto p-0 sm:p-0">
             <table className="w-full min-w-[40rem] text-left text-sm">
@@ -532,6 +554,7 @@ type MemberRow = Pick<
   | "groups"
   | "agreement"
   | "phoneVerifiedAt"
+  | "resume"
 > & { placements: unknown[] };
 
 function MembersTable({
@@ -609,9 +632,16 @@ function MembersTable({
                   {m.referredBy && (
                     <span className="mt-1 block text-xs font-normal text-ink-soft">Referred by {m.referredBy}</span>
                   )}
+                  {m.resume && (
+                    <span className="mt-2 flex flex-wrap font-normal">
+                      <ResumeButton kind={m.resume.built ? "built" : "file"} whose={`${m.name}'s resume`} load={() => memberResumeAsAdmin(m.id)}>
+                        Resume
+                      </ResumeButton>
+                    </span>
+                  )}
                 </th>
                 <td className="px-5 py-3.5">
-                  {/* Nobody is offered work without both. */}
+                  {/* What has to be done before anyone is offered work. */}
                   <span className="flex flex-col items-start gap-1.5">
                     {m.agreement ? (
                       <Chip tone="success">
@@ -627,7 +657,7 @@ function MembersTable({
                         Phone confirmed
                       </Chip>
                     ) : (
-                      <Chip tone="danger">Phone not confirmed</Chip>
+                      PHONE_CHECK && <Chip tone="danger">Phone not confirmed</Chip>
                     )}
                   </span>
                 </td>
@@ -726,8 +756,15 @@ type BuyoutRow = {
   role: string;
   amount: number;
   status: BuyoutStatus;
+  /** Whether the company has paid it through the site. Left out where it cannot: then an accepted one is ready to pay out. */
+  funded?: boolean;
   paidAt: string | null;
 };
+
+function acceptedLabel(funded: boolean | undefined) {
+  if (funded === undefined) return "Accepted, pay out";
+  return funded ? "Company paid, pay out" : "Waiting for the company to pay";
+}
 
 function BuyoutsTable({
   rows,
@@ -738,12 +775,13 @@ function BuyoutsTable({
 }) {
   const [failure, setFailure] = useState("");
   const paid = rows.filter((b) => b.status === "paid").reduce((n, b) => n + b.amount, 0);
-  const owed = rows.filter((b) => b.status === "accepted").reduce((n, b) => n + b.amount, 0);
+  const owed = rows.filter((b) => b.status === "accepted" && b.funded !== false).reduce((n, b) => n + b.amount, 0);
 
-  async function pay(id: string) {
+  async function pay(b: BuyoutRow) {
+    if (b.funded === false && !window.confirm(`${b.employer} has not paid this through the site. Mark it as paid to ${b.member} anyway?`)) return;
     setFailure("");
     try {
-      await onPaid(id);
+      await onPaid(b.id);
     } catch (e) {
       setFailure(e instanceof Error ? e.message : "Something went wrong. Please try again.");
     }
@@ -753,7 +791,7 @@ function BuyoutsTable({
     <div className="flex flex-col gap-4">
       <div className="grid gap-3 sm:grid-cols-2">
         <StatTile tone="ink" icon={DollarSign} label="Startup money paid to members" value={`$${paid.toLocaleString("en-CA")}`} />
-        <StatTile icon={DollarSign} label="Waiting to be paid out" value={`$${owed.toLocaleString("en-CA")}`} hint="Accepted buyouts" />
+        <StatTile icon={DollarSign} label="Waiting to be paid out" value={`$${owed.toLocaleString("en-CA")}`} hint="Accepted, and the money is in" />
       </div>
       <p className="text-sm text-ink-soft">
         When an employer buys out a member&apos;s contract to hire them permanently, the buyout is paid to the member as
@@ -786,8 +824,8 @@ function BuyoutsTable({
                   </td>
                   <td className="px-5 py-3.5 font-medium text-fg tabular-nums">${b.amount.toLocaleString("en-CA")}</td>
                   <td className="px-5 py-3.5">
-                    <Chip tone={b.status === "offered" ? "accent" : b.status === "declined" ? "outline" : "success"}>
-                      {{ offered: "Offered", accepted: "Accepted, pay out", declined: "Declined", paid: "Paid to member" }[b.status]}
+                    <Chip tone={b.status === "offered" || (b.status === "accepted" && b.funded === false) ? "accent" : b.status === "declined" ? "outline" : "success"}>
+                      {{ offered: "Offered", accepted: acceptedLabel(b.funded), declined: "Declined", paid: "Paid to member" }[b.status]}
                     </Chip>
                     {b.paidAt && (
                       <span className="mt-1 block text-xs text-mute">
@@ -797,7 +835,7 @@ function BuyoutsTable({
                   </td>
                   <td className="px-5 py-3.5 text-right">
                     {b.status === "accepted" && (
-                      <Button size="sm" onClick={() => pay(b.id)}>
+                      <Button size="sm" variant={b.funded === false ? "outline" : "primary"} onClick={() => pay(b)}>
                         Mark paid to member
                       </Button>
                     )}
@@ -824,6 +862,8 @@ function RemoteAdminDashboard() {
   const openings = useAdminOpenings();
   const buyouts = useAdminBuyouts();
   const employers = useAdminEmployers();
+  const payments = useAdminPayments().data;
+  const checkout = useCheckoutConfig().data;
   const failed = overview.error ?? members.error ?? openings.error ?? buyouts.error ?? employers.error;
 
   if (!overview.data || !members.data || !openings.data || !buyouts.data || !employers.data) {
@@ -840,12 +880,13 @@ function RemoteAdminDashboard() {
   const list = openings.data;
   const sent = buyouts.data;
   const open = list.filter((o) => o.opening.status === "open");
-  const revenue = all.filter((m) => m.status !== "paused").reduce((sum, m) => sum + getMembership(m.plan).price, 0);
-  const toPay = sent.filter((b) => b.status === "accepted");
+  // Where companies can pay on the site, a buyout is ready to pay out once they have.
+  const funded = (b: (typeof sent)[number]) => (b.fundedAt ? true : checkout?.enabled ? false : undefined);
+  const toPay = sent.filter((b) => b.status === "accepted" && funded(b) !== false);
 
   function adminFocus(setTab: (tab: Tab) => void): HeroFocus {
     if (toPay.length) return payOutFocus(toPay.length, toPay.reduce((n, b) => n + toDollars(b.amount), 0), setTab);
-    const empty = open.filter((o) => o.counts.waiting + o.counts.offered === 0);
+    const empty = open.filter((o) => o.counts.waiting + o.counts.offered + o.counts.accepted === 0);
     if (empty.length) return emptyLinesFocus(empty.length, setTab);
     return allMovingFocus(overview.data!.offersOut, overview.data!.openOpenings);
   }
@@ -874,8 +915,8 @@ function RemoteAdminDashboard() {
       )}
       <AdminView
         stats={{
-          revenue: `$${revenue}`,
-          revenueHint: "from plan prices",
+          revenue: payments ? money(payments.monthlyCents) : "...",
+          revenueHint: payments ? `${payments.payingMembers} paying` : undefined,
           members: all.length,
           available: overview.data.members.available,
           employers: employers.data.length,
@@ -896,7 +937,7 @@ function RemoteAdminDashboard() {
             o.counts.offered > 0 ? (
               <Chip tone="accent">Offer out</Chip>
             ) : (
-              <Chip tone="danger">Line is empty</Chip>
+              <LineChip waiting={o.counts.waiting} toReview={o.counts.toReview} accepted={o.counts.accepted} />
             ),
         }))}
         members={all}
@@ -940,15 +981,17 @@ function RemoteAdminDashboard() {
               role: b.role,
               amount: toDollars(b.amount),
               status: b.status,
+              funded: funded(b),
               paidAt: b.paidAt,
             }))}
             onPaid={(id) => markBuyoutPaid(id)}
           />
         }
-        employers={employers.data.map((e) => ({ ...e, openings: list.filter((o) => o.employerName === e.name).length }))}
+        employers={employers.data.map((e) => ({ ...e, openings: list.filter((o) => o.employerId === e.id).length }))}
         formEmployers={employers.data}
         onPost={(input) => postOpeningAsAdmin(adminOpeningToApi(input))}
         rotation={<RemoteRotationPanel />}
+        payments={<AdminPayments />}
         access={<AdminAccessPanel />}
         agreement={<AgreementPanel members={all.length} />}
       />
@@ -1343,6 +1386,8 @@ function AdminRemoteLine({
     // A booked stint of a rotation role carries its dates, shown and ordered by the line itself.
     stintStart: e.stintStart,
     stintEnd: e.stintEnd,
+    approved: rotation ? e.approved : undefined,
+    resume: e.resume ? <ResumeButton kind={e.resume} whose={`${e.name}'s resume`} load={() => memberResumeAsAdmin(e.memberId)} /> : undefined,
   }));
   return (
     <RotationLineView
@@ -1352,6 +1397,7 @@ function AdminRemoteLine({
       view="admin"
       rotation={rotation}
       openToAnyone={openToAnyone}
+      onDecide={(memberId, accept, reason) => decideCandidateAsAdmin(id, memberId, accept, reason)}
     />
   );
 }

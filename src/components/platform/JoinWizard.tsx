@@ -71,14 +71,44 @@ type WizardProps = {
   lockEmail?: boolean;
   phoneRequired?: boolean;
   initial?: Partial<MemberDraft>;
+  /** Keeps a half-filled profile in this tab under this name, so a refresh or a wrong turn does not lose it. */
+  keepAs?: string;
   /** Checks on the first step beyond its schema. */
   checkBasics: (draft: MemberDraft, password: string) => Record<string, string>;
   finish: (draft: MemberDraft, password: string) => Promise<Outcome>;
 };
 
-function Wizard({ withPassword, lockEmail = false, phoneRequired = false, initial, checkBasics, finish }: WizardProps) {
-  const [step, setStep] = useState(0);
-  const [draft, setDraft] = useState<MemberDraft>(() => ({ ...emptyDraft(), ...initial }));
+/** What was kept in this tab, or nothing. Storage can be off or hold something old, and neither may stop anyone joining. */
+function readKept(key: string | undefined): { step: number; draft: Partial<MemberDraft> } | null {
+  if (!key) return null;
+  try {
+    const kept = JSON.parse(sessionStorage.getItem(key) ?? "null") as { step?: unknown; draft?: Partial<MemberDraft> } | null;
+    if (!kept?.draft || !Array.isArray(kept.draft.skills) || !Array.isArray(kept.draft.credentials)) return null;
+    const step = Number(kept.step);
+    return { step: Number.isInteger(step) && step >= 0 && step < STEPS.length ? step : 0, draft: kept.draft };
+  } catch {
+    return null;
+  }
+}
+
+function Wizard({ withPassword, lockEmail = false, phoneRequired = false, initial, keepAs, checkBasics, finish }: WizardProps) {
+  const [kept] = useState(() => readKept(keepAs));
+  const [step, setStep] = useState(kept?.step ?? 0);
+  const [draft, setDraft] = useState<MemberDraft>(() => ({
+    ...emptyDraft(),
+    ...initial,
+    ...kept?.draft,
+    // The email always comes from the sign in, whatever was kept.
+    ...(lockEmail ? { email: initial?.email ?? "" } : {}),
+  }));
+  useEffect(() => {
+    if (!keepAs) return;
+    try {
+      sessionStorage.setItem(keepAs, JSON.stringify({ step, draft }));
+    } catch {
+      // Private mode or a full store: joining still works, it just is not kept.
+    }
+  }, [keepAs, step, draft]);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [failure, setFailure] = useState("");
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -114,7 +144,8 @@ function Wizard({ withPassword, lockEmail = false, phoneRequired = false, initia
 
     setBusy(true);
     setFailure("");
-    const outcome = await finish(draft, password);
+    // Anything unexpected must hand the form back, not leave the button spinning.
+    const outcome = await finish(draft, password).catch(() => ({ errors: undefined, failure: "Something went wrong. Please try again." }));
     if (outcome) {
       setBusy(false);
       setFailure(outcome.failure ?? "");
@@ -191,8 +222,7 @@ function Wizard({ withPassword, lockEmail = false, phoneRequired = false, initia
         )}
         {last && withPassword && (
           <p className="mt-2 text-sm text-mute">
-            In the demo your membership starts straight away. When the backend is live, this step takes
-            the monthly payment securely with Stripe.
+            This is a demo, so your membership starts straight away and no payment is taken.
           </p>
         )}
 
@@ -266,6 +296,7 @@ function ClerkJoinWizard() {
   const { getToken } = useAuth();
   const created = useRef(false);
   const added = useRef(new Set<string>());
+  const keepAs = `jobrotator:join:${me.email}`;
 
   // Someone who already has a profile has nothing to join. Once this wizard
   // has created the profile, the new role must not trigger this redirect:
@@ -312,6 +343,7 @@ function ClerkJoinWizard() {
       lockEmail
       phoneRequired
       initial={{ name: me.name, email: me.email }}
+      keepAs={keepAs}
       checkBasics={(draft): Record<string, string> =>
         PHONE.test(draft.phone.trim()) ? {} : { phone: "Enter a phone number with 7 to 20 digits, for example 416-555-0100." }
       }
@@ -343,6 +375,11 @@ function ClerkJoinWizard() {
           return {
             failure: `Your profile is saved, but we could not add ${missed.join(", ")}. Try again, or add it later from your profile.`,
           };
+        try {
+          sessionStorage.removeItem(keepAs);
+        } catch {
+          // Nothing was kept.
+        }
         router.push("/account?welcome=1");
       }}
     />

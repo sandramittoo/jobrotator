@@ -3,7 +3,7 @@
  * invented; the companies are the same sample companies as the job board.
  * Dates are relative to the moment the demo starts, so it always looks live.
  */
-import { advance, buildQueue, respond } from "./rotation";
+import { advance, buildQueue, decide, respond } from "./rotation";
 import type { Credential, Employer, Member, Opening, PlatformState, Skill } from "./types";
 
 export const STATE_VERSION = 7;
@@ -289,6 +289,8 @@ export function seedState(now = new Date()): PlatformState {
   // The sick-day cover: the first person was already booked, the next said yes.
   play("o-front-desk-sick", (o) => respond(o, first(o), false, new Date(past.getTime() + 0.05 * DAY)));
   play("o-front-desk-sick", (o) => respond(o, first(o), true, new Date(past.getTime() + 0.1 * DAY)));
+  // The pantry group: three people accepted so far, so the first holds the offer and the rest wait for a decision.
+  play("o-pantry-rotation", (o) => o.queue.slice(0, 3).reduce((x, e) => decide(x, e.memberId, true, now), o));
   // The site job: one person passed and the line moved on.
   play("o-site-labour", (o) => respond(o, first(o), false, new Date(past.getTime() + 0.5 * DAY)));
   openings = openings.map((o) => advance(o, now));

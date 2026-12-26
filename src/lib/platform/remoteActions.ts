@@ -13,6 +13,7 @@ import type {
   MemberPatchBody,
   NewBuyoutBody,
   NewOpeningBody,
+  OpenResume,
 } from "./remoteTypes";
 import type { Agreement } from "./types";
 
@@ -40,7 +41,8 @@ export function respondToOffer(openingId: string, accept: boolean, opts?: Opts) 
 }
 
 export function updateMember(patch: MemberPatchBody, opts?: Opts) {
-  return send("PATCH", "/v1/me/member", patch, opts, ...MEMBER);
+  // A new plan changes what a paying member is charged.
+  return send("PATCH", "/v1/me/member", patch, opts, ...MEMBER, "/v1/me/subscription");
 }
 
 export function setMemberStatus(status: S["MemberStatus"], opts?: Opts) {
@@ -245,6 +247,63 @@ export function withdrawApplication(openingId: string, opts?: Opts) {
   );
 }
 
+/**
+ * Employer: accept someone into a rotation role's group, or turn them down.
+ * Turning someone down needs a reason, which only Job Rotator staff read.
+ */
+export function decideCandidate(openingId: string, memberId: string, accept: boolean, reason?: string, opts?: Opts) {
+  return send(
+    "POST",
+    `/v1/me/openings/${openingId}/candidates/${memberId}`,
+    { accept, reason: reason ?? null },
+    opts,
+    ...OPENINGS,
+    "/v1/me/activity",
+  );
+}
+
+/** Admin: the same choice, made for the company. */
+export function decideCandidateAsAdmin(openingId: string, memberId: string, accept: boolean, reason?: string, opts?: Opts) {
+  return send(
+    "POST",
+    `/v1/admin/openings/${openingId}/candidates/${memberId}`,
+    { accept, reason: reason ?? null },
+    opts,
+    ...OPENINGS,
+    "/v1/admin/passes",
+  );
+}
+
+/* ---------- resumes ---------- */
+
+/** Member: save a resume on the profile, replacing the last one: a PDF or DOCX file, or the CV made in the builder (its saved JSON). */
+export async function saveResume(resume: { file: File } | { builtCv: string }, opts?: Opts) {
+  const form = new FormData();
+  if ("file" in resume) form.set("file", resume.file, resume.file.name);
+  else {
+    form.set("cvSource", "builder");
+    form.set("builtCv", resume.builtCv);
+  }
+  await apiFetch("/v1/me/member/resume", { method: "POST", form, getToken: opts?.getToken });
+  await revalidate("/v1/me/member");
+}
+
+export function deleteResume(opts?: Opts) {
+  return send("DELETE", "/v1/me/member/resume", undefined, opts, "/v1/me/member");
+}
+
+/** Each of these gives a link that lasts five minutes, or the CV itself when it was made in the builder. Company and staff reads are recorded. */
+export const ownResume = (opts?: Opts) => apiFetch<OpenResume>("/v1/me/member/resume", { getToken: opts?.getToken });
+export const candidateResume = (openingId: string, memberId: string, opts?: Opts) =>
+  apiFetch<OpenResume>(`/v1/me/openings/${openingId}/candidates/${memberId}/resume`, { getToken: opts?.getToken });
+export const memberResumeAsAdmin = (memberId: string, opts?: Opts) =>
+  apiFetch<OpenResume>(`/v1/admin/members/${memberId}/resume`, { getToken: opts?.getToken });
+/** Employer: the CV file someone sent with a job board application. */
+export async function applicantCv(openingId: string, applicationId: string, opts?: Opts): Promise<OpenResume> {
+  const res = await apiFetch<{ url: string }>(`/v1/me/openings/${openingId}/applications/${applicationId}/cv`, { getToken: opts?.getToken });
+  return { url: res.url, builtCv: null };
+}
+
 /** Employer: pass on the next person in line. The reason goes to Job Rotator staff, never to the member. */
 export function passOnNext(openingId: string, reason: string, opts?: Opts) {
   return send(
@@ -273,4 +332,36 @@ export function endStint(openingId: string, opts?: Opts) {
 /** Admin: add a niche to a field. */
 export function addNiche(field: S["Category"], name: string, opts?: Opts) {
   return send("POST", "/v1/admin/niches", { field, name }, opts, "/v1/niches");
+}
+
+/* ---------- payments ---------- */
+
+/** Asks the API for a Stripe payment page and goes there. */
+async function openCheckout(path: string, json?: unknown, opts?: Opts & { auth?: boolean }) {
+  const res = await apiFetch<{ url?: string }>(path, { method: "POST", json, getToken: opts?.getToken, auth: opts?.auth });
+  if (!res.url) throw new Error("We could not open the payment page. Please try again.");
+  window.location.assign(res.url);
+}
+
+/** Anyone, signed in or not: buy an advert that the team then sets up. */
+export const buyAdvert = (planId: string) => openCheckout("/v1/checkout/advert", { planId }, { auth: false });
+
+/** Employer: pin one of their openings to the top of the board for 30 days. */
+export const featureOpening = (openingId: string) => openCheckout("/v1/checkout/advert", { planId: "featured", openingId });
+
+/** Member: pay for their plan each month. */
+export const payMembership = () => openCheckout("/v1/me/subscription/checkout");
+
+/** Employer: pay a buyout the member has accepted. */
+export const payBuyout = (id: string) => openCheckout(`/v1/me/buyouts/${id}/checkout`);
+
+/** Member: stop the membership at the end of the paid month, or keep it going after all. */
+export function setRenewal(renew: boolean, opts?: Opts) {
+  return send("PATCH", "/v1/me/subscription", { renew }, opts, "/v1/me/subscription");
+}
+
+/** Everything a payment can change. The job board is cached for a minute, so that copy is replaced first. */
+export async function refreshAfterPayment() {
+  await apiFetch("/v1/jobs", { auth: false, cache: "reload" }).catch(() => {});
+  await revalidate("/v1/me/", "/v1/admin/", "/v1/jobs");
 }

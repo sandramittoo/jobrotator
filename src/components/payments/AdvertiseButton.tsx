@@ -3,7 +3,9 @@
 import { Megaphone } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useState } from "react";
+import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/Button";
+import type { PlanId } from "@/lib/plans";
 
 // The checkout modal only loads once someone opens it.
 const AdvertiseModal = dynamic(() => import("./AdvertiseModal").then((m) => m.AdvertiseModal), {
@@ -15,11 +17,14 @@ export function AdvertiseButton({
   className,
   label = "Advertise a role",
   size = "md",
+  planId,
 }: {
   variant?: "primary" | "outline" | "link";
   size?: "sm" | "md";
   className?: string;
   label?: string;
+  /** The package picked when the dialog opens. */
+  planId?: PlanId;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -39,7 +44,8 @@ export function AdvertiseButton({
           {label}
         </Button>
       )}
-      {open && <AdvertiseModal open={open} onClose={() => setOpen(false)} />}
+      {/* The link sits inside sentences, and a dialog is not allowed inside a paragraph, so it opens at the end of the page. */}
+      {open && createPortal(<AdvertiseModal open={open} onClose={() => setOpen(false)} planId={planId} />, document.body)}
     </>
   );
 }

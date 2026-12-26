@@ -23,6 +23,7 @@ import {
 } from "@/lib/platform/types";
 import { ChoiceCards } from "./choices";
 import { useFieldNiches } from "./useFieldNiches";
+import { PHONE_CHECK } from "@/lib/platform/phoneCheck";
 
 /** A member profile while it is being edited: years are strings until saved. */
 export type MemberDraft = Omit<
@@ -93,7 +94,7 @@ export function BasicsSection({
   errors,
   lockEmail = false,
   phoneRequired = false,
-  phoneHint = "We text a code to confirm it. Each number can be on one account.",
+  phoneHint = PHONE_CHECK ? "We text a code to confirm it. Each number can be on one account." : "Companies see it only after you say yes to an offer.",
 }: SectionProps & {
   /** The email came from the sign in (Clerk) and cannot be changed here. */
   lockEmail?: boolean;

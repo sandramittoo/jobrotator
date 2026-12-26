@@ -72,9 +72,9 @@ function PassesPanel({
       <PanelTitle>Passes</PanelTitle>
       <p className="-mt-2 mb-6 max-w-2xl text-ink-soft">
         A company must give a reason each time it passes on the next person in a
-        line. Every pass is listed here, newest first: watch for patterns, such
-        as a company that keeps skipping fair-chance, senior or volunteer
-        candidates. Members never see these reasons.
+        line, or does not accept someone into a rotation group. Every one is
+        listed here, newest first: watch for patterns, such as a company that
+        keeps skipping fair-chance, senior or volunteer candidates. Members never see these reasons.
       </p>
       {"loading" in passes ? (
         <Skeleton className="h-32" />

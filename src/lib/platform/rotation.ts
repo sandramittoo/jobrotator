@@ -25,6 +25,7 @@
  */
 import { nicheMatches } from "./niches";
 import type { Member, Opening, QueueEntry, RotationPlan } from "./types";
+import { finishedJoining } from "./phoneCheck";
 
 /** How long someone has to answer an offer before it moves to the next person. */
 export const OFFER_HOURS = 48;
@@ -139,8 +140,8 @@ export function isEligible(member: Member, opening: Opening) {
 
 function basicEligibility(member: Member, opening: Opening) {
   if (member.status !== "available") return false;
-  // One confirmed phone per person and a signed agreement: nobody is offered work before both.
-  if (!member.agreement || !member.phoneVerifiedAt) return false;
+  // Nobody is offered work before they have signed the agreement (and confirmed their phone, while that check is on).
+  if (!finishedJoining(member)) return false;
   // Applying stands in for a skill match and for the kinds of work they chose; the hard requirements below still apply.
   const hasApplied = applied(member, opening);
   if (matchTier(member, opening) === null && !hasApplied) return false;
@@ -213,6 +214,58 @@ export function workingOn(member: Member, day: string) {
 }
 
 /**
+ * Whether this person can be offered the role: always on a one-off line, and
+ * once the company accepts them on a rotation role. As Queue.Approved.
+ */
+export function approved(opening: Opening, memberId: string) {
+  return !opening.rotation || !!opening.decisions?.some((d) => d.memberId === memberId && d.accepted);
+}
+
+/** Whether the company has said this person is not for its rotation group. */
+export function turnedDown(opening: Opening, memberId: string) {
+  return !!opening.rotation && !!opening.decisions?.some((d) => d.memberId === memberId && !d.accepted);
+}
+
+/** Waiting in a rotation role's line for the company to accept them or turn them down. */
+export function inReview(opening: Opening, entry: QueueEntry) {
+  return entry.state === "waiting" && !approved(opening, entry.memberId);
+}
+
+/**
+ * Whether the company may see this person's name: it is choosing a rotation
+ * group, they applied to the role themselves, or it has been offered to them.
+ * Everyone else on a one-off line is "Candidate 3". As Queue.NameShown.
+ */
+export function nameShown(opening: Opening, entry: QueueEntry) {
+  return (
+    !!opening.rotation ||
+    entry.offeredAt !== null ||
+    !!opening.applicants?.some((a) => a.memberId === entry.memberId)
+  );
+}
+
+/**
+ * The company accepts someone into a rotation role's group, or turns them
+ * down. Accepting puts them (back) in the line, in the usual order; turning
+ * them down takes them out of it for good, and any offer they hold with it.
+ * Someone with a stint booked keeps it. As Queue.Decide.
+ */
+export function decide(opening: Opening, memberId: string, accept: boolean, now: Date): Opening {
+  const queue = opening.queue.map((e) => {
+    if (e.memberId !== memberId || e.state === "accepted") return e;
+    if (!accept) return { ...e, state: "skipped" as const, respondedAt: now.toISOString() };
+    return e.state === "skipped"
+      ? { ...e, state: "waiting" as const, offeredAt: null, respondBy: null, respondedAt: null }
+      : e;
+  });
+  const others = (opening.decisions ?? []).filter((d) => d.memberId !== memberId);
+  return advance(
+    { ...opening, queue, decisions: [...others, { memberId, accepted: accept, at: now.toISOString() }] },
+    now,
+  );
+}
+
+/**
  * Rebuilds the line for an opening. Anyone already offered or who has
  * answered keeps their place; new matches join the waiting part of the line
  * in rule order, so nobody can be pushed ahead of an offer already made.
@@ -226,7 +279,7 @@ export function buildQueue(opening: Opening, members: Member[], now: Date): Queu
   const { from, to } = workDates(opening, now);
 
   const waiting = members
-    .filter((m) => !settledIds.has(m.id) && isEligible(m, opening) && !booked(m, from, to))
+    .filter((m) => !settledIds.has(m.id) && !turnedDown(opening, m.id) && isEligible(m, opening) && !booked(m, from, to))
     .sort(compareCandidates(opening))
     .map<QueueEntry>((m) => ({
       memberId: m.id,
@@ -277,14 +330,14 @@ export function advance(opening: Opening, now: Date): Opening {
 /** How many stints a rotation role books at once: the one under way and the next. */
 export const BOOK_AHEAD = 2;
 
-/** Offers the next stint to the first person waiting, one offer at a time, while fewer than BOOK_AHEAD are booked. */
+/** Offers the next stint to the first accepted person waiting, one offer at a time, while fewer than BOOK_AHEAD are booked. */
 function advanceTurns(opening: Opening, now: Date): Opening {
   const today = businessDay(now);
   const booked = opening.queue.filter(
     (e) => e.state === "accepted" && (e.stintEnd ?? "") >= today,
   ).length;
   const next = nextStintStart(opening, now);
-  const i = opening.queue.findIndex((e) => e.state === "waiting");
+  const i = opening.queue.findIndex((e) => e.state === "waiting" && approved(opening, e.memberId));
   if (
     i < 0 ||
     booked >= BOOK_AHEAD ||
@@ -327,7 +380,8 @@ export function nextStint(opening: Opening, plan: RotationPlan, now: Date) {
 /**
  * Starts a new round of a rotation role once a stint has ended: the person who
  * worked it goes back to the line (when they are free again), and so does
- * everyone who said no, let the offer run out or was passed over.
+ * everyone who said no, let the offer run out or was passed over. Someone the
+ * company turned down stays marked as passed over, so it can change its mind.
  */
 export function endStints(opening: Opening, now: Date): Opening {
   if (!opening.rotation) return opening;
@@ -344,14 +398,16 @@ export function endStints(opening: Opening, now: Date): Opening {
       (e) =>
         e.state === "waiting" ||
         e.state === "offered" ||
-        (e.state === "accepted" && (e.stintEnd ?? "") >= today),
+        (e.state === "accepted" && (e.stintEnd ?? "") >= today) ||
+        (e.state === "skipped" && turnedDown(opening, e.memberId)),
     ),
   };
 }
 
 /**
  * The rotation group, in turn order: people booked for a stint (soonest
- * first), then whoever holds the offer, then the line, up to the group size.
+ * first), then whoever holds the offer, then the accepted people in line, up
+ * to the group size.
  * Empty for a one-off line or a role that is not open.
  */
 export function rotationGroup(opening: Opening, now: Date): QueueEntry[] {
@@ -361,7 +417,7 @@ export function rotationGroup(opening: Opening, now: Date): QueueEntry[] {
     .filter((e) => e.state === "accepted" && (e.stintEnd ?? "") >= today)
     .sort((a, b) => (a.stintStart ?? "").localeCompare(b.stintStart ?? ""));
   const offered = opening.queue.filter((e) => e.state === "offered");
-  const waiting = opening.queue.filter((e) => e.state === "waiting");
+  const waiting = opening.queue.filter((e) => e.state === "waiting" && approved(opening, e.memberId));
   return [...booked, ...offered, ...waiting].slice(
     0,
     opening.rotation.groupSize,
@@ -370,7 +426,7 @@ export function rotationGroup(opening: Opening, now: Date): QueueEntry[] {
 
 /**
  * The company passes on the next person: whoever holds the offer, or else the
- * first in line. They are not offered this role again this round, and the line
+ * first in line (accepted, on a rotation role). They are not offered this role again this round, and the line
  * moves on. skipped is null when nobody is next.
  */
 export function skipNext(
@@ -380,7 +436,7 @@ export function skipNext(
   if (opening.status !== "open") return { opening, skipped: null };
   const next =
     opening.queue.find((e) => e.state === "offered") ??
-    opening.queue.find((e) => e.state === "waiting");
+    opening.queue.find((e) => e.state === "waiting" && approved(opening, e.memberId));
   if (!next) return { opening, skipped: null };
   const queue = opening.queue.map((e) =>
     e.memberId === next.memberId
@@ -418,10 +474,15 @@ export function respond(
   return advance({ ...opening, queue }, now);
 }
 
-/** Where a member stands for an opening: 1 means they are next, or holding the offer. */
+/**
+ * Where a member stands for an opening: 1 means they are next, or holding the
+ * offer. Null when they are not in line, or not accepted into the group yet.
+ */
 export function placeInLine(opening: Opening, memberId: string) {
   if (opening.status !== "open") return null;
-  const live = opening.queue.filter((e) => e.state === "waiting" || e.state === "offered");
+  const live = opening.queue.filter(
+    (e) => e.state === "offered" || (e.state === "waiting" && approved(opening, e.memberId)),
+  );
   const i = live.findIndex((e) => e.memberId === memberId);
   return i === -1 ? null : i + 1;
 }
@@ -433,5 +494,6 @@ export function queueCounts(opening: Opening) {
     offered: count("offered"),
     accepted: count("accepted"),
     passed: count("declined") + count("expired") + count("skipped"),
+    toReview: opening.queue.filter((e) => inReview(opening, e)).length,
   };
 }

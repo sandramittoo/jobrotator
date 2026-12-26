@@ -8,7 +8,9 @@ import {
   Briefcase,
   CalendarDays,
   CircleCheck,
+  CreditCard,
   Clock,
+  FileText,
   Hourglass,
   MapPin,
   PartyPopper,
@@ -21,6 +23,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Hourglass as HourglassArt } from "@/components/illustrations/Spots";
+import { MembershipBilling } from "@/components/payments/MembershipBilling";
 import { Button } from "@/components/ui/Button";
 import { FormMessage } from "@/components/ui/FormMessage";
 import { CategoryIcon } from "@/components/jobs/CategoryIcon";
@@ -35,6 +38,7 @@ import {
   businessDay,
   canApply,
   eligibleButForCredentials,
+  inReview,
   matchTier,
   missingCredentials,
   placeInLine,
@@ -59,7 +63,9 @@ import {
   setMemberStatus,
   updateMember,
   uploadProof,
+  useCheckoutConfig,
   useJobs,
+  useMySubscription,
   useMyBuyouts,
   useMyMember,
   useRolesToApply,
@@ -81,10 +87,10 @@ import {
 } from "./MemberFields";
 import {
   DemoFinishJoining,
-  finishedJoining,
   RemoteFinishJoining,
 } from "./FinishJoining";
 import { DemoMemberCardPanel, RemoteMemberCardPanel } from "./MemberCard";
+import { ResumePanel } from "./Resume";
 import {
   ApplyPanel,
   RotationBanner,
@@ -110,6 +116,7 @@ import {
   StatTile,
   Tabs,
 } from "./ui";
+import { PHONE_CHECK, finishedJoining } from "@/lib/platform/phoneCheck";
 
 export function MemberDashboard() {
   // Decided at build time: the API when Clerk is on, the demo store otherwise.
@@ -154,6 +161,8 @@ function Dashboard({ state }: { state: PlatformState }) {
     .map((o) => ({ opening: o, place: placeInLine(o, member.id) }))
     .filter((x): x is { opening: Opening; place: number } => x.place !== null && !offers.includes(x.opening))
     .sort((a, b) => a.place - b.place);
+  // In line for a rotation role whose company has not accepted them into the group yet.
+  const reviewing = open.filter((o) => o.queue.some((e) => e.memberId === member.id && inReview(o, e)));
   // Buyout offers waiting for an answer, and the latest accepted or paid one.
   const myBuyouts = state.buyouts.filter(
     (b) => b.memberId === member.id && (b.status === "offered" || ((b.status === "accepted" || b.status === "paid") && member.status === "hired")),
@@ -207,6 +216,7 @@ function Dashboard({ state }: { state: PlatformState }) {
       employer: employerName(state, o.employerId),
       applied: applied(member, o),
       inLine: o.queue.some((e) => e.memberId === member.id),
+      inReview: reviewing.includes(o),
     }));
 
   // Openings that fit except for a certificate: show which one would open the door.
@@ -256,12 +266,12 @@ function Dashboard({ state }: { state: PlatformState }) {
     <MemberView
       member={member}
       offerCount={offers.length}
-      lineCount={inLine.length}
+      lineCount={inLine.length + reviewing.length}
       focus={memberFocus}
       onFinish={finished ? undefined : () => setLater(false)}
       card={finished && <DemoMemberCardPanel member={member} />}
       rotation={<RotationBanner stints={stints} turns={turns} today={today} />}
-      apply={
+      apply={() => (
         <ApplyPanel
           roles={roles}
           onApply={async (id) =>
@@ -274,7 +284,7 @@ function Dashboard({ state }: { state: PlatformState }) {
             return null;
           }}
         />
-      }
+      )}
       availability={
         <AvailabilitySwitch
           status={member.status}
@@ -296,9 +306,14 @@ function Dashboard({ state }: { state: PlatformState }) {
       offers={offers.map((o) => (
         <OfferCard key={o.id} opening={o} member={member} state={state} />
       ))}
-      lines={inLine.map(({ opening, place }) => (
-        <LineRow key={opening.id} opening={opening} place={place} member={member} state={state} />
-      ))}
+      lines={[
+        ...inLine.map(({ opening, place }) => (
+          <LineRow key={opening.id} opening={opening} place={place} member={member} state={state} />
+        )),
+        ...reviewing.map((opening) => (
+          <LineRow key={opening.id} opening={opening} place={null} member={member} state={state} />
+        )),
+      ]}
       unlock={(setTab) =>
         unlock.length > 0 && (
           <Panel>
@@ -413,7 +428,7 @@ function MemberView({
   /** "You are in rotation": booked stints and turns in rotation groups. */
   rotation?: ReactNode;
   /** Roles outside their niche that they can apply to. */
-  apply?: ReactNode;
+  apply?: (setTab: (tab: Tab) => void) => ReactNode;
   availability: ReactNode;
   buyouts: ReactNode[];
   offers: ReactNode[];
@@ -452,14 +467,14 @@ function MemberView({
           !onFinish && (
             <BadgeCheck
               role="img"
-              aria-label="Verified member: agreement signed and phone confirmed"
+              aria-label="Verified member"
               className="size-[0.8em] shrink-0 text-[#8fe0b0]"
             />
           )
         }
         subtitle={
           onFinish
-            ? "You are not in any line yet. Confirm your phone and sign the member agreement, and you join every line that matches your skills."
+            ? `You are not in any line yet. ${PHONE_CHECK ? "Confirm your phone and sign" : "Sign"} the member agreement, and you join every line that matches your skills.`
             : member.status === "available"
               ? `You are in line for ${lineCount} ${lineCount === 1 ? "opening" : "openings"}${offerCount ? ` and have ${offerCount} ${offerCount === 1 ? "offer" : "offers"} to answer` : ""}. We tell you the moment one is yours.`
               : member.status === "placed"
@@ -475,7 +490,7 @@ function MemberView({
                 label: "Next step",
                 icon: PenLine,
                 title: "Finish joining to get into line",
-                meta: "Confirm your phone and sign the member agreement",
+                meta: PHONE_CHECK ? "Confirm your phone and sign the member agreement" : "Sign the member agreement",
                 action: { label: "Finish joining", onClick: onFinish },
               }
             : focus({ jump, setTab })
@@ -517,8 +532,9 @@ function MemberView({
                       <strong className="font-semibold">
                         You are not offered work yet.
                       </strong>{" "}
-                      Two quick steps put you in line: confirm your phone and
-                      sign the member agreement.
+                      {PHONE_CHECK
+                        ? "Two quick steps put you in line: confirm your phone and sign the member agreement."
+                        : "One quick step puts you in line: sign the member agreement."}
                     </p>
                     <Button size="sm" onClick={onFinish}>
                       Finish joining
@@ -560,12 +576,13 @@ function MemberView({
                   )}
                   <p className="mt-5 text-sm text-mute">
                     Places are set by skill match, then city, then who has
-                    waited longest. In a rotation role, whoever has waited
-                    longest goes first, so everyone gets a turn. Nobody can be
-                    moved ahead by hand, and your plan never changes your place.
+                    waited longest. In a rotation role, the company chooses who
+                    joins its group, then whoever has waited longest goes first,
+                    so everyone in it gets a turn. Your plan never changes your
+                    place.
                   </p>
                 </Panel>
-                {apply}
+                {apply?.(setTab)}
                 {unlock?.(setTab)}
               </div>
               <aside
@@ -610,7 +627,7 @@ function ProfileCard({
         <p className="text-sm text-white/75">{plan.name} member</p>
         <p className="mt-0.5 flex items-center gap-1.5 font-display text-xl font-bold tracking-[-0.03em]">
           {member.name}
-          {member.agreement && member.phoneVerifiedAt && (
+          {finishedJoining(member) && (
             <BadgeCheck
               role="img"
               aria-label="Verified member"
@@ -685,8 +702,12 @@ function ProfileCard({
                   <span className="min-w-0 text-sm">
                     <span className="block font-medium text-fg">{c.name}</span>
                     <span className="block text-xs text-mute">
-                      {[c.issuer, c.year].filter(Boolean).join(", ")}
-                      {expired ? " · Expired" : c.verified ? " · Checked" : c.proof ? " · Waiting for a check" : " · Upload proof"}
+                      {[
+                        [c.issuer, c.year].filter(Boolean).join(", "),
+                        expired ? "Expired" : c.verified ? "Checked" : c.proof ? "Waiting for a check" : "Upload proof",
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
                     </span>
                   </span>
                 </li>
@@ -1037,7 +1058,8 @@ function LineRow({
   state,
 }: {
   opening: Opening;
-  place: number;
+  /** Null while the company has not accepted them into its rotation group. */
+  place: number | null;
   member: Member;
   state: PlatformState;
 }) {
@@ -1064,17 +1086,22 @@ function LineRowView({
   meta,
   chips,
 }: {
-  place: number;
+  /** Null while the company has not accepted them into its rotation group. */
+  place: number | null;
   title: string;
   meta: string;
   chips?: ReactNode;
 }) {
-  const ahead = place - 1;
+  const ahead = (place ?? 1) - 1;
   return (
     <li className="flex flex-wrap items-center gap-4 py-4 first:pt-0 last:pb-0">
       <div className="flex w-16 shrink-0 flex-col items-center rounded-xl bg-surface py-2">
-        <span className="font-display text-2xl leading-none font-bold tabular-nums">{ordinal(place)}</span>
-        <span className="mt-1 text-xs text-mute">in line</span>
+        {place === null ? (
+          <Hourglass aria-hidden className="size-6" />
+        ) : (
+          <span className="font-display text-2xl leading-none font-bold tabular-nums">{ordinal(place)}</span>
+        )}
+        <span className="mt-1 text-xs text-mute">{place === null ? "in review" : "in line"}</span>
       </div>
       <div className="min-w-0 flex-1">
         <p className="font-medium text-fg">{title}</p>
@@ -1082,7 +1109,9 @@ function LineRowView({
         {chips && <p className="mt-1.5 flex flex-wrap gap-1.5">{chips}</p>}
       </div>
       <p className="w-full text-sm text-ink-soft sm:w-auto sm:max-w-[12rem] sm:text-right">
-        {ahead === 0 ? "You are next." : `${ahead} ${ahead === 1 ? "person" : "people"} ahead of you`}
+        {place === null
+          ? "Waiting for the company to accept you into its group."
+          : ahead === 0 ? "You are next." : `${ahead} ${ahead === 1 ? "person" : "people"} ahead of you`}
       </p>
     </li>
   );
@@ -1150,8 +1179,10 @@ function ProfileEditor({
       }
       setSaved(true);
     } catch (err) {
-      if (err instanceof ApiFailure && err.errors) setErrors(err.errors);
-      setFailure(err instanceof Error ? err.message : "Something went wrong. Please try again.");
+      // The API's field names are not always this form's, so say what is wrong as well as marking it.
+      const wrong = err instanceof ApiFailure ? err.errors : undefined;
+      if (wrong) setErrors(wrong);
+      setFailure((wrong && Object.values(wrong)[0]) ?? (err instanceof Error ? err.message : "Something went wrong. Please try again."));
     } finally {
       setBusy(false);
     }
@@ -1165,7 +1196,7 @@ function ProfileEditor({
           {...props}
           lockEmail={api}
           phoneRequired={api}
-          phoneHint="A new number has to be confirmed by text before your next offer. Companies see it only after you say yes."
+          phoneHint={`${PHONE_CHECK ? "A new number has to be confirmed by text before your next offer. " : ""}Companies see it only after you say yes.`}
         />
       </Panel>
       <Panel>
@@ -1250,14 +1281,21 @@ function Record({ member }: { member: MemberLike }) {
 function Membership({
   member,
   onSave,
+  billing,
+  switchNote,
 }: {
   member: Omit<Member, "placements">;
   onSave: (plan: MembershipId) => void | Promise<unknown>;
+  /** Paying, receipts and cancelling. Left out in the demo, which takes no payment. */
+  billing?: ReactNode;
+  /** What switching to this plan does to a monthly payment that is already running. */
+  switchNote?: (plan: MembershipId) => string | null;
 }) {
   const [draft, setDraft] = useState<MemberDraft>(() => draftFromMember(member));
   const [saved, setSaved] = useState(false);
   const [failure, setFailure] = useState("");
   const plan = getMembership(member.plan);
+  const note = draft.plan === member.plan ? null : switchNote?.(draft.plan);
   return (
     <div className="flex flex-col gap-4">
       <div className="on-ink flex flex-col gap-1 rounded-[1rem] bg-ink p-6 text-paper sm:p-7">
@@ -1267,6 +1305,7 @@ function Membership({
         </p>
         <p className="text-white/80">Member since {shortDate(member.joined, true)}</p>
       </div>
+      {billing}
       <Panel>
         <PanelTitle>Change plan</PanelTitle>
         <PlanSection
@@ -1302,8 +1341,9 @@ function Membership({
             <FormMessage status="error" message={failure} />
           </div>
         )}
+        {note && <p className="mt-4 text-sm text-ink-soft">{note}</p>}
         <p className="mt-4 text-sm text-mute">
-          Billing, receipts and cancelling through Stripe arrive with the backend.{" "}
+          {!billing && "This is a demo, so no payment is taken. "}
           <Link href="/#contact" className="underline underline-offset-4">
             Questions? Contact us.
           </Link>
@@ -1427,6 +1467,8 @@ function RemoteMemberDashboard() {
   const buyouts = useMyBuyouts();
   const jobs = useJobs();
   const roles = useRolesToApply();
+  const billing = useMySubscription();
+  const checkout = useCheckoutConfig().data;
   const failed = mine.error ?? offers.error ?? buyouts.error;
 
   if (!mine.data) {
@@ -1449,7 +1491,8 @@ function RemoteMemberDashboard() {
   const allBuyouts = buyouts.data ?? [];
   const jobById = new Map((jobs.data ?? []).map((j) => [j.id, j]));
   // Lines come nearest first; offers show on their own.
-  const inLine = lines.filter((l) => l.state === "waiting");
+  const inLine = lines.filter((l) => l.state === "waiting" && !l.inReview);
+  const reviewing = lines.filter((l) => l.inReview);
   const shownBuyouts = allBuyouts.filter(
     (b) => b.status === "offered" || ((b.status === "accepted" || b.status === "paid") && member.status === "hired"),
   );
@@ -1477,6 +1520,23 @@ function RemoteMemberDashboard() {
         title: `Answer the ${soonest.title} offer`,
         meta: `${soonest.employer} · answer ${timeLeft(soonest.respondBy)}`,
         action: { label: "Answer now", onClick: () => jump("offers-title") },
+      };
+    if (reviewing[0] && !member.resume)
+      return {
+        label: "Next step",
+        icon: FileText,
+        title: "Add your resume",
+        meta: `${reviewing[0].employer} is choosing who joins its ${reviewing[0].title} group`,
+        action: { label: "Add it now", onClick: () => jump("resume-title", "profile") },
+      };
+    const price = getMembership(member.plan).price;
+    if (checkout?.enabled && price > 0 && billing.data && !billing.data.subscription?.live)
+      return {
+        label: "Next step",
+        icon: CreditCard,
+        title: "Pay for your membership",
+        meta: `$${price} a month by card. It never changes your place in line.`,
+        action: { label: "Go to payment", onClick: () => setTab("membership") },
       };
     if (inLine[0])
       return {
@@ -1513,14 +1573,14 @@ function RemoteMemberDashboard() {
       <MemberView
         member={member}
         offerCount={myOffers.length}
-        lineCount={inLine.length}
+        lineCount={inLine.length + reviewing.length}
         focus={focus}
         onFinish={finished ? undefined : () => setLater(false)}
         card={
           finished && (
             <RemoteMemberCardPanel
               agreement={member.agreement!}
-              phoneVerifiedAt={member.phoneVerifiedAt!}
+              phoneVerifiedAt={member.phoneVerifiedAt}
             />
           )
         }
@@ -1565,13 +1625,13 @@ function RemoteMemberDashboard() {
             />
           );
         })}
-        lines={inLine.map((l) => {
+        lines={[...inLine, ...reviewing].map((l) => {
           const job = jobById.get(l.openingId);
           const tier = tierFor(job?.category);
           return (
             <LineRowView
               key={l.openingId}
-              place={l.place}
+              place={l.inReview ? null : l.place}
               title={l.title}
               meta={job ? `${l.employer} · ${job.location}` : l.employer}
               chips={
@@ -1603,8 +1663,9 @@ function RemoteMemberDashboard() {
             today={businessDay(new Date())}
           />
         }
-        apply={
+        apply={(setTab) => (
           <ApplyPanel
+            onAddResume={member.resume ? undefined : () => setTab("profile")}
             roles={(roles.data ?? []).map((r) => ({
               ...r,
               opening: { ...r.opening, pay: payFromApi(r.opening.pay) },
@@ -1612,9 +1673,27 @@ function RemoteMemberDashboard() {
             onApply={(id) => attempt(() => applyToRole(id))}
             onWithdraw={(id) => attempt(() => withdrawApplication(id))}
           />
+        )}
+        profile={
+          <div className="flex flex-col gap-4">
+            <ResumePanel resume={member.resume ?? null} />
+            <ProfileEditor member={member} onSave={saveProfile} api />
+          </div>
         }
-        profile={<ProfileEditor member={member} onSave={saveProfile} api />}
-        membership={<Membership member={member} onSave={(plan) => updateMember({ plan })} />}
+        membership={
+          <Membership
+            member={member}
+            onSave={(plan) => updateMember({ plan })}
+            billing={<MembershipBilling plan={member.plan} />}
+            switchNote={(plan) => {
+              if (!billing.data?.subscription?.live) return null;
+              const price = getMembership(plan).price;
+              return price === 0
+                ? "Your monthly payment stops. What you have already paid for runs to the end of the month."
+                : `Your card is charged $${price} a month from your next bill.`;
+            }}
+          />
+        }
       />
     </>
   );

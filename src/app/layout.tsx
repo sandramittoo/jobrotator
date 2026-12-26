@@ -1,11 +1,14 @@
 import { ClerkProvider } from "@clerk/nextjs";
 import type { Metadata, Viewport } from "next";
 import { Figtree, Newsreader } from "next/font/google";
+import { Suspense } from "react";
 import { AnnouncementBar } from "@/components/layout/AnnouncementBar";
 import { Footer } from "@/components/layout/Footer";
 import { Header } from "@/components/layout/Header";
 import { StructuredData } from "@/components/layout/StructuredData";
 import { clerkTheme } from "@/components/auth/ClerkTheme";
+import { ProfileReminder } from "@/components/auth/ProfileReminder";
+import { CheckoutNotice } from "@/components/payments/CheckoutNotice";
 import { clerkEnabled, clerkPublishableKey } from "@/lib/authMode";
 import { INDEXABLE, SITE_URL } from "@/lib/site";
 import "./globals.css";
@@ -65,6 +68,9 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
             publishableKey={clerkPublishableKey}
             signInUrl="/signin"
             signUpUrl="/signup"
+            // Clerk's own default is the home page, which never asks for a profile.
+            signInFallbackRedirectUrl="/signin"
+            signUpFallbackRedirectUrl="/signin"
             appearance={clerkTheme}
           >
             <Page>{children}</Page>
@@ -83,6 +89,7 @@ function Page({ children }: { children: React.ReactNode }) {
       <StructuredData />
       <AnnouncementBar />
       <Header />
+      <ProfileReminder />
       <main
         id="main"
         tabIndex={-1}
@@ -91,6 +98,10 @@ function Page({ children }: { children: React.ReactNode }) {
         {children}
       </main>
       <Footer />
+      {/* Stripe sends people back to the page they paid from. */}
+      <Suspense fallback={null}>
+        <CheckoutNotice />
+      </Suspense>
     </>
   );
 }

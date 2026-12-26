@@ -135,6 +135,16 @@ export type Member = {
   agreement: SignedAgreement | null;
   /** When Clerk confirmed the phone number by text code; null until then. One confirmed number per person. */
   phoneVerifiedAt: string | null;
+  /** The resume on their profile. The demo keeps none. */
+  resume?: ResumeMeta | null;
+};
+
+/** A member's resume: an uploaded file, or one made in the CV builder (built). */
+export type ResumeMeta = {
+  name: string;
+  size: number;
+  built: boolean;
+  uploadedAt: string;
 };
 
 /** The member agreement as signed: which version, the full name typed as the signature, and when. */
@@ -208,6 +218,9 @@ export const ROTATION_LIMITS = {
 /** A member who asked to join one role's line, which can take them outside their usual niche. */
 export type Application = { memberId: string; appliedAt: string };
 
+/** The company's answer on one person for a rotation role: in the group or not. It lasts until the company changes it. */
+export type Decision = { memberId: string; accepted: boolean; at: string };
+
 /** A company passing on the next person, with its reason. Only admins read these. */
 export type Pass = {
   id: string;
@@ -249,6 +262,8 @@ export type Opening = {
   /** Entry-level work: every available person in reach matches. */
   openToAnyone?: boolean;
   applicants?: Application[];
+  /** Rotation roles only: who the company has accepted into the group, and who it has not. */
+  decisions?: Decision[];
 };
 
 /**

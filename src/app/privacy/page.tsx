@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { ContactLine } from "@/components/legal/ContactLine";
 import { LegalPage } from "@/components/legal/LegalPage";
+import { PHONE_CHECK } from "@/lib/platform/phoneCheck";
 
 export const metadata: Metadata = {
   title: "Privacy Policy",
@@ -45,7 +46,10 @@ export default function PrivacyPage() {
           body: (
             <ul>
               <li>To place you in line for openings that fit your skills, and to send you offers in order.</li>
-              <li>To confirm your phone number with a text code, so each person has one account. Our sign-in provider, Clerk, sends the text.</li>
+              {PHONE_CHECK && (
+                <li>To confirm your phone number with a text code, so each person has one account. Our sign-in provider, Clerk, sends the text.</li>
+              )}
+              <li>To show an employer your first name and resume when it is choosing its rotation group, when you apply to its role, or when it offers you work.</li>
               <li>To share your contact details with an employer once you say yes to their offer.</li>
               <li>To check your certificates and qualifications before a placement.</li>
               <li>To keep a record of your placements, references and buyouts.</li>
@@ -60,9 +64,16 @@ export default function PrivacyPage() {
           body: (
             <>
               <p>
-                <strong>Employers see your match, not your name,</strong> while you are in line: for example
-                &ldquo;Candidate 2, primary skill, same city&rdquo;. Your name and contact details are shared only with
-                the employer whose offer you accept.
+                <strong>Most of the time employers see your match, not your name,</strong> while you are in line: for
+                example &ldquo;Candidate 2, primary skill, same city&rdquo;. An employer sees your first name, and can
+                open your resume if you add one, in three cases: it has offered you the work, you applied to its role,
+                or you are in line for its rotation role and it is choosing who joins the group. The contact details on
+                your profile are shared only with the employer whose offer you accept.
+              </p>
+              <p>
+                <strong>Your resume is shown as you wrote it,</strong> including any phone number or address in it. We
+                record each time an employer opens it, and you can replace or remove it at any time. If you apply from
+                the job board, that employer sees the details and CV you send with the form.
               </p>
               <p>
                 <strong>Your optional private details are never shown to employers</strong> and never change your place
@@ -73,7 +84,7 @@ export default function PrivacyPage() {
               </p>
               <p>
                 <strong>Your member card</strong> (the QR code on your profile) shows whoever you give it to your first
-                name and last initial, when you joined, that you signed the agreement and confirmed your phone, the
+                name and last initial, when you joined, that you signed the agreement{PHONE_CHECK ? " and confirmed your phone" : ""}, the
                 certificates we have checked, and how many placements and references you have. It never shows your
                 phone number, email or address. You can replace the code at any time, and the old one stops working.
               </p>

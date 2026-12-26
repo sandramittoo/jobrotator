@@ -1,12 +1,12 @@
 "use client";
 
-import { BadgeCheck, CalendarRange, ChevronDown, Pause, Play, Target, X } from "lucide-react";
+import { BadgeCheck, CalendarRange, ChevronDown, Inbox, Pause, Play, Star, Target, UserRoundCheck, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { CategoryIcon } from "@/components/jobs/CategoryIcon";
 import { Button } from "@/components/ui/Button";
 import { FormMessage } from "@/components/ui/FormMessage";
 import { cn } from "@/lib/format";
-import { dateRange, duration, formatPay, timeAgo } from "@/lib/platform/format";
+import { dateRange, duration, formatPay, shortDate, timeAgo } from "@/lib/platform/format";
 import { queueCounts } from "@/lib/platform/rotation";
 import type { CardOpening } from "@/lib/platform/remoteViews";
 import { platform } from "@/lib/platform/store";
@@ -48,22 +48,32 @@ export function OpeningCard({
 export function OpeningCardView({
   opening,
   counts,
+  applications = 0,
   employer,
   defaultOpen = false,
   line,
+  featuredUntil,
+  feature,
   onSetStatus,
 }: {
   opening: CardOpening;
-  counts: { waiting: number; offered: number; accepted: number };
+  counts: { waiting: number; offered: number; accepted: number; toReview: number };
+  /** How many people applied from the job board. */
+  applications?: number;
   employer?: string;
   defaultOpen?: boolean;
   line: ReactNode;
+  /** Set while a paid Featured listing is running. */
+  featuredUntil?: string | null;
+  /** The button that pays to feature it, when it can be. */
+  feature?: ReactNode;
   onSetStatus: (status: OpeningStatus) => void | Promise<unknown>;
 }) {
   const [open, setOpen] = useState(defaultOpen);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const panelId = `opening-${opening.id}`;
+  const running = opening.status === "open" || opening.status === "paused";
 
   async function change(status: OpeningStatus) {
     setBusy(true);
@@ -99,6 +109,24 @@ export function OpeningCardView({
             {opening.location} · {dateRange(opening.start, opening.end)} · {duration(opening.start, opening.end)}
           </span>
           <span className="mt-2.5 flex flex-wrap gap-1.5">
+            {running && counts.toReview > 0 && (
+              <Chip tone="accent">
+                <UserRoundCheck aria-hidden className="size-3.5" />
+                {counts.toReview} to review
+              </Chip>
+            )}
+            {applications > 0 && (
+              <Chip tone="success">
+                <Inbox aria-hidden className="size-3.5" />
+                {applications} {applications === 1 ? "application" : "applications"}
+              </Chip>
+            )}
+            {running && featuredUntil && (
+              <Chip tone="accent">
+                <Star aria-hidden className="size-3.5" />
+                Featured until {shortDate(featuredUntil)}
+              </Chip>
+            )}
             <KindChip kind={opening.kind} />
             {opening.coverReason && <Chip>{opening.coverReason}</Chip>}
             {opening.requiredCredentials.map((c) => (
@@ -127,7 +155,7 @@ export function OpeningCardView({
           </span>
         </span>
         <span className="hidden shrink-0 flex-col items-end gap-1 text-right text-sm text-ink-soft sm:flex">
-          {(opening.status === "open" || opening.status === "paused") && (
+          {running && (
             <span>
               <strong className="font-semibold text-fg tabular-nums">{counts.waiting + counts.offered}</strong> in line
             </span>
@@ -159,7 +187,7 @@ export function OpeningCardView({
                 Resume offers
               </Button>
             )}
-            {(opening.status === "open" || opening.status === "paused") && (
+            {running && (
               <Button
                 size="sm"
                 variant="ghost"
@@ -172,6 +200,7 @@ export function OpeningCardView({
                 Close opening
               </Button>
             )}
+            {opening.status === "open" && feature}
           </div>
           {error && (
             <div className="mt-3">

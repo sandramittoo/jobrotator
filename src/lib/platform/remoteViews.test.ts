@@ -83,6 +83,7 @@ describe("jobFromApi", () => {
       summary: "Cook things.",
       responsibilities: [],
       requirements: ["Food Handler Certificate (required)"],
+      featured: true,
     };
     expect(jobFromApi(api)).toMatchObject({ id: "j1", salary: { min: 20, max: 25, period: "hour" }, category: "Culinary" });
     expect(jobFromApi({ ...api, salary: null }).salary).toBeUndefined();

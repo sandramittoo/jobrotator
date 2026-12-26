@@ -1,19 +1,27 @@
 import { PAY_PERIOD_LABELS } from "@/data/jobs";
 import type { Opening } from "./types";
 
-const dateFmt = new Intl.DateTimeFormat("en-CA", { month: "short", day: "numeric", timeZone: "UTC" });
-const dateYearFmt = new Intl.DateTimeFormat("en-CA", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+const formats = (timeZone: string) => ({
+  day: new Intl.DateTimeFormat("en-CA", { month: "short", day: "numeric", timeZone }),
+  year: new Intl.DateTimeFormat("en-CA", { month: "short", day: "numeric", year: "numeric", timeZone }),
+});
+const calendar = formats("UTC");
+// A moment falls on the day it was in Toronto, where the business is. In UTC an evening is already tomorrow.
+const moment = formats("America/Toronto");
 
-/** "Dec 19" for a YYYY-MM-DD date. */
+/** "Dec 19" for a YYYY-MM-DD date, or for the Toronto day a full timestamp falls on. */
 export function shortDate(iso: string, withYear = false) {
-  const d = new Date(iso.length === 10 ? `${iso}T00:00:00Z` : iso);
-  return (withYear ? dateYearFmt : dateFmt).format(d);
+  const dateOnly = iso.length === 10;
+  const f = dateOnly ? calendar : moment;
+  return (withYear ? f.year : f.day).format(new Date(dateOnly ? `${iso}T00:00:00Z` : iso));
 }
 
 export function dateRange(start: string, end: string | null) {
   if (!end) return `From ${shortDate(start)}`;
   if (start === end) return shortDate(start);
-  return `${shortDate(start)} to ${shortDate(end)}`;
+  // "Dec 25 to Dec 31" would read as a week when it is a year and a week.
+  const years = start.slice(0, 4) !== end.slice(0, 4);
+  return `${shortDate(start, years)} to ${shortDate(end, years)}`;
 }
 
 /** Whole weeks or days between two dates, for "2 weeks of cover". */
@@ -31,6 +39,11 @@ export function formatPay(pay: Opening["pay"]) {
   const amount =
     pay.period === "year" ? `$${Math.round(pay.amount / 1000)}k` : `$${pay.amount.toLocaleString("en-CA")}`;
   return amount + PAY_PERIOD_LABELS[pay.period].short;
+}
+
+/** Whether a moment is still to come. */
+export function isFuture(iso: string | null | undefined, now = Date.now()) {
+  return !!iso && Date.parse(iso) > now;
 }
 
 /** "in 47 hours", "in 2 days", "now". */
