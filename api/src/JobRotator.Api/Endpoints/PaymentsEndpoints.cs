@@ -27,9 +27,6 @@ public record PaymentView(
     Guid Id, string Kind, string StripeSessionId, long AmountCents, string Currency, string Status,
     Guid? EmployerId, Guid? MemberId, string PlanId, DateTimeOffset CreatedAt, string? Who);
 
-/// <summary>A member's own receipt.</summary>
-public record ReceiptView(Guid Id, string PlanId, long AmountCents, string Currency, DateTimeOffset CreatedAt);
-
 /// <summary>A member's membership as Stripe has it. <c>live</c> is false once it has ended; a member without one has never paid.</summary>
 public record SubscriptionView(
     MembershipId Plan, string Status, bool Live, long MonthlyCents, DateTimeOffset? CurrentPeriodEnd, bool CancelAtPeriodEnd);
@@ -58,6 +55,7 @@ public static class PaymentsEndpoints
         v1.MapGet("/checkout/sessions/{id}", StatusAsync).AllowAnonymous();
         v1.MapGet("/me/subscription", MySubscriptionAsync).RequireAuthorization(Policies.Member);
         v1.MapPatch("/me/subscription", RenewalAsync).RequireAuthorization(Policies.Member).RequireRateLimiting(RateLimiting.UserWrites).Validate<RenewalInput>();
+        v1.MapPost("/me/subscription/card", CardAsync).RequireAuthorization(Policies.Member).RequireRateLimiting(RateLimiting.UserWrites);
         v1.MapPost("/me/subscription/checkout", SubscriptionAsync).RequireAuthorization(Policies.Member);
         v1.MapPost("/me/buyouts/{id:guid}/checkout", BuyoutAsync).RequireAuthorization(Policies.Employer);
         // Anonymous, but nothing is read until the signature over the raw body checks out.
@@ -114,7 +112,7 @@ public static class PaymentsEndpoints
             ["employerId"] = employerId.ToString(),
             ["memberId"] = row.b.MemberId.ToString(),
         };
-        var (done, cancelled) = ReturnTo(options.Value, "/hire");
+        var (done, cancelled) = ReturnTo(options.Value, "/hire", "tab=payments&");
         var url = await OpenAsync(stripe, log, new CheckoutRequest(
             $"Job Rotator: contract buyout for {EmployersEndpoints.FirstName(row.b.Name)}", $"Startup money, paid on to them in full. Role: {row.b.Role}",
             row.b.AmountCents, TaxCode: null, Monthly: false, metadata, row.Email, done, cancelled, PlanCatalog.PaymentMethodTypes), ct);
@@ -125,10 +123,26 @@ public static class PaymentsEndpoints
     {
         var memberId = await user.MemberIdAsync();
         var row = await db.Subscriptions.AsNoTracking().FirstOrDefaultAsync(s => s.MemberId == memberId, ct);
-        var receipts = await db.Payments.AsNoTracking().Where(p => p.MemberId == memberId && p.Kind == "membership" && p.Status == "paid")
-            .OrderByDescending(p => p.CreatedAt).Take(24)
-            .Select(p => new ReceiptView(p.Id, p.PlanId, p.AmountCents, p.Currency, p.CreatedAt)).ToListAsync(ct);
+        var receipts = await ReceiptsEndpoints.ViewsAsync(db, db.Payments.AsNoTracking().Where(p => p.MemberId == memberId && p.Kind == "membership" && p.Status == "paid"), ct);
         return Envelope.Ok(new { subscription = row is null ? null : View(row), receipts });
+    }
+
+    /// <summary>Where a member changes the card their membership is charged to: a page at Stripe, so card details never touch this site.</summary>
+    private static async Task<IResult> CardAsync(
+        CurrentUser user, AppDbContext db, IStripeGateway stripe, IOptions<AppOptions> options, ILogger<IStripeGateway> log, CancellationToken ct)
+    {
+        var memberId = await user.MemberIdAsync();
+        var row = await db.Subscriptions.AsNoTracking().FirstOrDefaultAsync(s => s.MemberId == memberId, ct);
+        if (row is not { StripeCustomerId: { } customer, StripeSubscriptionId: { } subscription } || !StripeWebhookProcessor.Live(row.Status)) throw ApiException.Conflict("You have no paid membership, so there is no card to change.");
+        try
+        {
+            return Envelope.Ok(new { url = await stripe.CardPageAsync(customer, subscription, $"{SiteUrl(options.Value)}/account?tab=membership", ct) });
+        }
+        catch (Exception ex) when (ex is not (OperationCanceledException or ApiException))
+        {
+            log.LogError(ex, "Could not open Stripe's card page");
+            throw ApiException.Upstream("We could not open the card page. Please try again in a moment.");
+        }
     }
 
     private static SubscriptionView View(SubscriptionEntity s) => new(
@@ -222,8 +236,8 @@ public static class PaymentsEndpoints
     }
 
     /// <summary>Where Stripe sends the buyer afterwards: when it is paid, and when they change their mind.</summary>
-    private static (string Done, string Cancelled) ReturnTo(AppOptions o, string path) =>
-        ($"{SiteUrl(o)}{path}?checkout=success&session_id={{CHECKOUT_SESSION_ID}}", $"{SiteUrl(o)}{path}?checkout=cancelled");
+    private static (string Done, string Cancelled) ReturnTo(AppOptions o, string path, string tab = "") =>
+        ($"{SiteUrl(o)}{path}?{tab}checkout=success&session_id={{CHECKOUT_SESSION_ID}}", $"{SiteUrl(o)}{path}?{tab}checkout=cancelled");
 
     private static string SiteUrl(AppOptions o) => (o.SiteUrl ?? throw new InvalidOperationException("SITE_URL is not set.")).TrimEnd('/');
 

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Net;
 using Amazon.Runtime;
 using Amazon.S3;
 using Amazon.S3.Model;
@@ -10,9 +11,12 @@ namespace JobRotator.Api.Services;
 public interface IStorage
 {
     Task PutAsync(string key, Stream content, string contentType, CancellationToken ct);
-    Task<string> SignedGetUrlAsync(string key, TimeSpan ttl, CancellationToken ct);
+    /// <summary>The file, or null when nothing is stored under that key. The caller disposes the stream.</summary>
+    Task<StoredFile?> OpenAsync(string key, CancellationToken ct);
     Task DeleteAsync(string key, CancellationToken ct);
 }
+
+public sealed record StoredFile(Stream Content, string ContentType);
 
 /// <summary>In-memory storage for Development and Testing only.</summary>
 public sealed class MemoryStorage : IStorage
@@ -35,8 +39,8 @@ public sealed class MemoryStorage : IStorage
         _files[key] = (buffer.ToArray(), contentType);
     }
 
-    public Task<string> SignedGetUrlAsync(string key, TimeSpan ttl, CancellationToken ct) =>
-        Task.FromResult($"memory://{key}?expires={DateTimeOffset.UtcNow.Add(ttl).ToUnixTimeSeconds()}");
+    public Task<StoredFile?> OpenAsync(string key, CancellationToken ct) =>
+        Task.FromResult(Get(key) is { } file ? new StoredFile(new MemoryStream(file.Bytes), file.ContentType) : null);
 
     public Task DeleteAsync(string key, CancellationToken ct)
     {
@@ -45,7 +49,7 @@ public sealed class MemoryStorage : IStorage
     }
 }
 
-/// <summary>S3-compatible object storage (Railway buckets, R2, MinIO). Path-style addressing, private objects, short-lived signed reads.</summary>
+/// <summary>S3-compatible object storage (Railway buckets, R2, MinIO). Path-style addressing, private objects, read only through the API.</summary>
 public sealed class S3Storage : IStorage, IDisposable
 {
     private readonly AmazonS3Client _client;
@@ -75,14 +79,18 @@ public sealed class S3Storage : IStorage, IDisposable
             AutoCloseStream = false,
         }, ct);
 
-    public Task<string> SignedGetUrlAsync(string key, TimeSpan ttl, CancellationToken ct) =>
-        _client.GetPreSignedURLAsync(new GetPreSignedUrlRequest
+    public async Task<StoredFile?> OpenAsync(string key, CancellationToken ct)
+    {
+        try
         {
-            BucketName = _bucket,
-            Key = key,
-            Verb = HttpVerb.GET,
-            Expires = DateTime.UtcNow.Add(ttl),
-        });
+            var file = await _client.GetObjectAsync(_bucket, key, ct);
+            return new StoredFile(file.ResponseStream, file.Headers.ContentType);
+        }
+        catch (AmazonS3Exception e) when (e.StatusCode == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+    }
 
     public Task DeleteAsync(string key, CancellationToken ct) => _client.DeleteObjectAsync(_bucket, key, ct);
 

@@ -12,7 +12,8 @@ public record ProofMeta(string Name, long Size, string Type, DateTimeOffset Uplo
 /// The resume file on a member's profile.
 /// Only its details; the file itself is opened through a short-lived link.
 /// </summary>
-public record ResumeMeta(string Name, long Size, DateTimeOffset UploadedAt);
+/// <param name="OnCard">Anyone who scans the member's card can open it.</param>
+public record ResumeMeta(string Name, long Size, DateTimeOffset UploadedAt, bool OnCard);
 
 public record Credential(
     Guid Id,
@@ -22,7 +23,8 @@ public record Credential(
     string Year,
     DateOnly? Expires,
     bool Verified,
-    ProofMeta? Proof);
+    ProofMeta? Proof,
+    string? RejectedReason = null);
 
 public record Placement(
     Guid Id,
@@ -77,7 +79,8 @@ public record Pay(long Amount, PayPeriod Period);
 
 /// <summary>
 /// Tier: 0 = matched on the primary skill, 1 = second, 2 = third. A yes to a rotation role books a stint, from
-/// <paramref name="StintStart"/> to <paramref name="StintEnd"/> inclusive; other entries have no stint.
+/// <paramref name="StintStart"/> to <paramref name="StintEnd"/> inclusive; other entries have no stint. <paramref name="LeftLine"/> marks someone who asked
+/// not to be offered this role, which holds across rounds.
 /// </summary>
 public record QueueEntry(
     Guid MemberId,
@@ -88,7 +91,8 @@ public record QueueEntry(
     DateTimeOffset? RespondBy,
     DateTimeOffset? RespondedAt,
     DateOnly? StintStart = null,
-    DateOnly? StintEnd = null);
+    DateOnly? StintEnd = null,
+    bool LeftLine = false);
 
 /// <summary>
 /// A role worked in turns: a group of <paramref name="GroupSize"/> people (5 to 7) each works a stint of

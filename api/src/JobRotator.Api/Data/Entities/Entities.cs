@@ -68,8 +68,17 @@ public class MemberEntity
     public long? ResumeSize { get; set; }
     public DateTimeOffset? ResumeUploadedAt { get; set; }
 
+    /// <summary>The Stripe account their buyout is paid into. Stripe holds the bank details; only its id is kept here.</summary>
+    public string? PayoutAccountId { get; set; }
+
+    /// <summary>Whether anyone who scans the member's card can open the resume. The member decides.</summary>
+    public bool ResumeOnCard { get; set; }
+
     /// <summary>The random code in the member's QR card link. Unique; the member can swap it for a new one.</summary>
     public string? CardToken { get; set; }
+
+    /// <summary>When they were asked to sign the agreement by email. Cleared when a new version has to be signed.</summary>
+    public DateTimeOffset? SignRemindedAt { get; set; }
 
     public List<MemberSkillEntity> Skills { get; set; } = [];
     public List<CredentialEntity> Credentials { get; set; } = [];
@@ -128,6 +137,10 @@ public class CredentialEntity
     public string? ProofType { get; set; }
     public long? ProofSize { get; set; }
     public DateTimeOffset? UploadedAt { get; set; }
+    /// <summary>Why staff could not accept the proof. Cleared by a new file, or when it is verified.</summary>
+    public string? RejectedReason { get; set; }
+    /// <summary>When the member was told it is about to expire. Cleared when the expiry date changes.</summary>
+    public DateTimeOffset? ExpiryRemindedAt { get; set; }
 }
 
 public class PlacementEntity
@@ -238,6 +251,8 @@ public class QueueEntryEntity
     public DateOnly? StintEnd { get; set; }
     /// <summary>When the "your stint starts soon" email was claimed, so it goes out once.</summary>
     public DateTimeOffset? StintRemindedAt { get; set; }
+    /// <summary>The member asked not to be offered this role.</summary>
+    public bool LeftLine { get; set; }
     /// <summary>Order in the line, 0 first.</summary>
     public int Position { get; set; }
 }
@@ -258,6 +273,10 @@ public class BuyoutEntity
     public DateTimeOffset? FundedAt { get; set; }
     /// <summary>When Job Rotator paid it on to the member.</summary>
     public DateTimeOffset? PaidAt { get; set; }
+    /// <summary>The Stripe transfer that paid it into the member's own account. Null when staff paid it another way.</summary>
+    public string? TransferId { get; set; }
+    /// <summary>When the company was reminded that it has not paid an accepted buyout.</summary>
+    public DateTimeOffset? UnpaidRemindedAt { get; set; }
 }
 
 public class SubscriptionEntity
@@ -300,6 +319,8 @@ public class SubmissionEntity
     public string? FileKey { get; set; }
     public bool EmailSent { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
+    /// <summary>When staff marked it as dealt with.</summary>
+    public DateTimeOffset? HandledAt { get; set; }
 }
 
 public class ApplicationEntity

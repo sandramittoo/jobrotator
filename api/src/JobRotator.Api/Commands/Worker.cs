@@ -8,7 +8,7 @@ namespace JobRotator.Api.Commands;
 
 /// <summary>
 /// <c>worker</c>: one pass of the rotation clock, run every 5 minutes by a Railway cron. Expires offers nobody answered,
-/// frees members whose work has ended, offers the next people in line, emails them, and reminds anyone whose offer is about to run out.
+/// frees members whose work has ended, offers the next people in line, emails them, closes roles that are over, and sends the reminders that are due.
 /// </summary>
 public static class Worker
 {
@@ -42,6 +42,7 @@ public static class Worker
             await notifier.SendAsync(report.Offers, ct);
             await notifier.RemindAsync(ct);
             await notifier.RemindStintsAsync(ct);
+            await notifier.RemindOnceAsync(ct);
             log.LogInformation("Worker pass done: {Report}", JsonSerializer.Serialize(report, Json.Options));
             return report;
         }

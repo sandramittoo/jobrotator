@@ -77,6 +77,20 @@ public class RotationGroupTests
         Assert.Contains(line, e => e.MemberId == booked.Id && e.State == QueueState.Waiting);
     }
 
+    [Theory]
+    [InlineData(new int[0], 7, 20)] // Nobody booked: from the first day.
+    [InlineData(new[] { 7, 20 }, 21, 34)] // After the one booked.
+    [InlineData(new[] { 21, 34 }, 7, 20)] // The first stint was given up: its two weeks are free again.
+    [InlineData(new[] { 17, 30 }, 7, 16)] // Ten free days before the next one: a shorter stint fills them.
+    [InlineData(new[] { 13, 26 }, 27, 40)] // Six days are too few to call someone in for.
+    [InlineData(new[] { 7, 9, 21, 34 }, 10, 20)] // Someone left on day 9 with the next booked from day 21.
+    public void The_next_stint_fills_a_gap_of_a_week_or_more(int[] booked, int from, int to)
+    {
+        var stints = booked.Chunk(2).Select(b => (Today.AddDays(b[0]), Today.AddDays(b[1])));
+
+        Assert.Equal((Today.AddDays(from), Today.AddDays(to)), Queue.NextStint(Today.AddDays(7), Today.AddDays(180), 2, stints, Today));
+    }
+
     private static Opening Run(Opening opening, IReadOnlyList<Member> members, DateTimeOffset now)
     {
         var round = Queue.EndStints(opening, now);

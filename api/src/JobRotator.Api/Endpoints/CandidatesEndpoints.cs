@@ -16,11 +16,10 @@ namespace JobRotator.Api.Endpoints;
 /// <summary>
 /// Choosing a rotation group, and the resumes that help a company choose. Members keep one resume on their profile;
 /// a company opens it from a line that person is in, under the rule in <see cref="Queue.ResumeShown"/>, and reads the
-/// applications its openings get from the job board. Files only ever leave through five-minute links, and each read is recorded.
+/// applications its openings get from the job board. The API sends the files itself, never a link to the store, and records each read by someone else.
 /// </summary>
 public static class CandidatesEndpoints
 {
-    private static readonly TimeSpan LinkLifetime = TimeSpan.FromMinutes(5);
     private const int MaxApplicants = 200;
 
     public static void MapCandidates(this RouteGroupBuilder v1)
@@ -29,6 +28,7 @@ public static class CandidatesEndpoints
         // Token-authenticated API with no cookies, so there is nothing for a forged form post to ride on.
         member.MapPost("", SaveResumeAsync).DisableAntiforgery();
         member.MapGet("", OwnResumeAsync);
+        member.MapPatch("", ShowOnCardAsync).Validate<ResumeOnCardInput>();
         member.MapDelete("", DeleteResumeAsync);
 
         var employer = v1.MapGroup("/me/openings/{id:guid}").RequireAuthorization(Policies.Employer).RequireRateLimiting(RateLimiting.UserWrites);
@@ -64,6 +64,8 @@ public static class CandidatesEndpoints
         var name = FormsEndpoints.SafeName(file.FileName);
         (row.ResumeKey, row.ResumeName, row.ResumeSize) = (key, name.Length > 0 ? name : type == FileSniffer.Pdf ? "resume.pdf" : "resume.docx", file.Length);
         row.ResumeUploadedAt = time.GetUtcNow();
+        // On the card from the start, which the upload form says. Replacing the file keeps what the member chose.
+        if (oldKey is null) row.ResumeOnCard = true;
         try
         {
             await db.SaveChangesAsync(ct);
@@ -74,11 +76,21 @@ public static class CandidatesEndpoints
             throw;
         }
         if (oldKey is not null) await DeleteQuietlyAsync(storage, oldKey, log);
-        return Envelope.Ok(new { resume = new ResumeMeta(row.ResumeName!, row.ResumeSize ?? 0, row.ResumeUploadedAt.Value) });
+        return Envelope.Ok(new { resume = new ResumeMeta(row.ResumeName!, row.ResumeSize ?? 0, row.ResumeUploadedAt.Value, row.ResumeOnCard) });
     }
 
     private static async Task<IResult> OwnResumeAsync(CurrentUser user, AppDbContext db, IStorage storage, CancellationToken ct) =>
-        await OpenAsync(db, storage, await user.MemberIdAsync(), ct);
+        await SendAsync(db, storage, await user.MemberIdAsync(), ct);
+
+    /// <summary>The member decides whether people who scan their card can open the resume.</summary>
+    private static async Task<IResult> ShowOnCardAsync(ResumeOnCardInput input, CurrentUser user, AppDbContext db, CancellationToken ct)
+    {
+        var memberId = await user.MemberIdAsync();
+        var row = await db.Members.FirstOrDefaultAsync(m => m.Id == memberId && m.ResumeKey != null, ct) ?? throw ApiException.NotFound();
+        row.ResumeOnCard = input.OnCard!.Value;
+        await db.SaveChangesAsync(ct);
+        return Envelope.Ok(new { onCard = row.ResumeOnCard });
+    }
 
     private static async Task<IResult> DeleteResumeAsync(CurrentUser user, AppDbContext db, IStorage storage, ILogger<RotationEngine> log, CancellationToken ct)
     {
@@ -142,9 +154,8 @@ public static class CandidatesEndpoints
         var entry = opening.Queue.FirstOrDefault(e => e.MemberId == memberId);
         if (entry is null || !Queue.ResumeShown(opening, entry)) throw ApiException.NotFound();
 
-        // Saved before the link is made, so no link exists without a record of who asked.
         db.Record(time, user.ClerkId, "resume.read", $"{id}:{memberId}");
-        return await OpenAsync(db, storage, memberId, ct);
+        return await SendAsync(db, storage, memberId, ct);
     }
 
     /// <summary>Who applied to this opening from the job board, newest first. Each agreed on the form to share their details with this company.</summary>
@@ -170,10 +181,10 @@ public static class CandidatesEndpoints
             ?? throw ApiException.NotFound();
         db.Record(time, user.ClerkId, "cv.read", applicationId.ToString());
         await db.SaveChangesAsync(ct);
-        return Envelope.Ok(new { url = await storage.SignedGetUrlAsync(key, LinkLifetime, ct) });
+        return await PrivateFile.FromAsync(storage, key, ct);
     }
 
-    private static async Task OwnOpeningAsync(Guid id, CurrentUser user, AppDbContext db, CancellationToken ct)
+    internal static async Task OwnOpeningAsync(Guid id, CurrentUser user, AppDbContext db, CancellationToken ct)
     {
         var employerId = await user.EmployerIdAsync();
         if (!await db.Openings.AsNoTracking().AnyAsync(o => o.Id == id && o.EmployerId == employerId, ct)) throw ApiException.NotFound();
@@ -185,17 +196,17 @@ public static class CandidatesEndpoints
         Guid id, CurrentUser user, AppDbContext db, IStorage storage, TimeProvider time, CancellationToken ct)
     {
         db.Record(time, user.ClerkId, "resume.read", id.ToString());
-        return await OpenAsync(db, storage, id, ct);
+        return await SendAsync(db, storage, id, ct);
     }
 
     // ---- shared ----
 
-    /// <summary>A five-minute link to the file. Saves any audit row waiting on the context first.</summary>
-    private static async Task<IResult> OpenAsync(AppDbContext db, IStorage storage, Guid memberId, CancellationToken ct)
+    /// <summary>Sends the file. Any audit row waiting on the context is saved first, so no file leaves without a record of who asked.</summary>
+    private static async Task<IResult> SendAsync(AppDbContext db, IStorage storage, Guid memberId, CancellationToken ct)
     {
         var key = await db.Members.AsNoTracking().Where(m => m.Id == memberId).Select(m => m.ResumeKey).FirstOrDefaultAsync(ct) ?? throw ApiException.NotFound();
         await db.SaveChangesAsync(ct);
-        return Envelope.Ok(new { url = await storage.SignedGetUrlAsync(key, LinkLifetime, ct) });
+        return await PrivateFile.FromAsync(storage, key, ct);
     }
 
     private static ApiException Refuse(string message) =>

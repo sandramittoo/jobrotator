@@ -8,7 +8,8 @@ namespace JobRotator.Api.Endpoints;
 public record AdminMemberStatusInput(MemberStatus Status);
 
 /// <summary><c>verified</c> must be sent: a missing value must never count as taking verification away.</summary>
-public record VerifyCredentialInput(bool? Verified);
+/// <param name="Reason">Why the proof was not accepted. The member is told, so they can send a better one.</param>
+public record VerifyCredentialInput(bool? Verified, string? Reason = null);
 
 /// <summary>A <see cref="NewOpeningInput"/> plus the employer it is posted for.</summary>
 public record AdminOpeningInput(
@@ -68,8 +69,11 @@ public sealed class GrantAdminValidator : AbstractValidator<GrantAdminInput>
 
 public sealed class VerifyCredentialValidator : AbstractValidator<VerifyCredentialInput>
 {
-    public VerifyCredentialValidator() =>
+    public VerifyCredentialValidator()
+    {
         RuleFor(x => x.Verified).NotNull().WithMessage("Say whether the credential is verified.");
+        RuleFor(x => x.Reason).Must(v => v is null || v.Trim().Length <= 300).WithMessage("Keep the reason to 300 characters or fewer.");
+    }
 }
 
 /// <summary>The opening rules are the employer's own; this adds the one field an admin must supply.</summary>

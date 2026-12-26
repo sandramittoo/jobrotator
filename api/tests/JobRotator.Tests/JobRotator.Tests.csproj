@@ -7,6 +7,8 @@
     <ProjectReference Include="../../src/JobRotator.Api/JobRotator.Api.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <!-- PDFsharp asks for 8.0.1, which has known vulnerabilities. The API itself gets a patched copy with ASP.NET. -->
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="11.0.1" />
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="11.0.1" />
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" Version="11.1.0" />
     <PackageReference Include="Respawn" Version="7.0.0" />

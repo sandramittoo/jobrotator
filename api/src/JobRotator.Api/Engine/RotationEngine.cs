@@ -34,7 +34,7 @@ namespace JobRotator.Api.Engine;
 /// key-share checks (the engine never changes a member's id), and every opening a new row points at is in the
 /// locked set: an accepted offer's opening is the target, and a buyout's opening is added to it.
 /// </summary>
-public class RotationEngine(AppDbContext db, TimeProvider clock)
+public partial class RotationEngine(AppDbContext db, TimeProvider clock)
 {
     /// <summary>Re-runs every open opening's line against the current members.</summary>
     public async Task<IReadOnlyList<OfferEvent>> RerunAsync(CancellationToken ct) =>
@@ -124,7 +124,12 @@ public class RotationEngine(AppDbContext db, TimeProvider clock)
                 throw new EngineException(EngineError.NotFound);
             if (Eligibility.Applied(member, opening)) return;
             if (!Eligibility.CanApply(member, opening)) throw new EngineException(EngineError.CannotApply);
-            u.Openings[openingId] = opening with { Applicants = [.. opening.Applicants, new Application(memberId, u.Now)] };
+            u.Openings[openingId] = opening with
+            {
+                Applicants = [.. opening.Applicants, new Application(memberId, u.Now)],
+                // Back in a line they had left.
+                Queue = [.. opening.Queue.Where(e => e.MemberId != memberId || !e.LeftLine)],
+            };
         }, ct);
         return result.Offers;
     }
@@ -191,46 +196,19 @@ public class RotationEngine(AppDbContext db, TimeProvider clock)
     }
 
     /// <summary>
-    /// The employer ends the stint under way: it finishes today, and the member is free from tomorrow. Throws
-    /// <see cref="EngineError.NotFound"/> unless the opening is the employer's, <see cref="EngineError.NotOffered"/>
-    /// when no stint is under way, and <see cref="EngineError.AlreadyAnswered"/> when it already ends today.
-    /// </summary>
-    public async Task<(Guid MemberId, IReadOnlyList<OfferEvent> Offers)> EndStintAsync(Guid openingId, Guid employerId, CancellationToken ct)
-    {
-        var today = BusinessClock.Today(clock.GetUtcNow());
-        var owner = await db.Openings.AsNoTracking().Where(o => o.Id == openingId).Select(o => (Guid?)o.EmployerId).FirstOrDefaultAsync(ct);
-        if (owner != employerId) throw new EngineException(EngineError.NotFound);
-        var holder = await db.QueueEntries.AsNoTracking()
-            .Where(q => q.OpeningId == openingId && q.State == QueueState.Accepted && q.StintStart <= today && q.StintEnd >= today)
-            .Select(q => (Guid?)q.MemberId).FirstOrDefaultAsync(ct) ?? throw new EngineException(EngineError.NotOffered);
-
-        var result = await RunAsync(Lock([holder]), [openingId], u =>
-        {
-            var now = BusinessClock.Today(u.Now);
-            var opening = u.Openings[openingId];
-            var stint = opening.Queue.FirstOrDefault(e => e.MemberId == holder && e.State == QueueState.Accepted && e.StintStart <= now && e.StintEnd >= now)
-                ?? throw new EngineException(EngineError.NotOffered);
-            if (stint.StintEnd == now) throw new EngineException(EngineError.AlreadyAnswered);
-            u.Openings[openingId] = opening with { Queue = [.. opening.Queue.Select(e => e == stint ? e with { StintEnd = now } : e)] };
-            if (u.Members.TryGetValue(holder, out var member))
-            {
-                var placements = member.Placements.ToList();
-                var at = placements.FindLastIndex(p => p.OpeningId == openingId && p.Start == stint.StintStart);
-                if (at >= 0) placements[at] = placements[at] with { End = now };
-                u.Members[holder] = member with { Placements = placements };
-            }
-        }, ct);
-        return (holder, result.Offers);
-    }
-
-    /// <summary>
     /// Changes a member's status. Pausing or hiring passes their outstanding offers on at once. A placed member who
     /// says they are available again is saying their placement is over, so it ends: yesterday when it started before
     /// today (free at once), or today when it only started today (free from tomorrow, as when a company ends a stint).
     /// </summary>
     public async Task<IReadOnlyList<OfferEvent>> SetMemberStatusAsync(Guid memberId, MemberStatus status, CancellationToken ct)
     {
-        var result = await RunAsync(Lock([memberId]), [], u =>
+        var on = BusinessClock.Today(clock.GetUtcNow());
+        // The roles they are working now, whatever their status, so ending the work ends their part in those lines too.
+        var working = status == MemberStatus.Available
+            ? await db.Placements.AsNoTracking().Where(p => p.MemberId == memberId && p.OpeningId != null && p.Start <= on && (p.End == null || p.End >= on))
+                .Select(p => p.OpeningId!.Value).Distinct().ToArrayAsync(ct)
+            : [];
+        var result = await RunAsync(Lock([memberId]), working, u =>
         {
             if (!u.Members.TryGetValue(memberId, out var member)) throw new EngineException(EngineError.NotFound);
             if (status is MemberStatus.Paused or MemberStatus.Hired) WithdrawOffers(u, memberId);
@@ -244,26 +222,17 @@ public class RotationEngine(AppDbContext db, TimeProvider clock)
                         ? p with { End = p.Start < today ? today.AddDays(-1) : today }
                         : p)],
                 };
+                foreach (var was in member.Placements.Where(p => !p.Hired && Queue.Overlaps(p.Start, p.End, today, today)))
+                    if (u.Openings.TryGetValue(was.OpeningId, out var opening))
+                    {
+                        var lastDay = was.Start < today ? today.AddDays(-1) : today;
+                        u.Openings[opening.Id] = Queue.Leave(opening, memberId, lastDay);
+                        u.Notices.Add(new OfferEvent(memberId, opening.Id, default, NoticeKind.WorkLeft, LastDay: lastDay));
+                    }
                 // Work that started today still runs to the end of today.
                 if (Queue.WorkingOn(next, today)) next = next with { Status = MemberStatus.Placed };
             }
             u.Members[memberId] = next;
-        }, ct);
-        return result.Offers;
-    }
-
-    /// <summary>Opens, pauses, fills or closes an opening. Anything but open takes its offers back to waiting.</summary>
-    public async Task<IReadOnlyList<OfferEvent>> SetOpeningStatusAsync(Guid openingId, OpeningStatus status, CancellationToken ct)
-    {
-        var result = await RunAsync(NoMembers, [openingId], u =>
-        {
-            if (!u.Openings.TryGetValue(openingId, out var opening)) throw new EngineException(EngineError.NotFound);
-            var queue = status == OpeningStatus.Open
-                ? opening.Queue
-                : [.. opening.Queue.Select(e => e.State == QueueState.Offered
-                    ? e with { State = QueueState.Waiting, OfferedAt = null, RespondBy = null }
-                    : e)];
-            u.Openings[openingId] = opening with { Status = status, Queue = queue };
         }, ct);
         return result.Offers;
     }
@@ -274,7 +243,8 @@ public class RotationEngine(AppDbContext db, TimeProvider clock)
     /// </summary>
     public async Task<IReadOnlyList<OfferEvent>> RespondToBuyoutAsync(Guid buyoutId, Guid memberId, bool accept, CancellationToken ct)
     {
-        var result = await RunAsync(Lock([memberId]), [], u =>
+        var working = accept ? await CurrentWorkAsync(p => p.MemberId == memberId, p => p.OpeningId!.Value, ct) : [];
+        var result = await RunAsync(Lock([memberId]), working, u =>
         {
             // Read FOR UPDATE inside the engine transaction (see RunAsync), so two answers cannot both see it as offered.
             var row = u.Buyout;
@@ -310,6 +280,9 @@ public class RotationEngine(AppDbContext db, TimeProvider clock)
                     Reference: false, Hired: true));
             WithdrawOffers(u, memberId);
             u.Members[memberId] = member with { Status = MemberStatus.Hired, Placements = placements };
+            // Work with other companies ends with it, and they are told.
+            foreach (var id in working.Where(id => !u.BuyoutEmployerOpenings.Contains(id)))
+                TryRelease(u, id, memberId, byCompany: false, "They have been hired permanently somewhere else.");
         }, ct, buyoutId);
         return result.Offers;
     }
@@ -332,7 +305,7 @@ public class RotationEngine(AppDbContext db, TimeProvider clock)
 
     /// <summary>
     /// The worker's run: marks members placed on the day work they said yes to starts, frees placed members once no
-    /// placement covers today (Toronto), expires offers nobody answered in time, and offers the next people in line.
+    /// placement covers today (Toronto), closes roles whose end date has passed, expires offers nobody answered in time, and offers the next people in line.
     /// </summary>
     public async Task<TickReport> TickAsync(CancellationToken ct)
     {
@@ -347,9 +320,16 @@ public class RotationEngine(AppDbContext db, TimeProvider clock)
                    WHERE p.member_id = m.id AND p.start <= {day} AND (p."end" IS NULL OR p."end" >= {day})))
             ORDER BY m.id FOR NO KEY UPDATE
             """));
-        var result = await RunAsync(due, [], u =>
+        // Every open role is locked anyway; paused ones that are over are named here.
+        var over = await db.Openings.AsNoTracking().Where(o => o.Status == OpeningStatus.Paused && o.End < day).Select(o => o.Id).ToArrayAsync(ct);
+        var result = await RunAsync(due, over, u =>
         {
             var today = BusinessClock.Today(u.Now);
+            foreach (var opening in u.Openings.Values.Where(o => o.Status is OpeningStatus.Open or OpeningStatus.Paused && o.End < today).ToList())
+            {
+                u.Openings[opening.Id] = Queue.SetStatus(opening, OpeningStatus.Closed);
+                u.Notices.Add(new OfferEvent(Guid.Empty, opening.Id, default, NoticeKind.Finished));
+            }
             foreach (var id in u.MemberRows.Keys)
             {
                 var member = u.Members[id];
@@ -396,6 +376,8 @@ public class RotationEngine(AppDbContext db, TimeProvider clock)
         /// <summary>The same member's other buyouts that are still waiting for an answer (locked).</summary>
         public List<BuyoutEntity> OtherOfferedBuyouts { get; } = [];
         public EngineError? ErrorAfterCommit { get; set; }
+        /// <summary>Things people should hear about that cannot be read off the lines before and after.</summary>
+        public List<OfferEvent> Notices { get; } = [];
     }
 
     private sealed record Outcome(Unit Unit, IReadOnlyList<OfferEvent> Offers, int Expired);
@@ -461,6 +443,7 @@ public class RotationEngine(AppDbContext db, TimeProvider clock)
             .ToDictionary(x => (x.Id, x.MemberId), x => x.State);
         var groupsBefore = u.Openings.Values.ToDictionary(o => o.Id, o => Queue.Group(o, u.Now).Select(e => e.MemberId).ToHashSet());
         var reviewsBefore = u.Openings.Values.ToDictionary(o => o.Id, o => Queue.Counts(o).ToReview);
+        var livesBefore = u.Openings.Values.Where(o => o.Status == OpeningStatus.Open).ToDictionary(o => o.Id, o => Queue.Live(o, u.Now));
         var lastPlacedBefore = u.Members.ToDictionary(x => x.Key, x => x.Value.LastPlaced);
 
         // 4. The action, then the demo's rerun over every open opening. Offers held by anyone no longer
@@ -498,7 +481,12 @@ public class RotationEngine(AppDbContext db, TimeProvider clock)
                 if (e.State == QueueState.Offered && was != QueueState.Offered)
                     offers.Add(new OfferEvent(e.MemberId, opening.Id, e.RespondBy!.Value));
                 if (e.State == QueueState.Expired && was == QueueState.Offered) expired++;
+                if (e.State == QueueState.Accepted && was == QueueState.Offered) offers.Add(new OfferEvent(e.MemberId, opening.Id, default, NoticeKind.Booked));
             }
+            // The company hears when its line runs out with the work still to fill. Whoever just left is told about on its own.
+            if (opening.Status == OpeningStatus.Open && livesBefore.GetValueOrDefault(opening.Id) > 0 && Queue.Live(opening, u.Now) == 0
+                && !u.Notices.Any(n => n.OpeningId == opening.Id))
+                offers.Add(new OfferEvent(Guid.Empty, opening.Id, default, NoticeKind.RanDry));
             if (opening.Rotation is not null) offers.AddRange(RotationNotices(u, opening, before, groupsBefore.GetValueOrDefault(opening.Id) ?? [], lastPlacedBefore, offers));
             // The company hears once when its list to review goes from empty to not, so a busy line is one email, not many.
             // A role posted just now is not in reviewsBefore: whoever posted it is looking at the list.
@@ -507,6 +495,7 @@ public class RotationEngine(AppDbContext db, TimeProvider clock)
                 offers.Add(new OfferEvent(Guid.Empty, opening.Id, default, NoticeKind.ToReview, Of: waiting));
         }
 
+        offers.AddRange(u.Notices);
         if (u.ErrorAfterCommit is { } error) throw new EngineException(error, offers);
         return new Outcome(u, offers, expired);
     }

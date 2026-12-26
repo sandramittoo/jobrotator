@@ -37,7 +37,7 @@ public static class Mapping
             : null,
         e.PhoneVerifiedAt,
         e.ResumeUploadedAt is { } added && e.ResumeKey is not null
-            ? new ResumeMeta(e.ResumeName ?? "", e.ResumeSize ?? 0, added)
+            ? new ResumeMeta(e.ResumeName ?? "", e.ResumeSize ?? 0, added, e.ResumeOnCard)
             : null);
 
     public static Agreement ToDomain(AgreementEntity e) => new(e.Version, e.Title, e.Body, e.PublishedAt);
@@ -52,7 +52,8 @@ public static class Mapping
         e.Verified,
         e.ProofKey is not null && e.UploadedAt is { } uploaded
             ? new ProofMeta(e.ProofName ?? "", e.ProofSize ?? 0, e.ProofType ?? "", uploaded)
-            : null);
+            : null,
+        e.RejectedReason);
 
     public static Employer ToDomain(EmployerEntity e) => new(e.Id, e.Name, e.Contact, e.Email, e.Location, e.Joined);
 
@@ -64,6 +65,9 @@ public static class Mapping
     {
         e.Status = m.Status;
         e.LastPlaced = m.LastPlaced;
+        // Work given up before it started leaves no record.
+        var kept = m.Placements.Select(p => p.Id).ToHashSet();
+        e.Placements.RemoveAll(p => !kept.Contains(p.Id));
         var existing = e.Placements.ToDictionary(p => p.Id);
         foreach (var p in m.Placements)
         {
@@ -104,7 +108,7 @@ public static class Mapping
         e.Posted,
         e.Origin,
         [.. e.QueueEntries.OrderBy(q => q.Position).Select(q => new QueueEntry(
-            q.MemberId, CheckTier(q.Tier), q.SameCity, q.State, q.OfferedAt, q.RespondBy, q.RespondedAt, q.StintStart, q.StintEnd))],
+            q.MemberId, CheckTier(q.Tier), q.SameCity, q.State, q.OfferedAt, q.RespondBy, q.RespondedAt, q.StintStart, q.StintEnd, q.LeftLine))],
         e.GroupSize is { } size && e.StintWeeks is { } weeks ? new RotationPlan(size, weeks) : null,
         e.Niche,
         e.OpenToAnyone,
@@ -168,6 +172,7 @@ public static class Mapping
             if (row.StintStart != q.StintStart) row.StintRemindedAt = null;
             row.StintStart = q.StintStart;
             row.StintEnd = q.StintEnd;
+            row.LeftLine = q.LeftLine;
             row.Position = i;
         }
         foreach (var gone in existing.Values) e.QueueEntries.Remove(gone);

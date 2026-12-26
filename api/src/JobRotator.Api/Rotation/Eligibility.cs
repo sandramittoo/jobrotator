@@ -29,8 +29,11 @@ public static class Eligibility
     /// </summary>
     public static bool CanApply(Member member, Opening opening)
     {
-        if (opening.Status != OpeningStatus.Open || Applied(member, opening) || opening.Queue.Any(e => e.MemberId == member.Id)) return false;
+        var entry = opening.Queue.FirstOrDefault(e => e.MemberId == member.Id);
+        if (opening.Status != OpeningStatus.Open || Applied(member, opening) || entry is { LeftLine: false }) return false;
         var free = member.Status is MemberStatus.Placed ? member with { Status = MemberStatus.Available } : member;
+        // They left this line themselves, so applying is how they come back to it.
+        if (entry is not null) return IsEligible(free, opening);
         return !IsEligible(free, opening) && IsEligible(free, opening with { Applicants = [.. opening.Applicants, new Application(member.Id, default)] });
     }
 

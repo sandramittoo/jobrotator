@@ -17,7 +17,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261226042133_RemoveBuiltResume";
+    public override string LastMigrationId => "20261226065717_WorkflowGaps";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -303,6 +303,14 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("buyout_status")
                     .HasColumnName("status");
 
+                b.Property<string>("TransferId")
+                    .HasColumnType("text")
+                    .HasColumnName("transfer_id");
+
+                b.Property<DateTimeOffset?>("UnpaidRemindedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("unpaid_reminded_at");
+
                 b.HasKey("Id")
                     .HasName("pk_buyouts");
 
@@ -335,6 +343,10 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.Property<DateOnly?>("Expires")
                     .HasColumnType("date")
                     .HasColumnName("expires");
+
+                b.Property<DateTimeOffset?>("ExpiryRemindedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("expiry_reminded_at");
 
                 b.Property<string>("Issuer")
                     .IsRequired()
@@ -369,6 +381,10 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.Property<string>("ProofType")
                     .HasColumnType("text")
                     .HasColumnName("proof_type");
+
+                b.Property<string>("RejectedReason")
+                    .HasColumnType("text")
+                    .HasColumnName("rejected_reason");
 
                 b.Property<DateTimeOffset?>("UploadedAt")
                     .HasColumnType("timestamp with time zone")
@@ -542,6 +558,10 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("text")
                     .HasColumnName("name");
 
+                b.Property<string>("PayoutAccountId")
+                    .HasColumnType("text")
+                    .HasColumnName("payout_account_id");
+
                 b.Property<string>("Phone")
                     .IsRequired()
                     .HasColumnType("text")
@@ -573,6 +593,10 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("text")
                     .HasColumnName("resume_name");
 
+                b.Property<bool>("ResumeOnCard")
+                    .HasColumnType("boolean")
+                    .HasColumnName("resume_on_card");
+
                 b.Property<long?>("ResumeSize")
                     .HasColumnType("bigint")
                     .HasColumnName("resume_size");
@@ -580,6 +604,10 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.Property<DateTimeOffset?>("ResumeUploadedAt")
                     .HasColumnType("timestamp with time zone")
                     .HasColumnName("resume_uploaded_at");
+
+                b.Property<DateTimeOffset?>("SignRemindedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("sign_reminded_at");
 
                 b.Property<MemberStatus>("Status")
                     .HasColumnType("member_status")
@@ -959,6 +987,10 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("uuid")
                     .HasColumnName("member_id");
 
+                b.Property<bool>("LeftLine")
+                    .HasColumnType("boolean")
+                    .HasColumnName("left_line");
+
                 b.Property<DateTimeOffset?>("OfferedAt")
                     .HasColumnType("timestamp with time zone")
                     .HasColumnName("offered_at");
@@ -1073,6 +1105,10 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.Property<string>("FileKey")
                     .HasColumnType("text")
                     .HasColumnName("file_key");
+
+                b.Property<DateTimeOffset?>("HandledAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("handled_at");
 
                 b.Property<string>("Kind")
                     .IsRequired()

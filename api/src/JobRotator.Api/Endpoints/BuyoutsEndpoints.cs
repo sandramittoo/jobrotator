@@ -25,7 +25,10 @@ public static class BuyoutsEndpoints
         buyouts.MapPost("", OfferAsync).RequireAuthorization(Policies.Employer).Validate<NewBuyoutInput>();
         buyouts.MapPost("/{id:guid}", AnswerAsync).RequireAuthorization(Policies.Member).Validate<BuyoutAnswerInput>();
 
+        buyouts.MapDelete("/{id:guid}", WithdrawAsync).RequireAuthorization(Policies.Employer);
+
         v1.MapPost("/admin/buyouts/{id:guid}/paid", MarkPaidAsync).RequireAuthorization(Policies.Admin);
+        v1.MapDelete("/admin/buyouts/{id:guid}", CancelAsync).RequireAuthorization(Policies.Admin);
     }
 
     /// <summary>An employer sees the buyouts they sent; a member sees the ones sent to them. Newest first.</summary>
@@ -100,6 +103,10 @@ public static class BuyoutsEndpoints
         if (!await db.Buyouts.AsNoTracking().AnyAsync(b => b.Id == id && b.MemberId == memberId, ct)) throw ApiException.NotFound();
 
         var accept = input.Accept!.Value;
+        // A yes turns down every other offer they have, so those companies are told as well.
+        var others = accept
+            ? await db.Buyouts.AsNoTracking().Where(b => b.MemberId == memberId && b.Id != id && b.Status == BuyoutStatus.Offered).Select(b => b.Id).ToListAsync(ct)
+            : [];
         try
         {
             await notifier.SendAsync(await engine.RespondToBuyoutAsync(id, memberId, accept, ct), ct);
@@ -117,7 +124,51 @@ public static class BuyoutsEndpoints
             throw ApiException.NotFound();
         }
 
+        foreach (var answered in others.Prepend(id)) await notifier.SendBuyoutAnsweredAsync(answered, ct);
         return Envelope.Ok(new { message = accept ? "You accepted the buyout. You are hired." : "You turned down the buyout." });
+    }
+
+    /// <summary>A company takes back an offer nobody has answered. Nothing was agreed, so the row goes and the audit log keeps the fact.</summary>
+    private static async Task<IResult> WithdrawAsync(Guid id, CurrentUser user, AppDbContext db, OfferNotifier notifier, TimeProvider time, CancellationToken ct)
+    {
+        var employerId = await user.EmployerIdAsync();
+        var row = await ByEmployer(db, employerId).AsNoTracking().FirstOrDefaultAsync(b => b.Id == id, ct) ?? throw ApiException.NotFound();
+        const string answered = "They have already answered this offer, so it cannot be withdrawn.";
+        if (row.Status != BuyoutStatus.Offered) throw ApiException.Conflict(answered);
+        await using (var tx = await db.Database.BeginTransactionAsync(ct))
+        {
+            // Only while it is still unanswered: an answer arriving at the same moment wins.
+            if (await db.Buyouts.Where(b => b.Id == id && b.Status == BuyoutStatus.Offered).ExecuteDeleteAsync(ct) == 0) throw ApiException.Conflict(answered);
+            db.Record(time, user.ClerkId, "buyout.withdraw", $"{id}:{row.MemberId}:{row.AmountCents}");
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+        }
+        await notifier.SendBuyoutOffAsync(row, accepted: false, ct);
+        return Envelope.Ok(new { withdrawn = id });
+    }
+
+    /// <summary>Admin: the company never paid what the member accepted, so the hire is off and they go back to their lines.</summary>
+    private static async Task<IResult> CancelAsync(
+        Guid id, CurrentUser user, AppDbContext db, RotationEngine engine, OfferNotifier notifier, TimeProvider time, ILogger<RotationEngine> log, CancellationToken ct)
+    {
+        var row = await db.Buyouts.AsNoTracking().FirstOrDefaultAsync(b => b.Id == id, ct) ?? throw ApiException.NotFound();
+        IReadOnlyList<OfferEvent> offers;
+        try
+        {
+            offers = await engine.CancelBuyoutAsync(id, ct);
+        }
+        catch (EngineException e) when (e.Error == EngineError.NotFound)
+        {
+            throw ApiException.NotFound();
+        }
+        catch (EngineException e) when (e.Error == EngineError.AlreadyAnswered)
+        {
+            throw ApiException.Conflict("Only a buyout that was accepted and never paid can be called off.");
+        }
+        await AdminEndpoints.RecordAfterCommitAsync(db, time, log, user.ClerkId, "buyout.cancel", $"{id}:{row.MemberId}:{row.AmountCents}", ct);
+        await notifier.SendBuyoutOffAsync(row, accepted: true, ct);
+        await notifier.SendAsync(offers, ct);
+        return Envelope.Ok(new { cancelled = id });
     }
 
     /// <summary>Admin: the money has gone to the member. One statement, so only an accepted buyout can move to paid, and only once.</summary>
@@ -147,11 +198,12 @@ public static class BuyoutsEndpoints
             .ToListAsync(ct);
         return [.. rows.Select(x => new BuyoutView(
             x.b.Id, x.b.MemberId, x.b.EmployerId, x.b.OpeningId, x.b.Role, x.b.AmountCents, x.b.Message, x.b.Status,
-            x.b.CreatedAt, x.b.RespondedAt, x.b.FundedAt, x.b.PaidAt, EmployersEndpoints.FirstName(x.MemberName), x.EmployerName))];
+            x.b.CreatedAt, x.b.RespondedAt, x.b.FundedAt, x.b.PaidAt, x.b.TransferId is not null, EmployersEndpoints.FirstName(x.MemberName), x.EmployerName))];
     }
 }
 
 /// <summary>A buyout as the member, the employer or an admin reads it: money in cents, plus who it is between.</summary>
+/// <param name="PaidToAccount">The member sent it to their own bank account through Stripe, rather than staff paying them by hand.</param>
 public record BuyoutView(
     Guid Id,
     Guid MemberId,
@@ -165,6 +217,7 @@ public record BuyoutView(
     DateTimeOffset? RespondedAt,
     DateTimeOffset? FundedAt,
     DateTimeOffset? PaidAt,
+    bool PaidToAccount,
     string MemberName,
     string EmployerName);
 

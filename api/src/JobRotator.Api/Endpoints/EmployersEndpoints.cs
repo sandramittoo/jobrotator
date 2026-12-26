@@ -26,9 +26,11 @@ public static class EmployersEndpoints
         me.MapGet("/openings", ListOpeningsAsync);
         me.MapPost("/openings", PostOpeningAsync).Validate<NewOpeningInput>();
         me.MapPatch("/openings/{id:guid}/status", SetStatusAsync).Validate<OpeningStatusInput>();
+        me.MapPatch("/openings/{id:guid}", EditOpeningAsync);
         me.MapGet("/openings/{id:guid}/line", LineAsync);
         me.MapGet("/activity", ActivityAsync);
         me.MapGet("/placed", PlacedAsync);
+        me.MapPost("/placed/{placementId:guid}/reference", ReferenceAsync);
     }
 
     private static async Task<IResult> RegisterAsync(
@@ -136,12 +138,12 @@ public static class EmployersEndpoints
         var current = await db.Openings.AsNoTracking().Where(o => o.Id == id && o.EmployerId == employerId)
             .Select(o => (OpeningStatus?)o.Status).FirstOrDefaultAsync(ct) ?? throw ApiException.NotFound();
         // The engine marks an opening filled when its spots are taken; it is not the employer's to reopen.
-        if (current == OpeningStatus.Filled) throw ApiException.Conflict("This opening is filled, so its status cannot change.");
+        if (current == OpeningStatus.Filled && !input.EndWork) throw ApiException.Conflict("This opening is filled, so its status cannot change.");
 
         IReadOnlyList<OfferEvent> offers;
         try
         {
-            offers = await engine.SetOpeningStatusAsync(id, input.Status, ct);
+            offers = await engine.SetOpeningStatusAsync(id, input.Status, ct, input.EndWork);
         }
         catch (EngineException e) when (e.Error == EngineError.NotFound)
         {
@@ -153,6 +155,36 @@ public static class EmployersEndpoints
         return Envelope.Ok(Wrap(Mapping.ToDomain(row)));
     }
 
+    /// <summary>A company corrects an opening. The rules are the ones for posting it, plus what people who said yes were promised.</summary>
+    private static async Task<IResult> EditOpeningAsync(
+        Guid id, EditOpeningInput input, CurrentUser user, AppDbContext db, RotationEngine engine, OfferNotifier notifier, TimeProvider time,
+        ILogger<RotationEngine> log, CancellationToken ct)
+    {
+        var employerId = await user.EmployerIdAsync();
+        var row = await db.Openings.AsNoTracking().FirstOrDefaultAsync(o => o.Id == id && o.EmployerId == employerId, ct) ?? throw ApiException.NotFound();
+        var now = Mapping.ToDomain(row);
+        var whole = new NewOpeningInput(
+            input.Title, now.Field, now.Kind, now.CoverReason, now.Location, now.Workplace, now.Hours, input.Start, input.End, input.Pay, input.Summary,
+            input.Requirements, now.RequiredCredentials, now.Spots, now.Rotation, now.Niche, now.OpenToAnyone);
+        var errors = ValidationFilter<NewOpeningInput>.FieldErrors(await new NewOpeningValidator().ValidateAsync(whole, ct));
+        if (errors.Count > 0) throw ApiException.Validation(errors);
+        var clean = whole.ToNewOpening(employerId);
+        try
+        {
+            await notifier.SendAsync(await engine.EditOpeningAsync(id, employerId, new OpeningEdit(clean.Title, clean.Summary, clean.Requirements, clean.Pay, clean.Start, clean.End), ct), ct);
+        }
+        catch (EngineException e) when (e.Error == EngineError.NotFound)
+        {
+            throw ApiException.NotFound();
+        }
+        catch (EngineException e) when (e.Error == EngineError.NotOffered)
+        {
+            throw ApiException.Conflict("This role is filled or closed, so it cannot be changed.");
+        }
+        await AdminEndpoints.RecordAfterCommitAsync(db, time, log, user.ClerkId, "opening.edit", id.ToString(), ct);
+        return Envelope.Ok(await RotationEndpoints.WrapAsync(db, id, ct));
+    }
+
     private static async Task<IResult> LineAsync(Guid id, CurrentUser user, AppDbContext db, CancellationToken ct)
     {
         var employerId = await user.EmployerIdAsync();
@@ -161,9 +193,9 @@ public static class EmployersEndpoints
 
         var opening = Mapping.ToDomain(row);
         var memberIds = row.QueueEntries.Select(q => q.MemberId).ToArray();
-        // Only the name, skills and whether there is a resume are read: nothing else about a member is loaded, let alone returned.
+        // Only the name, skills, contact details and whether there is a resume are read. The contact details leave only for someone who said yes.
         var members = await db.Members.AsNoTracking().Where(m => memberIds.Contains(m.Id))
-            .Select(m => new { m.Id, m.Name, HasResume = m.ResumeKey != null, Skills = m.Skills.OrderBy(s => s.Rank).Select(s => new Skill(s.Field, s.Title, s.Years)).ToList() })
+            .Select(m => new { m.Id, m.Name, m.Email, m.Phone, HasResume = m.ResumeKey != null, Skills = m.Skills.OrderBy(s => s.Rank).Select(s => new Skill(s.Field, s.Title, s.Years)).ToList() })
             .ToDictionaryAsync(m => m.Id, ct);
 
         // The privacy promise is kept here, not only in the page: a name leaves the API only when Queue.NameShown says so.
@@ -179,7 +211,8 @@ public static class EmployersEndpoints
                     shown ? q.MemberId : null,
                     opening.Decisions.FirstOrDefault(d => d.MemberId == q.MemberId)?.Accepted,
                     opening.Applicants.Any(a => a.MemberId == q.MemberId),
-                    member.HasResume && Queue.ResumeShown(opening, q));
+                    member.HasResume && Queue.ResumeShown(opening, q),
+                    q.State == QueueState.Accepted ? new PersonContact(member.Name, member.Email, member.Phone) : null);
             })
             .ToList();
         return Envelope.Ok(new { line });
@@ -195,6 +228,11 @@ public static class EmployersEndpoints
         var named = rows.SelectMany(o => o.QueueEntries.Where(q => q.OfferedAt != null || o.GroupSize != null)).Select(q => q.MemberId).Distinct().ToArray();
         var firstNames = (await db.Members.AsNoTracking().Where(m => named.Contains(m.Id)).Select(m => new { m.Id, m.Name }).ToListAsync(ct))
             .ToDictionary(m => m.Id, m => FirstName(m.Name));
+
+        // Someone whose work ended early leaves the line the way a no does, but they came and worked.
+        var ids = rows.Select(o => o.Id).ToArray();
+        var worked = (await db.Placements.AsNoTracking().Where(p => p.OpeningId != null && ids.Contains(p.OpeningId.Value))
+            .Select(p => new { Opening = p.OpeningId!.Value, p.MemberId }).ToListAsync(ct)).Select(p => (p.Opening, p.MemberId)).ToHashSet();
 
         var events = new List<EmployerEvent>();
         NextOffer? next = null;
@@ -212,7 +250,7 @@ public static class EmployersEndpoints
                 {
                     var kind = q.State switch
                     {
-                        QueueState.Accepted => "accepted", QueueState.Declined => "declined", QueueState.Expired => "expired", QueueState.Skipped => "skipped", _ => null,
+                        QueueState.Accepted => "accepted", QueueState.Declined => worked.Contains((o.Id, q.MemberId)) ? "ended" : "declined", QueueState.Expired => "expired", QueueState.Skipped => "skipped", _ => null,
                     };
                     if (kind is not null)
                         events.Add(new EmployerEvent(kind, answered, o.Id, o.Title, candidate, name, null));
@@ -234,10 +272,25 @@ public static class EmployersEndpoints
             .Where(p => p.OpeningId != null && db.Openings.Any(o => o.Id == p.OpeningId && o.EmployerId == employerId))
             .Join(db.Members, p => p.MemberId, m => m.Id, (p, m) => new { p, m.Name })
             .OrderByDescending(x => x.p.Start).ToListAsync(ct);
-        return Envelope.Ok(new { placed = placed.Select(x => new PlacedPerson(x.p.MemberId, FirstName(x.Name), x.p.Title, x.p.Start, x.p.End)).ToList() });
+        return Envelope.Ok(new { placed = placed.Select(x => new PlacedPerson(x.p.MemberId, FirstName(x.Name), x.p.Title, x.p.Start, x.p.End, x.p.Id, x.p.OpeningId!.Value, x.p.Reference, x.p.Hired)).ToList() });
     }
 
-    /// <summary>Everything before the first space; employers never see a surname.</summary>
+    /// <summary>A company gives someone who worked with it a reference. It can be given once, from their first day, and not taken back.</summary>
+    private static async Task<IResult> ReferenceAsync(Guid placementId, CurrentUser user, AppDbContext db, OfferNotifier notifier, TimeProvider time, CancellationToken ct)
+    {
+        var employerId = await user.EmployerIdAsync();
+        var row = await db.Placements.FirstOrDefaultAsync(p => p.Id == placementId && db.Openings.Any(o => o.Id == p.OpeningId && o.EmployerId == employerId), ct)
+            ?? throw ApiException.NotFound();
+        if (row.Reference) throw ApiException.Conflict("You have already given them a reference for this.");
+        if (row.Start > BusinessClock.Today(time.GetUtcNow())) throw ApiException.Conflict("You can give a reference once they have started.");
+        row.Reference = true;
+        db.Record(time, user.ClerkId, "reference.give", placementId.ToString());
+        await db.SaveChangesAsync(ct);
+        await notifier.SendReferenceAsync(row.MemberId, row.Title, row.EmployerName, ct);
+        return Envelope.Ok(new { reference = placementId });
+    }
+
+    /// <summary>Everything before the first space: all a company sees of a name until the person says yes to its work.</summary>
     internal static string FirstName(string name)
     {
         var trimmed = name.Trim();

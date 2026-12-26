@@ -24,8 +24,14 @@
     </PackageReference>
     <PackageReference Include="Npgsql" Version="11.0.0" />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="11.0.0" />
+    <!-- 6.2 is the last version under the MIT licence: 6.5 and later are AGPL or paid. -->
+    <PackageReference Include="PDFsharp" Version="6.2.4" />
     <PackageReference Include="Resend" Version="0.32.0" />
     <PackageReference Include="Stripe.net" Version="53.3.0" />
     <PackageReference Include="Svix" Version="2.11.2" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- What the PDF receipts are drawn with. The typeface is the site's, under the Open Font License beside it. -->
+    <EmbeddedResource Include="Assets/*.ttf;Assets/*.png" />
   </ItemGroup>
 </Project>

@@ -71,14 +71,20 @@ public class FormSubmitter(
             log.LogWarning("CONTACT_INBOX is not set, so {About} was saved but not emailed", about);
             return false;
         }
+        return await SendAsync(message with { To = [inbox] }, about, ct);
+    }
+
+    /// <summary>Sends one email. True when the mailer accepted it; a failure is logged, never thrown, since what it is about is already saved.</summary>
+    public async Task<bool> SendAsync(MailMessage message, string about, CancellationToken ct)
+    {
         try
         {
-            await mailer.SendAsync(message with { To = [inbox] }, ct);
+            await mailer.SendAsync(message, ct);
             return true;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            log.LogError(ex, "Could not email the team about {About}", about);
+            log.LogError(ex, "Could not send the email about {About}", about);
             return false;
         }
     }

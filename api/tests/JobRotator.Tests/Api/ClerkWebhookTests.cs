@@ -321,6 +321,25 @@ public sealed class ClerkWebhookTests : IClassFixture<ApiFactory>, IAsyncLifetim
     }
 
     [Fact]
+    public async Task A_deleted_member_who_was_booked_is_replaced_and_the_company_is_told()
+    {
+        var (opening, _) = await PostOpeningAsync();
+        await using (var scope = _app.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<RotationEngine>().RespondToOfferAsync(opening, Ada, true, Ct);
+        }
+        Mailer.Clear();
+
+        Assert.Equal(HttpStatusCode.OK, (await PostAsync(Deleted("user_m1"))).StatusCode);
+
+        await using var db = Db();
+        var held = Assert.Single(await db.QueueEntries.AsNoTracking().Where(q => q.OpeningId == opening).ToListAsync(Ct));
+        Assert.Equal((Bo, QueueState.Offered), (held.MemberId, held.State));
+        Assert.Contains("The reason given: They have closed their account.", Assert.Single(Mailer.Sent, m => m.Subject.EndsWith("cannot start: Line cook cover")).Text);
+        Assert.Single(Mailer.Sent, m => m.To.Contains("m2@example.test"));
+    }
+
+    [Fact]
     public async Task A_deleted_member_with_a_buyout_is_anonymised_and_keeps_the_buyout()
     {
         var (opening, _) = await PostOpeningAsync();
@@ -635,7 +654,7 @@ public sealed class ClerkWebhookTests : IClassFixture<ApiFactory>, IAsyncLifetim
         public int Count => _inner.Count;
 
         public Task PutAsync(string key, Stream content, string contentType, CancellationToken ct) => _inner.PutAsync(key, content, contentType, ct);
-        public Task<string> SignedGetUrlAsync(string key, TimeSpan ttl, CancellationToken ct) => _inner.SignedGetUrlAsync(key, ttl, ct);
+        public Task<StoredFile?> OpenAsync(string key, CancellationToken ct) => _inner.OpenAsync(key, ct);
 
         public Task DeleteAsync(string key, CancellationToken ct)
         {

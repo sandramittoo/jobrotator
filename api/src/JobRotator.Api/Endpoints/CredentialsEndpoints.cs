@@ -85,6 +85,7 @@ public static class CredentialsEndpoints
         row.Name = input.Name.Trim();
         row.Issuer = input.Issuer.Trim();
         row.Year = input.Year;
+        if (row.Expires != input.Expires) row.ExpiryRemindedAt = null;
         row.Expires = input.Expires;
         row.Verified = false;
         await db.SaveChangesAsync(ct);
@@ -130,6 +131,7 @@ public static class CredentialsEndpoints
         row.ProofType = type;
         row.ProofSize = file.Length;
         row.UploadedAt = time.GetUtcNow();
+        row.RejectedReason = null;
         row.Verified = false;
         try
         {

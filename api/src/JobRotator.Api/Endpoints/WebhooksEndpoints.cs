@@ -182,6 +182,8 @@ public class ClerkUserSync(
         // Pausing takes their offers back to the line at once. The engine rereads everything under its lock, so this is safe beside other actions.
         try
         {
+            // While their name is still on file: the companies they work with, or are booked with, need to know.
+            await notifier.SendAsync(await engine.LeaveEverythingAsync(memberId, ct), ct);
             await notifier.SendAsync(await engine.SetMemberStatusAsync(memberId, MemberStatus.Paused, ct), ct);
         }
         catch (EngineException e) when (e.Error == EngineError.NotFound)
@@ -220,6 +222,7 @@ public class ClerkUserSync(
                 .SetProperty(m => m.ResumeName, (string?)null)
                 .SetProperty(m => m.ResumeSize, (long?)null)
                 .SetProperty(m => m.ResumeUploadedAt, (DateTimeOffset?)null)
+                .SetProperty(m => m.PayoutAccountId, (string?)null)
                 .SetProperty(m => m.ReferredBy, "")
                 .SetProperty(m => m.Groups, Array.Empty<Group>())
                 .SetProperty(m => m.Status, status), ct);

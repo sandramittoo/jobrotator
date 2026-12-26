@@ -139,6 +139,8 @@ v1.MapCredentials();
 v1.MapAdmin();
 v1.MapForms();
 v1.MapPayments();
+v1.MapReceipts();
+v1.MapPayouts();
 v1.MapWebhooks();
 app.MapDomainCatalogForDocument();
 

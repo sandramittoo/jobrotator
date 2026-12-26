@@ -17,162 +17,8 @@ namespace JobRotator.Tests.Api;
 
 /// <summary>Rotation roles through the API: groups, stints, applying, passing, ending early and niches.</summary>
 [Collection(PostgresFixture.Collection)]
-public class RotationTests : IClassFixture<ApiFactory>, IAsyncLifetime
+public class RotationTests(ApiFactory factory, PostgresFixture postgres) : RotationScenario(factory, postgres)
 {
-    private readonly ApiFactory _factory;
-    private readonly PostgresFixture _postgres;
-    private readonly FakeTimeProvider _clock = new(DateTimeOffset.UtcNow);
-    private readonly WebApplicationFactory<Program> _app;
-
-    public RotationTests(ApiFactory factory, PostgresFixture postgres)
-    {
-        _factory = factory;
-        _postgres = postgres;
-        _app = factory.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton<TimeProvider>(_clock)));
-    }
-
-    public async ValueTask InitializeAsync()
-    {
-        await _postgres.ResetAsync();
-        Clerk.Clear();
-        Mailer.Clear();
-    }
-
-    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
-
-    private static CancellationToken Ct => TestContext.Current.CancellationToken;
-    private MemoryMailer Mailer => _app.Services.GetRequiredService<MemoryMailer>();
-    private FakeClerkClient Clerk => _app.Services.GetRequiredService<FakeClerkClient>();
-    private DateOnly Today => BusinessClock.Today(_clock.GetUtcNow());
-    private HttpClient As(string clerkId) => _app.CreateClient().SignedInAs(clerkId);
-
-    private static async Task<JsonElement> Body(HttpResponseMessage res) =>
-        JsonDocument.Parse(await res.Content.ReadAsStringAsync(Ct)).RootElement;
-
-    private async Task JoinAs(string clerkId, string title = "Line cook", string name = "Ada Member", string[]? groups = null)
-    {
-        var email = $"{clerkId}@example.test";
-        var phone = TestJoining.NextPhone();
-        Clerk.Vouch(clerkId, email, phone);
-        var res = await As(clerkId).PostAsJsonAsync("/v1/members", new
-        {
-            name,
-            email,
-            phone,
-            location = "Toronto",
-            anyLocation = false,
-            headline = title,
-            about = "Ready to work.",
-            skills = new[] { new { field = "Culinary", title, years = 2 } },
-            kinds = new[] { "temporary" },
-            hours = "either",
-            availableFrom = Today.ToString("yyyy-MM-dd"),
-            groups = groups ?? [],
-            referredBy = "",
-            plan = "standard",
-        }, Ct);
-        Assert.Equal(HttpStatusCode.Created, res.StatusCode);
-        await As(clerkId).SignAgreementAsync(name, Ct);
-        // Whoever joins first has waited longest: a minute apart keeps the order certain.
-        _clock.Advance(TimeSpan.FromMinutes(1));
-    }
-
-    private async Task RegisterEmployer(string clerkId = "user_sam")
-    {
-        Clerk.Contacts[clerkId] = new ClerkContact($"{clerkId}@lumen.test", []);
-        var res = await As(clerkId).PostAsJsonAsync("/v1/employers",
-            new { name = "Lumen Kitchens", contact = "Sam", email = $"{clerkId}@lumen.test", location = "Toronto" }, Ct);
-        Assert.Equal(HttpStatusCode.Created, res.StatusCode);
-    }
-
-    private object Role(int startsIn = 7, string? niche = "Line cook", bool openToAnyone = false, int groupSize = 5, string[]? credentials = null, string title = "Kitchen rotation") => new
-    {
-        title,
-        field = "Culinary",
-        kind = "temporary",
-        coverReason = (string?)null,
-        location = "Toronto",
-        workplace = "On-site",
-        hours = "full",
-        start = Today.AddDays(startsIn).ToString("yyyy-MM-dd"),
-        end = Today.AddDays(startsIn + 180).ToString("yyyy-MM-dd"),
-        pay = new { amount = 2000, period = "hour" },
-        summary = "Two-week stints in our kitchen.",
-        requirements = Array.Empty<string>(),
-        requiredCredentials = credentials ?? [],
-        spots = 1,
-        rotation = new { groupSize, stintWeeks = 2 },
-        niche,
-        openToAnyone,
-    };
-
-    /// <summary>A one-off role for one person: <paramref name="days"/> days from <paramref name="startsIn"/> days ahead.</summary>
-    private object OneOff(int startsIn, int days, string title, string? niche = "Line cook") => new
-    {
-        title,
-        field = "Culinary",
-        kind = "temporary",
-        coverReason = (string?)null,
-        location = "Toronto",
-        workplace = "On-site",
-        hours = "full",
-        start = Today.AddDays(startsIn).ToString("yyyy-MM-dd"),
-        end = Today.AddDays(startsIn + days - 1).ToString("yyyy-MM-dd"),
-        pay = new { amount = 2000, period = "hour" },
-        summary = "A few days in our kitchen.",
-        requirements = Array.Empty<string>(),
-        requiredCredentials = Array.Empty<string>(),
-        spots = 1,
-        rotation = (object?)null,
-        niche,
-        openToAnyone = false,
-    };
-
-    private async Task<string> Status(string clerkId) =>
-        (await Me(clerkId)).GetProperty("member").GetProperty("status").GetString()!;
-
-    /// <summary>Posts a role as Sam's company. For a rotation role, Sam then accepts everyone in line unless <paramref name="accept"/> is false.</summary>
-    private async Task<Guid> PostRole(object role, bool accept = true)
-    {
-        var res = await As("user_sam").PostAsJsonAsync("/v1/me/openings", role, Ct);
-        Assert.Equal(HttpStatusCode.Created, res.StatusCode);
-        var opening = (await Body(res)).GetProperty("opening");
-        var id = opening.GetProperty("id").GetGuid();
-        if (accept && opening.GetProperty("rotation").ValueKind != JsonValueKind.Null) await AcceptAll(id);
-        return id;
-    }
-
-    private async Task<List<JsonElement>> Line(Guid openingId) =>
-        [.. (await Body(await As("user_sam").GetAsync($"/v1/me/openings/{openingId}/line", Ct))).GetProperty("line").EnumerateArray()];
-
-    private Task<HttpResponseMessage> Decide(Guid openingId, Guid memberId, bool accept, string? reason = null, string clerkId = "user_sam") =>
-        As(clerkId).PostAsJsonAsync($"/v1/me/openings/{openingId}/candidates/{memberId}", new { accept, reason }, Ct);
-
-    private async Task AcceptAll(Guid openingId)
-    {
-        foreach (var person in await Line(openingId))
-            Assert.Equal(HttpStatusCode.OK, (await Decide(openingId, person.GetProperty("memberId").GetGuid(), accept: true)).StatusCode);
-    }
-
-    private async Task<Guid> MemberId(string clerkId) => (await Me(clerkId)).GetProperty("member").GetProperty("id").GetGuid();
-
-    private async Task<string?> Offered(Guid openingId)
-    {
-        await using var scope = _app.Services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        return await (from q in db.QueueEntries.AsNoTracking()
-                      where q.OpeningId == openingId && q.State == QueueState.Offered
-                      join a in db.Accounts.AsNoTracking() on q.MemberId equals a.MemberId
-                      select a.ClerkUserId).SingleOrDefaultAsync(Ct);
-    }
-
-    private async Task<JsonElement> Me(string clerkId) => await Body(await As(clerkId).GetAsync("/v1/me/member", Ct));
-
-    private Task<HttpResponseMessage> Accept(string clerkId, Guid openingId) =>
-        As(clerkId).PostAsJsonAsync($"/v1/me/offers/{openingId}", new { accept = true }, Ct);
-
-    private IEnumerable<string> Subjects => Mailer.Sent.Select(m => m.Subject);
-
     [Fact]
     public async Task Accepting_people_into_a_rotation_role_offers_the_first_stint_and_tells_the_rest_of_the_group()
     {
@@ -423,6 +269,118 @@ public class RotationTests : IClassFixture<ApiFactory>, IAsyncLifetime
         _clock.Advance(TimeSpan.FromDays(1));
         await Worker.RunOnceAsync(_app.Services, Ct);
         Assert.Equal("available", (await Me("user_1")).GetProperty("member").GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public async Task A_member_ends_their_stint_early_and_the_next_person_is_called_up()
+    {
+        await RegisterEmployer();
+        await JoinAs("user_1", name: "Ana First");
+        await JoinAs("user_2", name: "Ben Second");
+        await JoinAs("user_3", name: "Cy Third");
+        var role = await PostRole(Role(startsIn: 0));
+        await Accept("user_1", role);
+        await Accept("user_2", role);
+        Assert.Equal((role, true), ((await Work("user_1")).Single().GetProperty("openingId").GetGuid(), (await Work("user_1")).Single().GetProperty("rotation").GetBoolean()));
+        Assert.Equal(HttpStatusCode.NotFound, (await Leave("user_3", role)).StatusCode);
+        _clock.Advance(TimeSpan.FromDays(2));
+        await Worker.RunOnceAsync(_app.Services, Ct);
+        Mailer.Clear();
+
+        var res = await Leave("user_1", role, reason: "My son is sick");
+
+        Assert.Equal(Today.ToString("yyyy-MM-dd"), (await Body(res)).GetProperty("lastDay").GetString());
+        var mail = Assert.Single(Mailer.Sent, m => m.Subject == "Ana is finishing early: Kitchen rotation");
+        Assert.Contains("The reason given: My son is sick", mail.Text);
+        Assert.Contains("The next person in line has been offered it", mail.Text);
+        Assert.DoesNotContain("First", mail.Text);
+        Assert.Equal(HttpStatusCode.Conflict, (await Leave("user_1", role)).StatusCode);
+
+        // Cy is offered the days before Ben's stint at once, from tomorrow, which is when Ana is free again.
+        Assert.Equal("user_3", await Offered(role));
+        await Accept("user_3", role);
+        _clock.Advance(TimeSpan.FromDays(1));
+        await Worker.RunOnceAsync(_app.Services, Ct);
+        Assert.Equal(("available", "placed"), (await Status("user_1"), await Status("user_3")));
+        var (cy, ben) = ((await Work("user_3")).Single(), (await Work("user_2")).Single());
+        Assert.Equal(Today.ToString("yyyy-MM-dd"), cy.GetProperty("start").GetString());
+        Assert.Equal(DateOnly.Parse(ben.GetProperty("start").GetString()!).AddDays(-1).ToString("yyyy-MM-dd"), cy.GetProperty("end").GetString());
+    }
+
+    [Fact]
+    public async Task A_member_gives_up_a_stint_before_it_starts()
+    {
+        await RegisterEmployer();
+        await JoinAs("user_1");
+        await JoinAs("user_2");
+        var role = await PostRole(Role());
+        await Accept("user_1", role);
+        Mailer.Clear();
+
+        var res = await Leave("user_1", role);
+
+        Assert.Equal(JsonValueKind.Null, (await Body(res)).GetProperty("lastDay").ValueKind);
+        // No record of work they never did, and the same two weeks go to the next person.
+        Assert.Empty(await Work("user_1"));
+        Assert.Equal(0, (await Me("user_1")).GetProperty("member").GetProperty("placements").GetArrayLength());
+        Assert.Equal("user_2", await Offered(role));
+        Assert.Contains("The next person in line has been offered it", Assert.Single(Mailer.Sent, m => m.Subject == "Ada cannot start: Kitchen rotation").Text);
+        await Accept("user_2", role);
+        Assert.Equal(Today.AddDays(7).ToString("yyyy-MM-dd"), (await Work("user_2")).Single().GetProperty("start").GetString());
+    }
+
+    [Fact]
+    public async Task Leaving_a_filled_one_off_role_opens_it_up_again()
+    {
+        await RegisterEmployer();
+        await JoinAs("user_1");
+        await JoinAs("user_2");
+        var role = await PostRole(OneOff(0, 5, "Prep cover"));
+        await Accept("user_1", role);
+        Assert.Equal(("placed", (string?)null), (await Status("user_1"), await Offered(role)));
+
+        // On the first day they say whether they went. They did not, so they are free at once and it is as if they said no.
+        Assert.Equal(JsonValueKind.Null, (await Body(await Leave("user_1", role, notStarted: true))).GetProperty("lastDay").ValueKind);
+
+        Assert.Equal(("available", "user_2"), (await Status("user_1"), await Offered(role)));
+    }
+
+    [Fact]
+    public async Task Saying_they_are_available_again_ends_their_stint_in_the_line_too()
+    {
+        await RegisterEmployer();
+        await JoinAs("user_1");
+        await JoinAs("user_2");
+        await JoinAs("user_3");
+        var role = await PostRole(Role(startsIn: 0));
+        await Accept("user_1", role);
+        await Accept("user_2", role);
+        _clock.Advance(TimeSpan.FromDays(3));
+
+        await As("user_1").PostAsJsonAsync("/v1/me/member/status", new { status = "available" }, Ct);
+
+        Assert.Empty(await Work("user_1"));
+        Assert.Equal("user_3", await Offered(role));
+        await Accept("user_3", role);
+        Assert.Equal(Today.ToString("yyyy-MM-dd"), (await Work("user_3")).Single().GetProperty("start").GetString());
+    }
+
+    [Fact]
+    public async Task A_rotation_must_be_long_enough_for_a_second_person_to_start()
+    {
+        await RegisterEmployer();
+        object Ending(int days) => new
+        {
+            title = "Short rotation", field = "Culinary", kind = "temporary", location = "Toronto", workplace = "On-site", hours = "full",
+            start = Today.ToString("yyyy-MM-dd"), end = Today.AddDays(days - 1).ToString("yyyy-MM-dd"), summary = "Short.",
+            requirements = Array.Empty<string>(), requiredCredentials = Array.Empty<string>(), spots = 1, rotation = new { groupSize = 5, stintWeeks = 2 },
+        };
+
+        var res = await As("user_sam").PostAsJsonAsync("/v1/me/openings", Ending(14), Ct);
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, res.StatusCode);
+        Assert.StartsWith("This ends before a second person could start.", (await Body(res)).GetProperty("errors").GetProperty("end").GetString());
+        Assert.Equal(HttpStatusCode.Created, (await As("user_sam").PostAsJsonAsync("/v1/me/openings", Ending(15), Ct)).StatusCode);
     }
 
     [Fact]

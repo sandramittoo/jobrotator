@@ -11,7 +11,7 @@ namespace JobRotator.Api.Services;
 /// Emails members about offers, reminders and buyouts. Call it after the change that caused the mail has committed:
 /// a mail that fails to send must never undo or fail that change, so failures are logged and swallowed.
 /// </summary>
-public class OfferNotifier(AppDbContext db, IMailer mailer, IOptions<AppOptions> options, TimeProvider time, ILogger<OfferNotifier> log)
+public partial class OfferNotifier(AppDbContext db, IMailer mailer, IOptions<AppOptions> options, TimeProvider time, ILogger<OfferNotifier> log)
 {
     /// <summary>The last stretch of an offer in which the reminder goes out.</summary>
     private static readonly TimeSpan ReminderLead = TimeSpan.FromHours(2);
@@ -21,7 +21,7 @@ public class OfferNotifier(AppDbContext db, IMailer mailer, IOptions<AppOptions>
 
     private string? SiteUrl => options.Value.SiteUrl;
 
-    /// <summary>Tells each member in <paramref name="offers"/> that they have an offer.</summary>
+    /// <summary>Sends everything the engine reported: offers to members, and what happened to work and lines to whoever it concerns.</summary>
     public async Task SendAsync(IReadOnlyList<OfferEvent> offers, CancellationToken ct)
     {
         if (offers.Count == 0) return;
@@ -38,6 +38,11 @@ public class OfferNotifier(AppDbContext db, IMailer mailer, IOptions<AppOptions>
                 if (offer.Kind == NoticeKind.ToReview)
                 {
                     await SendToReviewAsync(offer, ct);
+                    continue;
+                }
+                if (offer.Kind is NoticeKind.Booked or NoticeKind.WorkLeft or NoticeKind.WorkEnded or NoticeKind.PayRaised or NoticeKind.RanDry or NoticeKind.Finished)
+                {
+                    await SendWorkAsync(offer, ct);
                     continue;
                 }
                 if (!members.TryGetValue(offer.MemberId, out var member) || !openings.TryGetValue(offer.OpeningId, out var opening)) continue;
@@ -113,13 +118,10 @@ public class OfferNotifier(AppDbContext db, IMailer mailer, IOptions<AppOptions>
         }
     }
 
-    /// <summary>The offer for the next stint: it starts after the last one booked (as <c>Queue.NextStint</c> works it out).</summary>
+    /// <summary>The offer for the next stint: the dates a yes would book now.</summary>
     private MailMessage RotationOffer(MemberContact member, OpeningSummary opening, int weeks, DateOnly today, DateTimeOffset respondBy)
     {
-        var start = opening.Start > today ? opening.Start : today;
-        if (opening.LastStintEnd is { } last && last >= start) start = last.AddDays(1);
-        var end = start.AddDays(7 * weeks - 1);
-        if (opening.End is { } close && end > close) end = close < start ? start : close;
+        var (start, end) = Rotation.Queue.NextStint(opening.Start, opening.End, weeks, opening.Booked ?? [], today);
         return MailTemplates.Offer(member.Email, member.Name, opening.Title, opening.Employer, start, opening.Pay, respondBy, SiteUrl, end);
     }
 
@@ -210,12 +212,14 @@ public class OfferNotifier(AppDbContext db, IMailer mailer, IOptions<AppOptions>
          select new
          {
              o.Id, o.Title, Employer = e.Name, o.Start, o.End, o.PayAmount, o.PayPeriod, o.StintWeeks,
-             LastStintEnd = o.QueueEntries.Where(q => q.State == QueueState.Accepted).Max(q => q.StintEnd),
+             Booked = o.QueueEntries.Where(q => q.State == QueueState.Accepted && q.StintStart != null && q.StintEnd != null).Select(q => new { q.StintStart, q.StintEnd }).ToList(),
          })
         .ToDictionaryAsync(o => o.Id, o => new OpeningSummary(o.Title, o.Employer, o.Start,
-            o.PayAmount is { } amount && o.PayPeriod is { } period ? new Pay(amount, period) : null, o.End, o.StintWeeks, o.LastStintEnd), ct);
+            o.PayAmount is { } amount && o.PayPeriod is { } period ? new Pay(amount, period) : null, o.End, o.StintWeeks,
+            [.. o.Booked.Select(b => (b.StintStart!.Value, b.StintEnd!.Value))]), ct);
 
     private sealed record MemberContact(Guid Id, string Name, string Email);
 
-    private sealed record OpeningSummary(string Title, string Employer, DateOnly Start, Pay? Pay, DateOnly? End = null, int? StintWeeks = null, DateOnly? LastStintEnd = null);
+    private sealed record OpeningSummary(string Title, string Employer, DateOnly Start, Pay? Pay, DateOnly? End = null, int? StintWeeks = null,
+        IReadOnlyList<(DateOnly Start, DateOnly End)>? Booked = null);
 }

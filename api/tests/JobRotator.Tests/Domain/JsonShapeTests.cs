@@ -67,12 +67,13 @@ public class JsonShapeTests
     }
 
     [Fact]
-    public void Employer_facing_line_entry_has_no_surname_or_contact_details()
+    public void Employer_facing_line_entry_has_no_surname_or_contact_details_until_they_say_yes()
     {
         var json = Ser(new LineEntry("Ada", [new Skill(Category.Tech, "Dev", 2)], 0, true, QueueState.Offered, null, null, null, null));
 
         Assert.Equal(
-            ["firstName", "skills", "tier", "sameCity", "state", "offeredAt", "respondBy", "stintStart", "stintEnd", "memberId", "approved", "applied", "hasResume"],
+            ["firstName", "skills", "tier", "sameCity", "state", "offeredAt", "respondBy", "stintStart", "stintEnd", "memberId", "approved", "applied", "hasResume", "contact"],
             JsonDocument.Parse(json).RootElement.EnumerateObject().Select(p => p.Name));
+        Assert.Contains("\"contact\":null", json);
     }
 }

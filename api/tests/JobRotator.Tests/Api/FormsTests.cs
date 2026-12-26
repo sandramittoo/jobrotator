@@ -207,7 +207,7 @@ public class FormsTests(ApiFactory factory, PostgresFixture postgres) : IClassFi
     {
         var res = await factory.CreateClient().PostAsJsonAsync("/v1/forms/subscribe", new { email = "fan@example.test" }, Ct);
 
-        Assert.Equal("You are on the list. New roles will land in your inbox.", (await Body(res)).GetProperty("message").GetString());
+        Assert.Equal("You are on the list. We will write when there is news.", (await Body(res)).GetProperty("message").GetString());
         var row = Assert.Single(await Submissions());
         Assert.Equal("subscribe", row.Kind);
         Assert.False(row.EmailSent);
@@ -331,14 +331,22 @@ public class FormsTests(ApiFactory factory, PostgresFixture postgres) : IClassFi
         var res = await factory.CreateClient().PostAsync("/v1/applications", ApplyForm(job, Pdf), Ct);
 
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
-        Assert.Equal("Application sent. We will be in touch if your profile is a match.", (await Body(res)).GetProperty("message").GetString());
+        Assert.Equal("Application sent. The company has your resume and will contact you if they want to talk.", (await Body(res)).GetProperty("message").GetString());
         var row = Assert.Single(await Applications());
         Assert.Equal(job.ToString(), row.JobId);
         Assert.StartsWith("cv/", row.CvKey);
         Assert.Null(row.BuiltCv);
         Assert.Equal("application/pdf", factory.Storage.Get(row.CvKey!)!.Value.ContentType);
 
-        var mail = Assert.Single(factory.Mailer.Sent);
+        // One to the team, the same to the company with a reply address, and a copy for the applicant.
+        Assert.Equal(3, factory.Mailer.Sent.Count);
+        var toCompany = factory.Mailer.Sent[1];
+        Assert.Equal(("Application: Line cook cover from Ada Member", 1), (toCompany.Subject, toCompany.Attachments.Count));
+        Assert.NotEqual(factory.Mailer.Sent[0].To, toCompany.To);
+        Assert.EndsWith("@example.test", Assert.Single(toCompany.To));
+        Assert.Equal("We sent your application: Line cook cover", factory.Mailer.Sent[2].Subject);
+        Assert.Empty(factory.Mailer.Sent[2].Attachments);
+        var mail = factory.Mailer.Sent[0];
         Assert.Equal("Application: Line cook cover from Ada Member", mail.Subject);
         Assert.Contains("Role: Line cook cover, Lumen Kitchens (Toronto)", mail.Text);
         Assert.Contains("Resume: Attached: cv-ada-member.pdf (uploaded as \"cv.pdf\")", mail.Text);
@@ -353,7 +361,7 @@ public class FormsTests(ApiFactory factory, PostgresFixture postgres) : IClassFi
         var res = await factory.CreateClient().PostAsync("/v1/applications", ApplyForm(await SeedJobAsync(), Pdf, "invoice.pdf.exe"), Ct);
 
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
-        var mail = Assert.Single(factory.Mailer.Sent);
+        var mail = factory.Mailer.Sent[0];
         Assert.Equal("cv-ada-member.pdf", Assert.Single(mail.Attachments).FileName);
     }
 
@@ -488,10 +496,7 @@ public class FormsTests(ApiFactory factory, PostgresFixture postgres) : IClassFi
         var res = await factory.CreateClient().SignedInAs(Admin).GetAsync($"/v1/admin/applications/{application.Id}/cv", Ct);
 
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
-        var url = (await Body(res)).GetProperty("url").GetString()!;
-        Assert.Contains($"cv/{application.Id}", url);
-        var expires = long.Parse(url[(url.IndexOf("expires=", StringComparison.Ordinal) + 8)..]);
-        Assert.InRange((DateTimeOffset.FromUnixTimeSeconds(expires) - DateTimeOffset.UtcNow).TotalSeconds, 240, 301);
+        Assert.Equal(Pdf, await res.Content.ReadAsByteArrayAsync(Ct));
 
         var audit = Assert.Single(await InDb(db => db.AuditLog.AsNoTracking().ToListAsync(Ct)));
         Assert.Equal(Admin, audit.ActorClerkId);
@@ -500,7 +505,7 @@ public class FormsTests(ApiFactory factory, PostgresFixture postgres) : IClassFi
     }
 
     [Fact]
-    public async Task Cv_link_is_404_for_a_built_cv_and_writes_no_audit_row()
+    public async Task Cv_is_404_for_a_built_cv_and_writes_no_audit_row()
     {
         await factory.CreateClient().PostAsync("/v1/applications", ApplyForm(await SeedJobAsync(), Pdf), Ct);
         // An application from when the site had a CV builder: the CV itself and no file.

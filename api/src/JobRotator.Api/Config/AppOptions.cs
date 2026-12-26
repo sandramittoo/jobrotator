@@ -32,6 +32,8 @@ public sealed class AppOptions
     [ConfigurationKeyName("CONTACT_INBOX")] public string? ContactInbox { get; set; }
     [ConfigurationKeyName("STRIPE_SECRET_KEY")] public string? StripeSecretKey { get; set; }
     [ConfigurationKeyName("STRIPE_WEBHOOK_SECRET")] public string? StripeWebhookSecret { get; set; }
+    /// <summary>On once Stripe Connect is switched on for the same Stripe account: members can then be paid into their own bank accounts.</summary>
+    [ConfigurationKeyName("STRIPE_PAYOUTS")] public bool StripePayouts { get; set; }
     /// <summary>Development only: the address of a stand-in for Stripe, so payments can be tried with no Stripe account. Ignored anywhere else.</summary>
     [ConfigurationKeyName("STRIPE_API_BASE")] public string? StripeApiBase { get; set; }
     [ConfigurationKeyName("SITE_URL")] public string? SiteUrl { get; set; }

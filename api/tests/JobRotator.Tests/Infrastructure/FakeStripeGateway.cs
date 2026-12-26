@@ -60,8 +60,44 @@ public sealed class FakeStripeGateway : IStripeGateway
     public Task<CheckoutStatus?> GetCheckoutAsync(string sessionId, CancellationToken ct) =>
         Task.FromResult(Sessions.TryGetValue(sessionId, out var status) ? status : null);
 
+    public Task<string> CardPageAsync(string customerId, string subscriptionId, string returnUrl, CancellationToken ct) =>
+        Down ? throw new HttpRequestException("Stripe is down.") : Task.FromResult($"https://stripe.test/card/{customerId}?return={returnUrl}");
+
+    public bool PayoutsEnabled { get; set; } = true;
+
+    /// <summary>The members' accounts, by id. Tests set how far each one has got.</summary>
+    public ConcurrentDictionary<string, PayoutAccount> PayoutAccounts { get; } = new();
+
+    /// <summary>What was sent, as "buyout session account".</summary>
+    public ConcurrentQueue<string> Transfers { get; } = new();
+
+    public Task<string> CreatePayoutAccountAsync(Guid memberId, string email, string? replaces, CancellationToken ct)
+    {
+        if (Down) throw new HttpRequestException("Stripe is down.");
+        var id = $"acct_{memberId:N}{(replaces is null ? "" : "_2")}";
+        PayoutAccounts.TryAdd(id, new PayoutAccount(false, false, null, null));
+        return Task.FromResult(id);
+    }
+
+    public Task<PayoutAccount?> GetPayoutAccountAsync(string accountId, CancellationToken ct) =>
+        Down ? throw new HttpRequestException("Stripe is down.") : Task.FromResult(PayoutAccounts.GetValueOrDefault(accountId));
+
+    public Task<string> PayoutSetupAsync(string accountId, string doneUrl, string againUrl, CancellationToken ct) => Task.FromResult($"https://stripe.test/setup/{accountId}?return={doneUrl}");
+
+    public Task<string> PayoutDashboardAsync(string accountId, CancellationToken ct) => Task.FromResult($"https://stripe.test/dashboard/{accountId}");
+
+    public Task<string> SendBuyoutAsync(Guid buyoutId, string sessionId, string accountId, CancellationToken ct)
+    {
+        if (Down) throw new HttpRequestException("Stripe is down.");
+        Transfers.Enqueue($"{buyoutId} {sessionId} {accountId}");
+        return Task.FromResult("tr_1");
+    }
+
     public void Clear()
     {
+        PayoutsEnabled = true;
+        PayoutAccounts.Clear();
+        Transfers.Clear();
         _requests.Clear();
         Sessions.Clear();
         _cancelled.Clear();

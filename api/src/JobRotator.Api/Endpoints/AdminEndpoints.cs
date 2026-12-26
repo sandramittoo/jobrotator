@@ -18,7 +18,6 @@ namespace JobRotator.Api.Endpoints;
 public static class AdminEndpoints
 {
     private const int ActivityLimit = 30;
-    private static readonly TimeSpan ProofLinkLifetime = TimeSpan.FromMinutes(5);
 
     public static void MapAdmin(this RouteGroupBuilder v1)
     {
@@ -249,6 +248,7 @@ public static class AdminEndpoints
         if (verified && row.ProofKey is null) throw ApiException.Conflict("This credential has no proof file to verify.");
 
         row.Verified = verified;
+        row.RejectedReason = verified || string.IsNullOrWhiteSpace(input.Reason) ? null : input.Reason.Trim();
         db.Record(time, user.ClerkId, "credential.verify", $"{id}:{(verified ? "true" : "false")}");
         await db.SaveChangesAsync(ct);
 
@@ -261,10 +261,11 @@ public static class AdminEndpoints
         {
             log.LogError(ex, "Re-running the lines after verifying a credential failed; the worker will pick it up");
         }
+        if (row.RejectedReason is not null) await notifier.SendCredentialRejectedAsync(row, ct);
         return Envelope.Ok(new { credential = Mapping.ToDomain(row) });
     }
 
-    /// <summary>A short-lived link to a member's proof file. The row is saved before the link is made, so no link exists without a record of who asked.</summary>
+    /// <summary>A member's proof file. The audit row is saved first, so no file leaves without a record of who asked.</summary>
     private static async Task<IResult> ProofAsync(
         Guid id, CurrentUser user, AppDbContext db, IStorage storage, TimeProvider time, CancellationToken ct)
     {
@@ -273,7 +274,7 @@ public static class AdminEndpoints
 
         db.Record(time, user.ClerkId, "proof.read", id.ToString());
         await db.SaveChangesAsync(ct);
-        return Envelope.Ok(new { url = await storage.SignedGetUrlAsync(key, ProofLinkLifetime, ct) });
+        return await PrivateFile.FromAsync(storage, key, ct);
     }
 
     private static async Task<IResult> ListEmployersAsync(AppDbContext db, CancellationToken ct)
@@ -337,12 +338,12 @@ public static class AdminEndpoints
         var current = await db.Openings.AsNoTracking().Where(o => o.Id == id).Select(o => (OpeningStatus?)o.Status).FirstOrDefaultAsync(ct)
             ?? throw ApiException.NotFound();
         // The engine marks an opening filled when its spots are taken; staff do not reopen it either.
-        if (current == OpeningStatus.Filled) throw ApiException.Conflict("This opening is filled, so its status cannot change.");
+        if (current == OpeningStatus.Filled && !input.EndWork) throw ApiException.Conflict("This opening is filled, so its status cannot change.");
 
         IReadOnlyList<OfferEvent> offers;
         try
         {
-            offers = await engine.SetOpeningStatusAsync(id, input.Status, ct);
+            offers = await engine.SetOpeningStatusAsync(id, input.Status, ct, input.EndWork);
         }
         catch (EngineException e) when (e.Error == EngineError.NotFound)
         {

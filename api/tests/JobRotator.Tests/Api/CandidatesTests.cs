@@ -86,11 +86,62 @@ public class CandidatesTests(ApiFactory factory, PostgresFixture postgres) : ICl
         // A new file replaces the old one, which is deleted.
         await UploadAsync("m1");
         Assert.NotEqual(first, Assert.Single(factory.Storage.Keys));
-        Assert.NotNull((await Body(await As("m1").GetAsync("/v1/me/member/resume", Ct))).GetProperty("url").GetString());
+        var own = await As("m1").GetAsync("/v1/me/member/resume", Ct);
+        Assert.Equal(Pdf, await own.Content.ReadAsByteArrayAsync(Ct));
+        // Sent by the API as it was found to be on upload, and not kept by the browser.
+        Assert.Equal(("application/pdf", true, "nosniff"), (own.Content.Headers.ContentType?.MediaType, own.Headers.CacheControl!.NoStore, Assert.Single(own.Headers.GetValues("X-Content-Type-Options"))));
+
+        // A file that has gone from the store is a plain 404, not a broken download.
+        await factory.Storage.DeleteAsync(Assert.Single(factory.Storage.Keys), Ct);
+        Assert.Equal(HttpStatusCode.NotFound, (await As("m1").GetAsync("/v1/me/member/resume", Ct)).StatusCode);
+        await UploadAsync("m1");
 
         Assert.Equal(HttpStatusCode.OK, (await As("m1").DeleteAsync("/v1/me/member/resume", Ct)).StatusCode);
         Assert.Empty(factory.Storage.Keys);
         Assert.Equal(HttpStatusCode.NotFound, (await As("m1").GetAsync("/v1/me/member/resume", Ct)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Anyone_with_the_card_can_open_the_resume_until_the_member_takes_it_off()
+    {
+        await factory.SeedAccountAsync("m1", Role.Member);
+        var token = (await Body(await As("m1").GetAsync("/v1/me/member/card", Ct))).GetProperty("token").GetString()!;
+        var visitor = factory.CreateClient();
+        async Task<(bool OnFile, bool OnCard)> CardAsync()
+        {
+            var card = (await Body(await visitor.GetAsync($"/v1/cards/{token}", Ct))).GetProperty("card");
+            return (card.GetProperty("resumeOnFile").GetBoolean(), card.GetProperty("resumeOnCard").GetBoolean());
+        }
+        Task<HttpResponseMessage> ShowAsync(object body) => As("m1").PatchAsJsonAsync("/v1/me/member/resume", body, Ct);
+
+        // Nothing uploaded, so nothing to show or to switch on.
+        Assert.Equal((false, false), await CardAsync());
+        Assert.Equal(HttpStatusCode.NotFound, (await visitor.GetAsync($"/v1/cards/{token}/resume", Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await ShowAsync(new { onCard = true })).StatusCode);
+
+        await UploadAsync("m1");
+        Assert.Equal((true, true), await CardAsync());
+        var res = await visitor.GetAsync($"/v1/cards/{token}/resume", Ct);
+        Assert.Equal(Pdf, await res.Content.ReadAsByteArrayAsync(Ct));
+        Assert.True(res.Headers.CacheControl!.NoStore);
+        var id = await MemberIdAsync("m1");
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var read = await scope.ServiceProvider.GetRequiredService<AppDbContext>().AuditLog.AsNoTracking().SingleAsync(a => a.Action == "resume.read", Ct);
+            Assert.Equal(("card", id.ToString()), (read.ActorClerkId, read.Target));
+        }
+
+        // Taken off the card, it stays off when the file is replaced, and the card still says there is one.
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await ShowAsync(new { })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await ShowAsync(new { onCard = false })).StatusCode);
+        await UploadAsync("m1");
+        Assert.Equal((true, false), await CardAsync());
+        Assert.Equal(HttpStatusCode.NotFound, (await visitor.GetAsync($"/v1/cards/{token}/resume", Ct)).StatusCode);
+
+        // A new code retires the old one for the file too.
+        await ShowAsync(new { onCard = true });
+        await As("m1").PostAsync("/v1/me/member/card/reset", null, Ct);
+        Assert.Equal(HttpStatusCode.NotFound, (await visitor.GetAsync($"/v1/cards/{token}/resume", Ct)).StatusCode);
     }
 
     [Fact]
@@ -120,7 +171,7 @@ public class CandidatesTests(ApiFactory factory, PostgresFixture postgres) : ICl
         Assert.True(line.GetProperty("hasResume").GetBoolean());
         var res = await As("sam").GetAsync($"/v1/me/openings/{role}/candidates/{member}/resume", Ct);
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
-        Assert.NotNull((await Body(res)).GetProperty("url").GetString());
+        Assert.Equal(Pdf, await res.Content.ReadAsByteArrayAsync(Ct));
 
         // Not another company, not through an opening they are not in, and not a member.
         Assert.Equal(HttpStatusCode.NotFound, (await As("eve").GetAsync($"/v1/me/openings/{role}/candidates/{member}/resume", Ct)).StatusCode);
@@ -171,7 +222,7 @@ public class CandidatesTests(ApiFactory factory, PostgresFixture postgres) : ICl
         Assert.Equal("Bo Applicant", applicant.GetProperty("name").GetString());
         Assert.True(applicant.GetProperty("hasCv").GetBoolean());
         var id = applicant.GetProperty("id").GetGuid();
-        Assert.NotNull((await Body(await As("sam").GetAsync($"/v1/me/openings/{job}/applications/{id}/cv", Ct))).GetProperty("url").GetString());
+        Assert.Equal(Pdf, await (await As("sam").GetAsync($"/v1/me/openings/{job}/applications/{id}/cv", Ct)).Content.ReadAsByteArrayAsync(Ct));
 
         Assert.Equal(HttpStatusCode.NotFound, (await As("eve").GetAsync($"/v1/me/openings/{job}/applications", Ct)).StatusCode);
         // Not through her own opening either: the application was not to it.

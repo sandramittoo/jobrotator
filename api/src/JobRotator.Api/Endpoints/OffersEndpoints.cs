@@ -79,7 +79,11 @@ public static class OffersEndpoints
             await notifier.SendAsync(e.Offers, ct);
             throw ApiException.Conflict("This offer has ended.");
         }
-        catch (EngineException e) when (e.Error is EngineError.NotOffered or EngineError.AlreadyAnswered)
+        catch (EngineException e) when (e.Error == EngineError.NotOffered)
+        {
+            throw ApiException.Conflict("This offer is no longer open. The company may have changed or closed the role.");
+        }
+        catch (EngineException e) when (e.Error == EngineError.AlreadyAnswered)
         {
             throw ApiException.Conflict("You have already answered this offer.");
         }

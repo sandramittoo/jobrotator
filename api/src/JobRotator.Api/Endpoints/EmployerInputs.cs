@@ -36,7 +36,14 @@ public record NewOpeningInput(
         Rotation, string.IsNullOrWhiteSpace(Niche) ? null : Niche.Trim(), OpenToAnyone);
 }
 
-public record OpeningStatusInput(OpeningStatus Status);
+/// <param name="EndWork">With closing: also end the work of anyone on it and cancel what is booked. Otherwise they keep it.</param>
+public record OpeningStatusInput(OpeningStatus Status, bool EndWork = false);
+
+/// <param name="NotStarted">They never came, rather than finishing today.</param>
+public record EndWorkInput(bool NotStarted = false);
+
+/// <summary>Everything about an opening that a company can correct. All of it is sent each time.</summary>
+public record EditOpeningInput(string Title, string Summary, IReadOnlyList<string> Requirements, Pay? Pay, DateOnly Start, DateOnly? End);
 
 /// <summary>Why the company is passing on the next person. Kept for admins, never shown to the member.</summary>
 public record PassInput(string Reason);
@@ -169,13 +176,19 @@ public sealed class NewOpeningValidator : AbstractValidator<NewOpeningInput>
             RuleFor(x => x.Rotation!.StintWeeks).InclusiveBetween(RotationPlan.MinWeeks, RotationPlan.MaxWeeks)
                 .WithMessage("Choose stints of 2 to 13 weeks.").OverridePropertyName("rotation.stintWeeks");
             RuleFor(x => x.Spots).Equal(1).WithMessage("A rotation role has one person on a stint at a time.");
+            // The last stint is cut short to fit the end date, but a role over before a second person could start is not a rotation.
+            RuleFor(x => x.End).Must((x, end) => end is null || end < x.Start || end >= x.Start.AddDays(7 * x.Rotation!.StintWeeks))
+                .WithMessage(x => $"This ends before a second person could start. End it on or after {x.Start.AddDays(7 * x.Rotation!.StintWeeks):MMM d, yyyy}, or choose a one-off line.");
         });
     }
 }
 
 public sealed class OpeningStatusValidator : AbstractValidator<OpeningStatusInput>
 {
-    public OpeningStatusValidator() =>
+    public OpeningStatusValidator()
+    {
+        RuleFor(x => x.EndWork).Must((x, end) => !end || x.Status == OpeningStatus.Closed).WithMessage("Work only ends with the role when you close it.");
         RuleFor(x => x.Status).Must(s => s is OpeningStatus.Open or OpeningStatus.Paused or OpeningStatus.Closed)
             .WithMessage("Choose open, paused or closed.");
+    }
 }

@@ -143,8 +143,10 @@ public sealed class EngineTests(PostgresFixture postgres) : IAsyncLifetime
 
         var offers = await NewEngine().RespondToOfferAsync(a, Fixtures.Id(1), accept: true, Ct);
 
-        var offer = Assert.Single(offers);
+        var offer = Assert.Single(offers, o => o.Kind == NoticeKind.Offer);
         Assert.Equal((Fixtures.Id(2), b), (offer.MemberId, offer.OpeningId));
+        Assert.Equal((Fixtures.Id(1), a), Assert.Single(offers, o => o.Kind == NoticeKind.Booked) is var yes ? (yes.MemberId, yes.OpeningId) : default);
+        Assert.Equal(2, offers.Count);
         Assert.Equal(QueueState.Accepted, await StateOf(a, 1));
         Assert.Equal(QueueState.Declined, await StateOf(b, 1));
         Assert.Equal(QueueState.Offered, await StateOf(b, 2));

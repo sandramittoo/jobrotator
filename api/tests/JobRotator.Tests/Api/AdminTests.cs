@@ -248,7 +248,7 @@ public class AdminTests(ApiFactory factory, PostgresFixture postgres) : IClassFi
     }
 
     [Fact]
-    public async Task Proof_url_is_logged()
+    public async Task Proof_is_sent_and_the_read_is_logged()
     {
         await JoinAs("user_ada", "Ada Member", "ada@example.test");
         var credential = await SeedCredentialWithProofAsync(await MemberIdAsync("ada@example.test"));
@@ -256,14 +256,8 @@ public class AdminTests(ApiFactory factory, PostgresFixture postgres) : IClassFi
         var res = await As(Admin).GetAsync($"/v1/admin/credentials/{credential}/proof", Ct);
 
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
-        var body = await Body(res);
-        Assert.True(body.GetProperty("ok").GetBoolean());
-        var url = body.GetProperty("url").GetString()!;
-        Assert.Contains("/abc", url);
-        // Five minutes, not longer.
-        var expires = long.Parse(url[(url.IndexOf("expires=", StringComparison.Ordinal) + 8)..]);
-        var left = DateTimeOffset.FromUnixTimeSeconds(expires) - DateTimeOffset.UtcNow;
-        Assert.InRange(left.TotalSeconds, 240, 301);
+        Assert.Equal("application/pdf", res.Content.Headers.ContentType?.MediaType);
+        Assert.NotEmpty(await res.Content.ReadAsByteArrayAsync(Ct));
 
         var row = Assert.Single(await AuditRows());
         Assert.Equal(Admin, row.ActorClerkId);

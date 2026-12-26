@@ -107,7 +107,7 @@ public static class MembersEndpoints
     {
         var id = await user.MemberIdAsync();
         var (lines, stints) = await LinesAsync(db, time, id, ct);
-        return Envelope.Ok(new { member = await LoadAsync(db, id, ct), lines, stints });
+        return Envelope.Ok(new { member = await LoadAsync(db, id, ct), lines, stints, work = await WorkAsync(db, time, id, ct) });
     }
 
     private static async Task<IResult> PatchAsync(
@@ -225,7 +225,20 @@ public static class MembersEndpoints
             .Include(m => m.Skills).Include(m => m.Credentials).Include(m => m.Placements)
             .AsSplitQuery().FirstAsync(m => m.Id == id, ct));
 
-    /// <summary>Every open line the member is waiting in or holding an offer for, nearest first.</summary>
+    /// <summary>What they are working on now and have booked, soonest first.</summary>
+    private static async Task<List<MemberWork>> WorkAsync(AppDbContext db, TimeProvider time, Guid memberId, CancellationToken ct)
+    {
+        var today = BusinessClock.Today(time.GetUtcNow());
+        var rows = await db.Placements.AsNoTracking()
+            .Where(p => p.MemberId == memberId && !p.Hired && (p.End == null || p.End >= today))
+            .Join(db.Openings, p => p.OpeningId, o => o.Id, (p, o) => new { p, o })
+            .Join(db.Employers, x => x.o.EmployerId, e => e.Id, (x, e) => new { x.p, x.o, e.Contact, e.Email })
+            .OrderBy(x => x.p.Start).ToListAsync(ct);
+        return [.. rows.Select(x => new MemberWork(
+            x.o.Id, x.p.Title, x.p.EmployerName, x.p.Start, x.p.End, x.o.StintWeeks is not null, x.o.Location, x.o.Workplace,
+            x.o.PayAmount is { } amount && x.o.PayPeriod is { } period ? new Pay(amount, period) : null, x.Contact, x.Email))];
+    }
+
     /// <summary>The lines the member is waiting in (with their turn when in a rotation group), and the stints they have booked.</summary>
     private static async Task<(List<MemberLine> Lines, List<MemberStint> Stints)> LinesAsync(AppDbContext db, TimeProvider time, Guid memberId, CancellationToken ct)
     {

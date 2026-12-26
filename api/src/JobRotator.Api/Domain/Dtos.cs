@@ -37,7 +37,8 @@ public record LineEntry(
     Guid? MemberId = null,
     bool? Approved = null,
     bool Applied = false,
-    bool HasResume = false);
+    bool HasResume = false,
+    PersonContact? Contact = null);
 
 /// <summary>Someone who applied to this opening from the job board, as its employer sees them. They agreed to share these details with it.</summary>
 public record JobBoardApplicant(
@@ -47,6 +48,13 @@ public record JobBoardApplicant(
 public record MemberTurn(int Turn, int Of, int StintWeeks);
 
 /// <summary>A stint the member has booked (or is working), for "Your stint: Jan 5 to Jan 18".</summary>
+/// <summary>Work the member said yes to that is under way or still to come: a stint, or a one-off role.</summary>
+/// <param name="End">Null when it has no end date.</param>
+/// <param name="Rotation">One of the turns in a rotation group.</param>
+/// <param name="Contact">Who to talk to at the company, by name, with their email.</param>
+public record MemberWork(
+    Guid OpeningId, string Title, string Employer, DateOnly Start, DateOnly? End, bool Rotation, Location Location, Workplace Workplace, Pay? Pay, string Contact, string ContactEmail);
+
 public record MemberStint(Guid OpeningId, string Title, string Employer, DateOnly Start, DateOnly End);
 
 /// <summary>
@@ -63,7 +71,11 @@ public record PassView(
 /// <summary>The niches of one field: the fixed list, then any an admin added.</summary>
 public record FieldNiches(Category Field, IReadOnlyList<string> Niches);
 
-public record PlacedPerson(Guid MemberId, string FirstName, string Title, DateOnly Start, DateOnly? End);
+/// <param name="Id">The placement, which is what a reference is given for.</param>
+public record PlacedPerson(Guid MemberId, string FirstName, string Title, DateOnly Start, DateOnly? End, Guid Id, Guid OpeningId, bool Reference, bool Hired);
+
+/// <summary>How to reach someone, shared only between two sides who have agreed on work.</summary>
+public record PersonContact(string Name, string Email, string Phone);
 
 /// <summary>
 /// One thing that happened on an employer's opening. Only the line position ("Candidate 3") is given,

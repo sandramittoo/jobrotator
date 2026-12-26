@@ -25,7 +25,7 @@ public sealed class NewNicheValidator : AbstractValidator<NewNicheInput>
 
 /// <summary>
 /// Rotation groups, niches and applying (docs/superpowers/specs/2026-12-19-rotation-groups-design.md): members apply to
-/// roles, employers pass on the next person with a reason or end a stint early, and admins add niches and read passes.
+/// roles and leave work early, employers pass on the next person with a reason or end a stint early, and admins add niches and read passes.
 /// Choosing who joins a group, and resumes, are in <see cref="CandidatesEndpoints"/>.
 /// </summary>
 public static class RotationEndpoints
@@ -38,10 +38,14 @@ public static class RotationEndpoints
         member.MapGet("/roles", RolesAsync);
         member.MapPost("/applications/{openingId:guid}", ApplyAsync);
         member.MapDelete("/applications/{openingId:guid}", WithdrawAsync);
+        member.MapPost("/work/{openingId:guid}/leave", LeaveWorkAsync).Validate<LeaveWorkInput>();
+        member.MapPost("/lines/{openingId:guid}/leave", LeaveLineAsync);
 
         var employer = v1.MapGroup("/me/openings/{id:guid}").RequireAuthorization(Policies.Employer).RequireRateLimiting(RateLimiting.UserWrites);
         employer.MapPost("/pass", PassAsync).Validate<PassInput>();
         employer.MapPost("/end-stint", EndStintAsync);
+        employer.MapPost("/people/{memberId:guid}/end", EndWorkAsync);
+        employer.MapPost("/offer-again", OfferAgainAsync);
 
         var admin = v1.MapGroup("/admin").RequireAuthorization(Policies.Admin);
         admin.MapGet("/passes", ListPassesAsync);
@@ -129,6 +133,87 @@ public static class RotationEndpoints
         }
         await notifier.SendAsync(offers, ct);
         return Envelope.Ok(new { withdrawn = openingId });
+    }
+
+    /// <summary>A member ends work early or gives it up before it starts. The next person is offered it and the company is told.</summary>
+    private static async Task<IResult> LeaveWorkAsync(
+        Guid openingId, LeaveWorkInput input, CurrentUser user, AppDbContext db, RotationEngine engine, OfferNotifier notifier, TimeProvider time,
+        ILogger<RotationEngine> log, CancellationToken ct)
+    {
+        var id = await user.MemberIdAsync();
+        DateOnly? lastDay;
+        IReadOnlyList<OfferEvent> offers;
+        try
+        {
+            (lastDay, offers) = await engine.LeaveWorkAsync(openingId, id, input.NotStarted, ct, reason: input.Reason?.Trim());
+        }
+        catch (EngineException e) when (e.Error == EngineError.NotFound)
+        {
+            throw ApiException.NotFound();
+        }
+        catch (EngineException e) when (e.Error == EngineError.AlreadyAnswered)
+        {
+            throw ApiException.Conflict("Your last day here is already today.");
+        }
+        await notifier.SendAsync(offers, ct);
+        await AdminEndpoints.RecordAfterCommitAsync(db, time, log, user.ClerkId, "work.leave", openingId.ToString(), ct);
+        return Envelope.Ok(new { lastDay });
+    }
+
+    /// <summary>A member does not want this role: out of its line, and not offered it again unless they apply.</summary>
+    private static async Task<IResult> LeaveLineAsync(
+        Guid openingId, CurrentUser user, RotationEngine engine, OfferNotifier notifier, CancellationToken ct)
+    {
+        try
+        {
+            await notifier.SendAsync(await engine.LeaveLineAsync(openingId, await user.MemberIdAsync(), ct), ct);
+        }
+        catch (EngineException e) when (e.Error == EngineError.NotOffered)
+        {
+            throw ApiException.Conflict("You are not waiting in this line any more. Reload to see where you stand.");
+        }
+        return Envelope.Ok(new { left = openingId });
+    }
+
+    /// <summary>A company ends one person's work today, cancels it before it starts, or says they never came. The person is told and the next in line is offered it.</summary>
+    private static async Task<IResult> EndWorkAsync(
+        Guid id, Guid memberId, EndWorkInput input, CurrentUser user, AppDbContext db, RotationEngine engine, OfferNotifier notifier, TimeProvider time,
+        ILogger<RotationEngine> log, CancellationToken ct)
+    {
+        await CandidatesEndpoints.OwnOpeningAsync(id, user, db, ct);
+        try
+        {
+            var (_, offers) = await engine.LeaveWorkAsync(id, memberId, input.NotStarted, ct, byCompany: true);
+            await notifier.SendAsync(offers, ct);
+        }
+        catch (EngineException e) when (e.Error == EngineError.NotFound)
+        {
+            throw ApiException.NotFound();
+        }
+        catch (EngineException e) when (e.Error == EngineError.AlreadyAnswered)
+        {
+            throw ApiException.Conflict("Their last day is already today.");
+        }
+        await AdminEndpoints.RecordAfterCommitAsync(db, time, log, user.ClerkId, input.NotStarted ? "opening.person.noshow" : "opening.person.end", $"{id}:{memberId}", ct);
+        return Envelope.Ok(await WrapAsync(db, id, ct));
+    }
+
+    private static async Task<IResult> OfferAgainAsync(
+        Guid id, CurrentUser user, AppDbContext db, RotationEngine engine, OfferNotifier notifier, CancellationToken ct)
+    {
+        try
+        {
+            await notifier.SendAsync(await engine.OfferAgainAsync(id, await user.EmployerIdAsync(), ct), ct);
+        }
+        catch (EngineException e) when (e.Error == EngineError.NotFound)
+        {
+            throw ApiException.NotFound();
+        }
+        catch (EngineException e) when (e.Error == EngineError.NotOffered)
+        {
+            throw ApiException.Conflict("Nobody has missed this offer, or the role is not open.");
+        }
+        return Envelope.Ok(await WrapAsync(db, id, ct));
     }
 
     private static async Task<IResult> PassAsync(

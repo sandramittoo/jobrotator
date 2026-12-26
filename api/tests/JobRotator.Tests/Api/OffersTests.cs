@@ -255,7 +255,7 @@ public class OffersTests : IClassFixture<ApiFactory>, IAsyncLifetime
         var res = await Answer("user_bob", opening, accept: true);
 
         Assert.Equal(HttpStatusCode.Conflict, res.StatusCode);
-        Assert.Equal("You have already answered this offer.", (await Body(res)).GetProperty("message").GetString());
+        Assert.StartsWith("This offer is no longer open.", (await Body(res)).GetProperty("message").GetString());
         Assert.Equal(QueueState.Waiting, await StateOf(opening, "bob@example.test"));
         Assert.Equal(QueueState.Offered, await StateOf(opening, "ada@example.test"));
         Assert.Equal("available", (await Body(await As("user_bob").GetAsync("/v1/me/member", Ct))).GetProperty("member").GetProperty("status").GetString());

@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Options;
+using JobRotator.Api.Config;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using FluentValidation;
@@ -12,7 +14,9 @@ using Microsoft.EntityFrameworkCore;
 namespace JobRotator.Api.Endpoints;
 
 /// <summary>A submission as staff see it.</summary>
-public record SubmissionView(Guid Id, string Kind, JsonNode? Payload, bool EmailSent, DateTimeOffset CreatedAt);
+public record SubmissionView(Guid Id, string Kind, JsonNode? Payload, bool EmailSent, DateTimeOffset CreatedAt, DateTimeOffset? HandledAt);
+
+public record HandledInput(bool Handled);
 
 /// <summary>An application as staff see it. A CV is either an uploaded file (read through its own signed link) or the builder's data.</summary>
 public record ApplicationView(
@@ -30,10 +34,9 @@ public static class FormsEndpoints
     private const int ListLimit = 200;
     internal const string TooLarge = "Your resume must be 5 MB or smaller.";
     internal const string WrongType = "Your resume must be a PDF or DOCX file.";
-    private const string ApplicationSent = "Application sent. We will be in touch if your profile is a match.";
+    private const string ApplicationSent = "Application sent. The company has your resume and will contact you if they want to talk.";
     private const string JobGone = "That job is no longer available.";
     private const int MaxFileNameLength = 120;
-    private static readonly TimeSpan CvLinkLifetime = TimeSpan.FromMinutes(5);
 
     private static readonly string[] Kinds = ["contact", "sponsor", "startup", "talent", "subscribe"];
 
@@ -43,7 +46,7 @@ public static class FormsEndpoints
         i => new($"New message from {Trim(i.Name)}", [("Name", Trim(i.Name)), ("Email", i.Email), ("Message", Trim(i.Message))], i.Email));
 
     private static readonly FormSpec<SubscribeInput> Subscribe = new(
-        "subscribe", "You are on the list. New roles will land in your inbox.",
+        "subscribe", "You are on the list. We will write when there is news.",
         i => new() { ["email"] = i.Email },
         // The site has never emailed the team about a sign-up; the list lives in the submissions table.
         _ => null);
@@ -113,8 +116,9 @@ public static class FormsEndpoints
 
         var admin = v1.MapGroup("/admin").RequireAuthorization(Policies.Admin);
         admin.MapGet("/submissions", ListSubmissionsAsync);
+        admin.MapPatch("/submissions/{id:guid}", HandledAsync);
         admin.MapGet("/applications", ListApplicationsAsync);
-        admin.MapGet("/applications/{id:guid}/cv", CvLinkAsync);
+        admin.MapGet("/applications/{id:guid}/cv", CvAsync);
     }
 
     private static string? Trim(string? v) => string.IsNullOrWhiteSpace(v) ? null : v.Trim();
@@ -128,7 +132,7 @@ public static class FormsEndpoints
 
     private static async Task<IResult> ApplyAsync(
         HttpRequest request, AppDbContext db, IStorage storage, FormSubmitter submitter, IValidator<ApplyInput> applyValidator,
-        TimeProvider time, ILogger<FormSubmitter> log, CancellationToken ct)
+        IOptions<AppOptions> options, TimeProvider time, ILogger<FormSubmitter> log, CancellationToken ct)
     {
         var form = await ReadFormAsync(request, ct);
         if (!string.IsNullOrWhiteSpace(Field(form, "jr_hp"))) return Envelope.Ok(new { message = ApplicationSent });
@@ -193,10 +197,13 @@ public static class FormsEndpoints
         mail = mail with { Attachments = [new MailAttachment(AttachmentName(name, fileType!), attachment)] };
         // The application is already saved and staff can read it under /admin, so a lost email is logged, not shown to the applicant.
         await submitter.SendToTeamAsync(mail, $"application {id}", ct);
+        // The company is who it is for, and the applicant gets a record of it.
+        await submitter.SendAsync(mail with { To = [job.CompanyEmail] }, $"application {id}, to the company", ct);
+        await submitter.SendAsync(MailTemplates.ApplicationCopy(input.Email!, name, job.Title, job.Company, options.Value.SiteUrl), $"application {id}, to the applicant", ct);
         return Envelope.Ok(new { message = ApplicationSent });
     }
 
-    private sealed record JobSummary(string Title, string Company, string Location);
+    private sealed record JobSummary(string Title, string Company, string CompanyEmail, string Location);
 
     /// <summary>The open posted opening an application is for, or null when the id is not one.</summary>
     private static async Task<JobSummary?> FindJobAsync(AppDbContext db, string jobId, CancellationToken ct)
@@ -205,8 +212,8 @@ public static class FormsEndpoints
         var row = await (from o in db.Openings.AsNoTracking()
                          where o.Id == id && o.Status == OpeningStatus.Open && o.Origin == Origin.Posted
                          join e in db.Employers.AsNoTracking() on o.EmployerId equals e.Id
-                         select new { o.Title, Company = e.Name, o.Location }).FirstOrDefaultAsync(ct);
-        return row is null ? null : new JobSummary(row.Title, row.Company, JsonSerializer.Serialize(row.Location, Json.Options).Trim('"'));
+                         select new { o.Title, Company = e.Name, e.Email, o.Location }).FirstOrDefaultAsync(ct);
+        return row is null ? null : new JobSummary(row.Title, row.Company, row.Email, JsonSerializer.Serialize(row.Location, Json.Options).Trim('"'));
     }
 
     internal static async Task<IFormCollection> ReadFormAsync(HttpRequest request, CancellationToken ct)
@@ -282,7 +289,15 @@ public static class FormsEndpoints
         var query = db.Submissions.AsNoTracking();
         if (kind is not null) query = query.Where(s => s.Kind == kind);
         var rows = await query.OrderByDescending(s => s.CreatedAt).ThenBy(s => s.Id).Take(ListLimit).ToListAsync(ct);
-        return Envelope.Ok(new { submissions = rows.Select(s => new SubmissionView(s.Id, s.Kind, JsonNode.Parse(s.Payload), s.EmailSent, s.CreatedAt)).ToList() });
+        return Envelope.Ok(new { submissions = rows.Select(s => new SubmissionView(s.Id, s.Kind, JsonNode.Parse(s.Payload), s.EmailSent, s.CreatedAt, s.HandledAt)).ToList() });
+    }
+
+    /// <summary>Staff mark a message as dealt with, or not after all.</summary>
+    private static async Task<IResult> HandledAsync(Guid id, HandledInput input, AppDbContext db, TimeProvider time, CancellationToken ct)
+    {
+        var at = input.Handled ? time.GetUtcNow() : (DateTimeOffset?)null;
+        if (await db.Submissions.Where(s => s.Id == id).ExecuteUpdateAsync(set => set.SetProperty(s => s.HandledAt, at), ct) == 0) throw ApiException.NotFound();
+        return Envelope.Ok(new { handledAt = at });
     }
 
     private static async Task<IResult> ListApplicationsAsync(AppDbContext db, CancellationToken ct)
@@ -296,14 +311,14 @@ public static class FormsEndpoints
         });
     }
 
-    /// <summary>A short-lived link to an applicant's CV. The audit row is saved before the link is made, so no link exists without a record of who asked.</summary>
-    private static async Task<IResult> CvLinkAsync(Guid id, CurrentUser user, AppDbContext db, IStorage storage, TimeProvider time, CancellationToken ct)
+    /// <summary>An applicant's CV. The audit row is saved first, so no file leaves without a record of who asked.</summary>
+    private static async Task<IResult> CvAsync(Guid id, CurrentUser user, AppDbContext db, IStorage storage, TimeProvider time, CancellationToken ct)
     {
         var key = await db.Applications.AsNoTracking().Where(a => a.Id == id).Select(a => a.CvKey).FirstOrDefaultAsync(ct)
             ?? throw ApiException.NotFound();
 
         db.Record(time, user.ClerkId, "cv.read", id.ToString());
         await db.SaveChangesAsync(ct);
-        return Envelope.Ok(new { url = await storage.SignedGetUrlAsync(key, CvLinkLifetime, ct) });
+        return await PrivateFile.FromAsync(storage, key, ct);
     }
 }

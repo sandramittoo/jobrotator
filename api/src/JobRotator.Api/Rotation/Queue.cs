@@ -143,7 +143,8 @@ public static class Queue
     {
         var queue = opening.Queue.ToList();
         var today = BusinessClock.Today(now);
-        var booked = queue.Count(e => e.State == QueueState.Accepted && e.StintEnd >= today);
+        // Someone on their last day does not count, so whoever covers the days after it is asked today.
+        var booked = queue.Count(e => e.State == QueueState.Accepted && e.StintEnd > today);
         var next = NextStintStart(opening, now);
         var i = queue.FindIndex(e => e.State == QueueState.Waiting && Approved(opening, e.MemberId));
         if (i < 0 || booked >= BookAhead || queue.Any(e => e.State == QueueState.Offered) || opening.End < next) return opening;
@@ -151,18 +152,8 @@ public static class Queue
         return opening with { Queue = queue };
     }
 
-    /// <summary>The first day the next stint can start: after the last one booked, and never before the role starts or today.</summary>
-    public static DateOnly NextStintStart(Opening opening, DateTimeOffset now)
-    {
-        var start = opening.Start;
-        var today = BusinessClock.Today(now);
-        if (today > start) start = today;
-        foreach (var e in opening.Queue)
-        {
-            if (e is { State: QueueState.Accepted, StintEnd: { } end } && end >= start) start = end.AddDays(1);
-        }
-        return start;
-    }
+    /// <summary>The first day the next stint can start: see <see cref="NextStint(DateOnly, DateOnly?, int, IEnumerable{ValueTuple{DateOnly, DateOnly}}, DateOnly)"/>.</summary>
+    public static DateOnly NextStintStart(Opening opening, DateTimeOffset now) => NextStint(opening, opening.Rotation!, now).Start;
 
     /// <summary>
     /// The dates the next offer on this role is for: the next stint of a rotation role, or what is left of a one-off
@@ -190,14 +181,68 @@ public static class Queue
     public static bool WorkingOn(Member member, DateOnly today) =>
         member.Placements.Any(p => Overlaps(p.Start, p.End, today, today));
 
-    /// <summary>The stint a yes books now: from <see cref="NextStintStart"/>, for the plan's weeks, cut short by the role's end date.</summary>
-    public static (DateOnly Start, DateOnly End) NextStint(Opening opening, RotationPlan plan, DateTimeOffset now)
+    /// <summary>The shortest gap worth offering someone. A shorter one waits for whoever is booked next.</summary>
+    public const int MinGapDays = 7;
+
+    /// <summary>The stint a yes books now.</summary>
+    public static (DateOnly Start, DateOnly End) NextStint(Opening opening, RotationPlan plan, DateTimeOffset now) => NextStint(
+        opening.Start, opening.End, plan.StintWeeks,
+        opening.Queue.Where(e => e is { State: QueueState.Accepted, StintStart: not null, StintEnd: not null }).Select(e => (e.StintStart!.Value, e.StintEnd!.Value)),
+        BusinessClock.Today(now));
+
+    /// <summary>
+    /// The next free dates on a rotation role: never before it starts or today, and after the stints already booked, unless
+    /// someone left theirs early or gave it up and at least <see cref="MinGapDays"/> are free before the next one. Runs for
+    /// the plan's weeks, cut short by the next booked stint or the role's end date.
+    /// </summary>
+    public static (DateOnly Start, DateOnly End) NextStint(
+        DateOnly roleStart, DateOnly? roleEnd, int stintWeeks, IEnumerable<(DateOnly Start, DateOnly End)> booked, DateOnly today)
     {
-        var start = NextStintStart(opening, now);
-        var end = start.AddDays(7 * plan.StintWeeks - 1);
-        if (opening.End is { } last && end > last) end = last < start ? start : last;
+        var start = roleStart > today ? roleStart : today;
+        DateOnly? before = null;
+        foreach (var stint in booked.Where(b => b.End >= start).OrderBy(b => b.Start))
+        {
+            if (stint.Start.DayNumber - start.DayNumber >= MinGapDays)
+            {
+                before = stint.Start;
+                break;
+            }
+            if (stint.End >= start) start = stint.End.AddDays(1);
+        }
+        var end = start.AddDays(7 * stintWeeks - 1);
+        if (before is { } next && end >= next) end = next.AddDays(-1);
+        if (roleEnd is { } last && end > last) end = last < start ? start : last;
         return (start, end);
     }
+
+    /// <summary>Everyone this role could still count on: people booked, holding an offer, waiting, or waiting to be accepted. Zero means the company has to act.</summary>
+    public static int Live(Opening opening, DateTimeOffset now)
+    {
+        var today = BusinessClock.Today(now);
+        return opening.Queue.Count(e => e.State is QueueState.Waiting or QueueState.Offered
+            || (opening.Rotation is not null && e.State == QueueState.Accepted && e.StintEnd > today));
+    }
+
+    /// <summary>Opens, pauses, fills or closes an opening. Anything but open takes its offers back to waiting.</summary>
+    public static Opening SetStatus(Opening opening, OpeningStatus status) => opening with
+    {
+        Status = status,
+        Queue = status == OpeningStatus.Open
+            ? opening.Queue
+            : [.. opening.Queue.Select(e => e.State == QueueState.Offered ? e with { State = QueueState.Waiting, OfferedAt = null, RespondBy = null } : e)],
+    };
+
+    /// <summary>
+    /// A member leaves work they said yes to. With a <paramref name="lastDay"/> on a rotation role their stint ends then;
+    /// otherwise their yes becomes a no and the place is free again, which opens a filled role back up.
+    /// </summary>
+    public static Opening Leave(Opening opening, Guid memberId, DateOnly? lastDay) => opening with
+    {
+        Queue = [.. opening.Queue.Select(e => e.MemberId != memberId || e.State != QueueState.Accepted ? e
+            : opening.Rotation is not null && lastDay is { } last ? e with { StintEnd = last }
+            : e with { State = QueueState.Declined, StintStart = null, StintEnd = null })],
+        Status = opening.Status == OpeningStatus.Filled && (lastDay is null || opening.End is null || opening.End > lastDay) ? OpeningStatus.Open : opening.Status,
+    };
 
     /// <summary>
     /// Starts a new round of a rotation role once a stint has ended: the person who worked it goes back to the line
@@ -213,6 +258,7 @@ public static class Queue
         {
             Queue = [.. opening.Queue.Where(e => e.State is QueueState.Waiting or QueueState.Offered
                 || (e.State == QueueState.Accepted && e.StintEnd >= today)
+                || e.LeftLine
                 || (e.State == QueueState.Skipped && TurnedDown(opening, e.MemberId)))],
         };
     }

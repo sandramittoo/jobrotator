@@ -46,7 +46,35 @@ public interface IStripeGateway
 
     /// <summary>Moves a subscription to another plan's price from now on, and lets it renew. Returns it as it now is.</summary>
     Task<Subscription> ChangePlanAsync(string subscriptionId, MembershipId plan, CancellationToken ct);
+
+    /// <summary>Stripe's page for putting a new card on a membership. It comes back to <paramref name="returnUrl"/>.</summary>
+    Task<string> CardPageAsync(string customerId, string subscriptionId, string returnUrl, CancellationToken ct);
+
+    /// <summary>Whether members can be paid into their own bank accounts here.</summary>
+    bool PayoutsEnabled { get; }
+
+    /// <summary>Opens a Stripe account a member can be paid into, and returns its id. Asking twice gives the same one.</summary>
+    /// <param name="replaces">An earlier account that Stripe no longer knows, so a new one is made.</param>
+    Task<string> CreatePayoutAccountAsync(Guid memberId, string email, string? replaces, CancellationToken ct);
+
+    /// <summary>Null when Stripe does not know the account.</summary>
+    Task<PayoutAccount?> GetPayoutAccountAsync(string accountId, CancellationToken ct);
+
+    /// <summary>Stripe's page for entering who they are and where to pay them. It works once and for a few minutes.</summary>
+    Task<string> PayoutSetupAsync(string accountId, string doneUrl, string againUrl, CancellationToken ct);
+
+    /// <summary>Stripe's page for a finished account: what has been paid, and changing the bank details.</summary>
+    Task<string> PayoutDashboardAsync(string accountId, CancellationToken ct);
+
+    /// <summary>Moves what a company paid for a buyout, all of it, to the member's account. Returns the transfer's id. Asking twice moves it once.</summary>
+    Task<string> SendBuyoutAsync(Guid buyoutId, string sessionId, string accountId, CancellationToken ct);
 }
+
+/// <summary>A member's Stripe account as they need to see it.</summary>
+/// <param name="Ready">Stripe has all it needs, so money can be sent to it.</param>
+/// <param name="Submitted">They finished the form. When it is not ready as well, Stripe is still checking or wants more.</param>
+/// <param name="Bank">The bank's name, with the last digits of the account in <paramref name="Last4"/>.</param>
+public sealed record PayoutAccount(bool Ready, bool Submitted, string? Bank, string? Last4);
 
 /// <summary>The packages employers can buy and the prices members pay, ported from <c>src/lib/plans.ts</c> and <c>src/lib/platform/membership.ts</c>.</summary>
 public static class PlanCatalog
@@ -116,6 +144,20 @@ public sealed class DisabledStripeGateway : IStripeGateway
     public Task<Subscription> SetCancelAtPeriodEndAsync(string subscriptionId, bool cancel, CancellationToken ct) => throw new ApiException(503, Message);
 
     public Task<Subscription> ChangePlanAsync(string subscriptionId, MembershipId plan, CancellationToken ct) => throw new ApiException(503, Message);
+
+    public Task<string> CardPageAsync(string customerId, string subscriptionId, string returnUrl, CancellationToken ct) => throw new ApiException(503, Message);
+
+    public bool PayoutsEnabled => false;
+
+    public Task<string> CreatePayoutAccountAsync(Guid memberId, string email, string? replaces, CancellationToken ct) => throw new ApiException(503, Message);
+
+    public Task<PayoutAccount?> GetPayoutAccountAsync(string accountId, CancellationToken ct) => throw new ApiException(503, Message);
+
+    public Task<string> PayoutSetupAsync(string accountId, string doneUrl, string againUrl, CancellationToken ct) => throw new ApiException(503, Message);
+
+    public Task<string> PayoutDashboardAsync(string accountId, CancellationToken ct) => throw new ApiException(503, Message);
+
+    public Task<string> SendBuyoutAsync(Guid buyoutId, string sessionId, string accountId, CancellationToken ct) => throw new ApiException(503, Message);
 }
 
 /// <summary>Talks to Stripe with STRIPE_SECRET_KEY. The client is built on first use, so the key is only needed when a session is opened.</summary>
@@ -243,6 +285,105 @@ public sealed class StripeGateway(IOptions<AppOptions> options, IHostEnvironment
         };
         var session = await sessions.CreateAsync(createOptions, cancellationToken: ct);
         return session.Url ?? throw new InvalidOperationException("Stripe returned a session with no URL.");
+    }
+
+    public async Task<string> CardPageAsync(string customerId, string subscriptionId, string returnUrl, CancellationToken ct)
+    {
+        // Checkout puts the card on the subscription, which beats the customer's own default. That page changes the default, so
+        // the membership has to follow the default or it would go on charging the old card.
+        var subscriptions = new SubscriptionService(Client());
+        if ((await subscriptions.GetAsync(subscriptionId, cancellationToken: ct)).DefaultPaymentMethodId is { Length: > 0 } card)
+        {
+            await new CustomerService(Client()).UpdateAsync(customerId, new CustomerUpdateOptions
+            {
+                InvoiceSettings = new CustomerInvoiceSettingsOptions { DefaultPaymentMethod = card },
+            }, cancellationToken: ct);
+            await subscriptions.UpdateAsync(subscriptionId, new SubscriptionUpdateOptions { DefaultPaymentMethod = "" }, cancellationToken: ct);
+        }
+
+        // The page needs a saved set-up. Ours only changes the card and lists invoices: plans and cancelling stay on the site.
+        var setups = new Stripe.BillingPortal.ConfigurationService(Client());
+        var setup = (await setups.ListAsync(new Stripe.BillingPortal.ConfigurationListOptions { Active = true, Limit = 100 }, cancellationToken: ct))
+            .FirstOrDefault(c => c.Metadata?.GetValueOrDefault("app") == PortalTag)
+            ?? await setups.CreateAsync(new Stripe.BillingPortal.ConfigurationCreateOptions
+            {
+                Name = "Job Rotator memberships",
+                BusinessProfile = new Stripe.BillingPortal.ConfigurationBusinessProfileOptions { Headline = "Job Rotator membership" },
+                Features = new Stripe.BillingPortal.ConfigurationFeaturesOptions
+                {
+                    PaymentMethodUpdate = new Stripe.BillingPortal.ConfigurationFeaturesPaymentMethodUpdateOptions { Enabled = true },
+                    InvoiceHistory = new Stripe.BillingPortal.ConfigurationFeaturesInvoiceHistoryOptions { Enabled = true },
+                },
+                Metadata = new Dictionary<string, string> { ["app"] = PortalTag },
+            }, new RequestOptions { IdempotencyKey = $"{PortalTag}-portal-1" }, ct);
+        var session = await new Stripe.BillingPortal.SessionService(Client()).CreateAsync(
+            new Stripe.BillingPortal.SessionCreateOptions { Customer = customerId, Configuration = setup.Id, ReturnUrl = returnUrl }, cancellationToken: ct);
+        return session.Url;
+    }
+
+    private const string PortalTag = "jobrotator";
+
+    public bool PayoutsEnabled => Enabled && options.Value.StripePayouts;
+
+    public async Task<string> CreatePayoutAccountAsync(Guid memberId, string email, string? replaces, CancellationToken ct)
+    {
+        var account = await new AccountService(Client()).CreateAsync(new AccountCreateOptions
+        {
+            // Express: Stripe asks for and keeps their identity and bank details, on its own pages.
+            Type = "express",
+            Country = "CA",
+            Email = email,
+            BusinessType = "individual",
+            BusinessProfile = new AccountBusinessProfileOptions { ProductDescription = "Work placements through Job Rotator" },
+            Capabilities = new AccountCapabilitiesOptions { Transfers = new AccountCapabilitiesTransfersOptions { Requested = true } },
+            Metadata = new Dictionary<string, string> { ["memberId"] = memberId.ToString() },
+        }, new RequestOptions { IdempotencyKey = $"payout-account-{memberId}-{replaces ?? "first"}" }, ct);
+        return account.Id;
+    }
+
+    public async Task<PayoutAccount?> GetPayoutAccountAsync(string accountId, CancellationToken ct)
+    {
+        try
+        {
+            var a = await new AccountService(Client()).GetAsync(accountId, cancellationToken: ct);
+            var bank = a.ExternalAccounts?.Data.OfType<BankAccount>().FirstOrDefault();
+            var card = bank is null ? a.ExternalAccounts?.Data.OfType<Card>().FirstOrDefault() : null;
+            return new PayoutAccount(a.Capabilities?.Transfers == "active" && a.PayoutsEnabled, a.DetailsSubmitted, bank?.BankName ?? card?.Brand, bank?.Last4 ?? card?.Last4);
+        }
+        // Stripe answers 403 for an account that belongs to someone else or is gone, and 404 for one that never was.
+        catch (StripeException ex) when (ex.HttpStatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.Forbidden)
+        {
+            return null;
+        }
+    }
+
+    public async Task<string> PayoutSetupAsync(string accountId, string doneUrl, string againUrl, CancellationToken ct) =>
+        (await new AccountLinkService(Client()).CreateAsync(
+            new AccountLinkCreateOptions { Account = accountId, Type = "account_onboarding", ReturnUrl = doneUrl, RefreshUrl = againUrl }, cancellationToken: ct)).Url;
+
+    public async Task<string> PayoutDashboardAsync(string accountId, CancellationToken ct) =>
+        (await new AccountLoginLinkService(Client()).CreateAsync(accountId, cancellationToken: ct)).Url;
+
+    public async Task<string> SendBuyoutAsync(Guid buyoutId, string sessionId, string accountId, CancellationToken ct)
+    {
+        var session = await new SessionService(Client()).GetAsync(
+            sessionId, new SessionGetOptions { Expand = ["payment_intent.latest_charge.balance_transaction"] }, cancellationToken: ct);
+        var charge = session.PaymentIntent?.LatestCharge ?? throw new InvalidOperationException($"Session {sessionId} has no charge.");
+        if (charge.AmountRefunded > 0 || charge.Disputed)
+            throw ApiException.Conflict("There is a problem with the company's payment. Please contact us and we will sort it out.");
+        var settled = charge.BalanceTransaction ?? throw new InvalidOperationException($"Charge {charge.Id} has not settled.");
+        var transfer = await new TransferService(Client()).CreateAsync(new TransferCreateOptions
+        {
+            // Before Stripe's fee, which Job Rotator pays: the member gets every dollar. In the currency it settled in, which a transfer has to match.
+            Amount = settled.Amount,
+            Currency = settled.Currency,
+            Destination = accountId,
+            // Tied to the company's own payment: it can go before that payment clears, and Stripe refuses to send more than was paid.
+            SourceTransaction = charge.Id,
+            Description = "Contract buyout from Job Rotator",
+            Metadata = new Dictionary<string, string> { ["buyoutId"] = buyoutId.ToString() },
+        }, new RequestOptions { IdempotencyKey = $"buyout-{buyoutId}-{accountId}" }, ct);
+        return transfer.Id;
     }
 }
 
@@ -416,8 +557,20 @@ public sealed class StripeWebhookProcessor(
             return;
         }
         if (buyout.FundedAt is not null) log.LogWarning("Buyout {Buyout} was paid for twice; the second payment should be refunded", buyoutId);
+        else if (stripe.PayoutsEnabled) TellAboutBuyout(buyout);
         buyout.FundedAt ??= time.GetUtcNow();
     }
+
+    /// <summary>The member can now send the money to their bank account, so they hear about it once it is saved.</summary>
+    private void TellAboutBuyout(BuyoutEntity buyout) => _after.Add(async ct =>
+    {
+        var to = await (from m in db.Members.AsNoTracking()
+                        where m.Id == buyout.MemberId
+                        from e in db.Employers.AsNoTracking()
+                        where e.Id == buyout.EmployerId
+                        select new { m.Email, m.Name, Employer = e.Name }).SingleOrDefaultAsync(ct);
+        if (to is not null) await mailer.SendAsync(MailTemplates.BuyoutFunded(to.Email, to.Name, to.Employer, buyout.AmountCents, options.Value.SiteUrl), ct);
+    });
 
     /// <summary>
     /// Someone bought an advert with no opening behind it yet, so a person has to set it up: the team is told who paid, and the
@@ -454,6 +607,13 @@ public sealed class StripeWebhookProcessor(
         opening.FeaturedUntil = from.AddDays(PlanCatalog.FeaturedDays);
     }
 
+    /// <summary>The month's payment failed. Nobody loses their place over it, but they should know.</summary>
+    private async Task TellAboutFailedPaymentAsync(Guid memberId, CancellationToken ct)
+    {
+        var to = await db.Members.AsNoTracking().Where(m => m.Id == memberId).Select(m => new { m.Name, m.Email }).FirstOrDefaultAsync(ct);
+        if (to is not null) await mailer.SendAsync(MailTemplates.PaymentFailed(to.Email, to.Name, options.Value.SiteUrl), ct);
+    }
+
     /// <summary>
     /// First half of the two-int advisory lock key for per-member subscription writes. The two-int form is a separate key space
     /// from the single-bigint locks (4242 worker, 4243 engine, the startup migration lock), so a member id's hash can never collide with them.
@@ -488,6 +648,10 @@ public sealed class StripeWebhookProcessor(
             log.LogWarning("Member {Member} started a second subscription; ending the first", memberId);
             _after.Add(token => stripe.CancelSubscriptionAsync(older, token));
         }
+
+        // Told once, as it goes from paid to not: Stripe tries the card again by itself over the next days.
+        if (!deleted && sub.Status is ("past_due" or "unpaid") && row?.StripeSubscriptionId == sub.Id && row.Status is ("active" or "trialing"))
+            _after.Add(token => TellAboutFailedPaymentAsync(memberId, token));
 
         var isNew = row is null;
         if (row is null) db.Subscriptions.Add(row = new SubscriptionEntity { MemberId = memberId });

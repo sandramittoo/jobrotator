@@ -29,6 +29,7 @@ public static partial class TrustEndpoints
         v1.MapGet("/agreement", CurrentAsync);
         v1.MapGet("/agreements/{version:int}", VersionAsync);
         v1.MapGet("/cards/{token}", CardAsync).RequireRateLimiting(RateLimiting.PublicReads);
+        v1.MapGet("/cards/{token}/resume", CardResumeAsync).RequireRateLimiting(RateLimiting.PublicReads);
 
         var me = v1.MapGroup("/me/member").RequireAuthorization(Policies.Member).RequireRateLimiting(RateLimiting.UserWrites);
         me.MapPost("/agreement", SignAsync).Validate<SignAgreementInput>();
@@ -163,16 +164,32 @@ public static partial class TrustEndpoints
 
     /// <summary>
     /// What the QR code opens. Anyone holding the link sees it, so it is the member's working profile and nothing that
-    /// reaches them or that they told us in private: no surname, phone, email, groups, plan or referrer.
+    /// reaches them or that they told us in private: no surname, phone, email, groups, plan or referrer. Their resume is
+    /// there only while they choose to show it.
     /// </summary>
     private static async Task<IResult> CardAsync(string token, AppDbContext db, TimeProvider time, CancellationToken ct)
     {
-        if (token.Length != 22 || !token.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_')) throw ApiException.NotFound();
+        if (!IsToken(token)) throw ApiException.NotFound();
         var row = await db.Members.AsNoTracking().Where(m => m.CardToken == token)
             .Include(m => m.Skills).Include(m => m.Credentials).Include(m => m.Placements).AsSplitQuery()
             .FirstOrDefaultAsync(ct) ?? throw ApiException.NotFound();
         return Envelope.Ok(new { card = Card(row, BusinessClock.Today(time.GetUtcNow())) });
     }
+
+    /// <summary>The resume behind a card, when its owner lets the card show it. The same 404 for a wrong code, no resume and a private one.</summary>
+    private static async Task<IResult> CardResumeAsync(
+        string token, AppDbContext db, IStorage storage, TimeProvider time, CancellationToken ct)
+    {
+        if (!IsToken(token)) throw ApiException.NotFound();
+        var member = await db.Members.AsNoTracking().Where(m => m.CardToken == token && m.ResumeOnCard && m.ResumeKey != null)
+            .Select(m => new { m.Id, Key = m.ResumeKey! }).FirstOrDefaultAsync(ct) ?? throw ApiException.NotFound();
+        // Whoever scans a card is not signed in, so the record says it was read through the card.
+        db.Record(time, "card", "resume.read", member.Id.ToString());
+        await db.SaveChangesAsync(ct);
+        return await PrivateFile.FromAsync(storage, member.Key, ct);
+    }
+
+    private static bool IsToken(string token) => token.Length == 22 && token.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
 
     internal static MemberCard Card(MemberEntity row, DateOnly today)
     {
@@ -195,6 +212,7 @@ public static partial class TrustEndpoints
             member.Hours,
             member.AvailableFrom > today ? member.AvailableFrom : null,
             member.Resume is not null,
+            member.Resume is { OnCard: true },
             [.. member.Credentials.OrderByDescending(c => c.Verified).ThenBy(c => c.Name)
                 .Select(c => new CardCredential(c.Kind, c.Name, c.Issuer, c.Year, c.Expires, c.Verified))],
             [.. worked.GroupBy(p => (p.Title, p.Employer))
@@ -264,11 +282,13 @@ public static partial class TrustEndpoints
                     .SetProperty(m => m.AgreementName, (string?)null)
                     .SetProperty(m => m.AgreementSignedAt, (DateTimeOffset?)null)
                     .SetProperty(m => m.AgreementIp, (string?)null)
-                    .SetProperty(m => m.AgreementUserAgent, (string?)null), ct);
+                    .SetProperty(m => m.AgreementUserAgent, (string?)null)
+                    // The worker emails everyone who has to sign, once.
+                    .SetProperty(m => m.SignRemindedAt, (DateTimeOffset?)null), ct);
             await tx.CommitAsync(ct);
         }
 
-        // Nobody unsigned is offered work, so outstanding offers pass on (and lines wait) until people sign.
+        // Nobody unsigned is offered work, so lines wait until people sign. An offer already out stays open, but a yes needs the signature first.
         if (input.EveryoneSignsAgain) await MembersEndpoints.RerunAndNotifyAsync(engine, notifier, log, ct);
         return Envelope.Created(new { agreement = Mapping.ToDomain(row) });
     }

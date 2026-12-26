@@ -156,6 +156,7 @@ public record PublishAgreementInput(string Title, string Body, bool EveryoneSign
 /// details, the private groups, the membership plan or who referred them.
 /// </summary>
 /// <param name="AvailableFrom">Null when they can start now.</param>
+/// <param name="ResumeOnCard">The member lets anyone with the card open their resume.</param>
 /// <param name="DaysWorked">Days on placements so far, each day counted once.</param>
 public record MemberCard(
     string Name,
@@ -173,6 +174,7 @@ public record MemberCard(
     Hours Hours,
     DateOnly? AvailableFrom,
     bool ResumeOnFile,
+    bool ResumeOnCard,
     IReadOnlyList<CardCredential> Credentials,
     IReadOnlyList<CardWork> Work,
     int Placements,
@@ -184,6 +186,23 @@ public record CardCredential(CredentialKind Kind, string Name, string Issuer, st
 /// <summary>A role at one company. Turns in the same rotation are one entry.</summary>
 /// <param name="End">Null while they are still on it.</param>
 public record CardWork(string Title, string Employer, DateOnly Start, DateOnly? End, int Stints, bool Reference, bool Hired);
+
+/// <param name="NotStarted">Only counts on the first day: they are not going, rather than finishing today.</param>
+/// <param name="Reason">Optional, and passed on to the company.</param>
+public record LeaveWorkInput(bool NotStarted = false, string? Reason = null);
+
+public sealed class LeaveWorkInputValidator : AbstractValidator<LeaveWorkInput>
+{
+    public LeaveWorkInputValidator() =>
+        RuleFor(x => x.Reason).Must(r => r is null || r.Trim().Length <= 300).WithMessage("Keep it to 300 characters or fewer.");
+}
+
+public record ResumeOnCardInput(bool? OnCard);
+
+public sealed class ResumeOnCardInputValidator : AbstractValidator<ResumeOnCardInput>
+{
+    public ResumeOnCardInputValidator() => RuleFor(x => x.OnCard).NotNull().WithMessage("Choose whether to show it.");
+}
 
 public sealed class SignAgreementInputValidator : AbstractValidator<SignAgreementInput>
 {
