@@ -83,11 +83,19 @@ public static class Seed
         foreach (var o in file.Openings.Where(o => !openingIds.Contains(o.Id)))
         {
             db.Openings.Add(Mapping.ToEntity(o));
+            foreach (var d in o.Decisions ?? [])
+                db.LineDecisions.Add(new LineDecisionEntity { OpeningId = o.Id, MemberId = d.MemberId, Accepted = d.Accepted, At = d.At });
             counts.Openings++;
         }
         foreach (var m in file.Members.Where(m => !memberIds.Contains(m.Id)))
         {
             db.Members.Add(ToEntity(m, knownOpenings));
+            // Nobody joins a line before signing, so the sample people come with the signature the sample gives them.
+            if (m.Agreement is { } signed)
+                db.AgreementSignatures.Add(new AgreementSignatureEntity
+                {
+                    Id = Guid.NewGuid(), MemberId = m.Id, Version = signed.Version, SignedName = signed.SignedName, SignedAt = signed.SignedAt,
+                });
             counts.Members++;
         }
         foreach (var b in file.Buyouts.Where(b => !buyoutIds.Contains(b.Id)))
@@ -133,6 +141,9 @@ public static class Seed
         Status = m.Status,
         Joined = m.Joined,
         LastPlaced = m.LastPlaced,
+        AgreementVersion = m.Agreement?.Version,
+        AgreementName = m.Agreement?.SignedName,
+        AgreementSignedAt = m.Agreement?.SignedAt,
         Skills = [.. m.Skills.Select((s, rank) => new MemberSkillEntity { MemberId = m.Id, Rank = rank, Field = s.Field, Title = s.Title, Years = s.Years })],
         // The sample's proof files do not exist, so no credential carries one.
         Credentials = [.. m.Credentials.Select(c => new CredentialEntity

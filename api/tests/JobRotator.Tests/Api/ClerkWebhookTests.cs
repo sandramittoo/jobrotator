@@ -704,7 +704,7 @@ public sealed class ClerkWebhookTests : IClassFixture<ApiFactory>, IAsyncLifetim
             }),
             Fixtures.Member(m => m with { Id = Fixtures.Id(902), Email = "kai@sample.test", Name = "Kai Sample" }),
         };
-        var openings = new[] { Fixtures.Opening(o => o with { Id = Fixtures.Id(910), EmployerId = employer.Id, Pay = new Pay(2200, PayPeriod.Hour), Queue = [] }) };
+        var openings = new[] { Fixtures.Opening(o => o with { Id = Fixtures.Id(910), EmployerId = employer.Id, Pay = new Pay(2200, PayPeriod.Hour), Queue = [], Decisions = [new Decision(Fixtures.Id(902), true, Fixtures.Now)] }) };
         var buyouts = new[]
         {
             new Buyout(Fixtures.Id(920), Fixtures.Id(902), employer.Id, null, "Cook", 150000, "Join us", BuyoutStatus.Offered, Fixtures.Now.AddDays(-1), null, null),
@@ -758,6 +758,10 @@ public sealed class ClerkWebhookTests : IClassFixture<ApiFactory>, IAsyncLifetim
         Assert.False(await db.Accounts.AnyAsync(a => a.MemberId == Fixtures.Id(901) || a.MemberId == Fixtures.Id(902) || a.EmployerId == Fixtures.Id(900), Ct));
         Assert.NotEmpty(await db.QueueEntries.Where(q => q.OpeningId == Fixtures.Id(910)).ToListAsync(Ct));
         Assert.Contains(await db.QueueEntries.Where(q => q.OpeningId == Fixtures.Id(910)).ToListAsync(Ct), q => q.State == QueueState.Offered);
+        // They come with their signature, or none of them could ever be in line.
+        Assert.Equal(2, await db.AgreementSignatures.CountAsync(x => x.MemberId == Fixtures.Id(901) || x.MemberId == Fixtures.Id(902), Ct));
+        Assert.True(await db.QueueEntries.AnyAsync(q => q.OpeningId == Fixtures.Id(910) && (q.MemberId == Fixtures.Id(901) || q.MemberId == Fixtures.Id(902)), Ct));
+        Assert.Equal(Fixtures.Id(902), Assert.Single(await db.LineDecisions.Where(d => d.OpeningId == Fixtures.Id(910)).ToListAsync(Ct)).MemberId);
         Assert.Empty(Mailer.Sent);
         Assert.Contains("seeded", output, StringComparison.OrdinalIgnoreCase);
         File.Delete(path);

@@ -49,6 +49,9 @@ const openings = state.openings.map((o) => ({
   employerId: id("employer", o.employerId),
   pay: o.pay ? { amount: cents(o.pay.amount), period: o.pay.period } : null,
   queue: [],
+  // Who applied and who was accepted into a group name members by their demo id too.
+  ...(o.applicants ? { applicants: o.applicants.map((x) => ({ ...x, memberId: id("member", x.memberId) })) } : {}),
+  ...(o.decisions ? { decisions: o.decisions.map((x) => ({ ...x, memberId: id("member", x.memberId) })) } : {}),
 }));
 
 const buyouts = state.buyouts.map((b) => ({
