@@ -156,7 +156,7 @@ export function HowItWorks() {
             role="tablist"
             aria-label="Choose a path"
             onKeyDown={onKeyDown}
-            className="relative inline-flex self-start rounded-full border border-line bg-surface p-1.5 lg:self-auto"
+            className="relative flex rounded-full border border-line bg-surface p-1.5 sm:inline-flex sm:self-start lg:self-auto"
           >
             {/* The highlight slides to the active tab's measured position and width. */}
             <span
@@ -187,7 +187,7 @@ export function HowItWorks() {
                 tabIndex={i === active ? 0 : -1}
                 onClick={() => setActive(i)}
                 className={cn(
-                  "relative inline-flex h-11 items-center gap-2 rounded-full px-3.5 text-sm font-semibold whitespace-nowrap transition-colors duration-300 sm:px-7",
+                  "relative inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-full px-2 text-[0.8125rem] font-semibold whitespace-nowrap transition-colors duration-300 min-[380px]:text-sm sm:flex-none sm:px-7",
                   i === active ? "text-ink" : "text-ink-soft hover:text-fg",
                   // Until the highlight is measured, the active tab carries its own background.
                   i === active && !pill && "bg-paper shadow-lift",
@@ -195,7 +195,7 @@ export function HowItWorks() {
               >
                 {(() => {
                   const Icon = TAB_ICONS[t.id];
-                  return Icon ? <Icon aria-hidden className="size-4" /> : null;
+                  return Icon ? <Icon aria-hidden className="size-4 shrink-0 max-[379px]:hidden" /> : null;
                 })()}
                 {t.label}
               </button>

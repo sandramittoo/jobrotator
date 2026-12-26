@@ -38,7 +38,7 @@ export default function EntrepreneursPage() {
   return (
     <PageTransition>
       <Container className="pt-10 pb-16 sm:pt-16">
-        <div className="grid gap-10 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)] lg:gap-14">
+        <div className="grid grid-cols-1 gap-10 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)] lg:gap-14">
           <div>
             <Eyebrow>Entrepreneurs</Eyebrow>
             <h1 className="mt-5 font-display text-[clamp(2.4rem,5.5vw,4rem)] leading-[0.98] font-bold tracking-[-0.035em] text-balance">

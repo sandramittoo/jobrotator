@@ -195,6 +195,20 @@ type SelectProps = Shared & {
   bare?: boolean;
 };
 
+/** How much room there is above and below an element before the screen, or a sheet or card that clips it, cuts a list off. */
+function roomAround(el: HTMLElement) {
+  const rect = el.getBoundingClientRect();
+  let top = 0;
+  let bottom = window.innerHeight;
+  for (let box = el.parentElement; box && box !== document.body; box = box.parentElement) {
+    if (getComputedStyle(box).overflowY === "visible") continue;
+    const edge = box.getBoundingClientRect();
+    top = Math.max(top, edge.top);
+    bottom = Math.min(bottom, edge.bottom);
+  }
+  return { above: rect.top - top, below: bottom - rect.bottom };
+}
+
 /**
  * A custom dropdown that looks the same on every device. It follows the
  * ARIA "select-only combobox" pattern: arrow keys, Home and End, typing a
@@ -226,6 +240,7 @@ export function Select({
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const [up, setUp] = useState(false);
+  const [maxHeight, setMaxHeight] = useState(288);
   const rootRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
@@ -236,9 +251,12 @@ export function Select({
 
   function show() {
     if (disabled) return;
-    const rect = buttonRef.current?.getBoundingClientRect();
-    const room = rect ? window.innerHeight - rect.bottom : 999;
-    setUp(room < Math.min(300, options.length * 44 + 16) && (rect?.top ?? 0) > room);
+    if (buttonRef.current) {
+      const { above, below } = roomAround(buttonRef.current);
+      const opensUp = below < Math.min(300, options.length * 44 + 16) && above > below;
+      setUp(opensUp);
+      setMaxHeight(Math.max(140, Math.min(288, (opensUp ? above : below) - 16)));
+    }
     setActive(selectedIndex);
     setOpen(true);
   }
@@ -363,8 +381,9 @@ export function Select({
         aria-labelledby={hideLabel ? undefined : labelId}
         aria-label={hideLabel ? label : undefined}
         tabIndex={-1}
+        style={{ maxHeight }}
         className={cn(
-          "absolute right-0 left-0 z-50 max-h-72 overflow-y-auto overscroll-contain rounded-xl border border-line bg-paper p-1.5 shadow-pop",
+          "absolute right-0 left-0 z-50 overflow-y-auto overscroll-contain rounded-xl border border-line bg-paper p-1.5 shadow-pop",
           up ? "bottom-full mb-2 origin-bottom" : "top-full mt-2 origin-top",
           open ? "block animate-[menu-in_160ms_cubic-bezier(0.22,1,0.36,1)_both]" : "hidden",
         )}

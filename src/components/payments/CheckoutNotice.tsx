@@ -3,7 +3,7 @@
 import { CircleAlert, CircleCheck, LoaderCircle, X } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
-import { apiFetch } from "@/lib/apiClient";
+import { ApiFailure, apiFetch } from "@/lib/apiClient";
 import { paidMessage, type CheckoutResult } from "@/lib/platform/payments";
 import { refreshAfterPayment } from "@/lib/platform/remoteActions";
 
@@ -11,6 +11,7 @@ type Result = { state: "checking" } | { state: "paid"; text: string } | { state:
 
 const NOT_PAID = "That payment did not go through, so you have not been charged.";
 const UNKNOWN = "We could not check that payment just now. Refresh this page to try again. You will not be charged twice.";
+const NOT_FOUND = "We could not find that payment. If you did pay, send us a message and we will look into it.";
 
 /**
  * Shown on whichever page Stripe sends someone back to. The API asks Stripe
@@ -34,7 +35,11 @@ export function CheckoutNotice() {
         if (cancelled) return;
         setResult({ id: sessionId, value: data.paid ? { state: "paid", text: paidMessage(data) } : { state: "failed", text: NOT_PAID } });
       })
-      .catch(() => !cancelled && setResult({ id: sessionId, value: { state: "failed", text: UNKNOWN } }));
+      .catch((e: unknown) => {
+        // A made-up or expired link will not get better with a refresh.
+        const text = e instanceof ApiFailure && e.status === 404 ? NOT_FOUND : UNKNOWN;
+        if (!cancelled) setResult({ id: sessionId, value: { state: "failed", text } });
+      });
     return () => {
       cancelled = true;
     };
