@@ -123,7 +123,11 @@ createServer(async (req, res) => {
 
   console.log(req.method, url.pathname);
   const path = rest.join("/");
-  if (req.method === "POST" && path === "checkout/sessions") return send(200, createSession(form));
+  if (req.method === "POST" && path === "checkout/sessions") {
+    // Stripe refuses this one since it moved to allowed_payment_method_types, so the stand-in does too.
+    if (form.payment_method_types) return send(400, { error: { type: "invalid_request_error", message: "The `payment_method_types` parameter is no longer supported when creating a Checkout Session." } });
+    return send(200, createSession(form));
+  }
   if (req.method === "POST" && path === "products") return send(200, { id: id("prod"), object: "product", name: form.name });
   if (rest[0] === "checkout") {
     const session = sessions.get(rest[2])?.session;

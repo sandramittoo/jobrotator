@@ -199,6 +199,8 @@ public sealed class StripeGateway(IOptions<AppOptions> options, IHostEnvironment
                     },
                 },
             ],
+            // The site says the new price starts with the next bill. Stripe's default would add a part-month charge to that bill.
+            ProrationBehavior = "none",
             // Stripe merges metadata, so the member id stays; webhooks read the plan from here.
             Metadata = new Dictionary<string, string> { ["plan"] = plan.ToString().ToLowerInvariant() },
         }, cancellationToken: ct);
@@ -232,9 +234,13 @@ public sealed class StripeGateway(IOptions<AppOptions> options, IHostEnvironment
             CustomerEmail = r.CustomerEmail,
             SuccessUrl = r.SuccessUrl,
             CancelUrl = r.CancelUrl,
+            AllowedPaymentMethodTypes = [.. r.PaymentMethodTypes],
+            // Off whatever the account's default: with it Stripe becomes the seller, takes an extra fee and decides the payment methods.
+            ManagedPayments = new SessionManagedPaymentsOptions { Enabled = false },
+            // The site quotes Canadian dollars, so that is what everyone is asked for, wherever they are.
+            AdaptivePricing = new SessionAdaptivePricingOptions { Enabled = false },
+            BrandingSettings = new SessionBrandingSettingsOptions { DisplayName = "Job Rotator", ButtonColor = "#1b3a9a" },
         };
-        // This SDK version has no typed field for it, but the API still takes it.
-        for (var i = 0; i < r.PaymentMethodTypes.Count; i++) createOptions.AddExtraParam($"payment_method_types[{i}]", r.PaymentMethodTypes[i]);
         var session = await sessions.CreateAsync(createOptions, cancellationToken: ct);
         return session.Url ?? throw new InvalidOperationException("Stripe returned a session with no URL.");
     }
